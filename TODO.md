@@ -13,8 +13,6 @@ what is not done.
 2. **Reduce coloured fringes where a blocker was replaced.** The sun's spikes differ between
    the blocked and open brackets, so offset matching leaves streaks (veranda set). Try two
    blocked brackets with the blocker moved, or limit the subtraction per colour.
-3. **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
-   replacement for the Python colour check inside it, then sign and notarise it.
 
 ## Known bugs
 
@@ -36,6 +34,8 @@ Worth fixing upstream; rawfuse works around both ([Colour](docs/ALGORITHM.md#11-
 
 ## Later
 
+- **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
+  replacement for the Python colour check inside it, then sign and notarise it.
 - Alignment stages 4–5 and a manifest `shift` for groups that cannot be measured
   ([ALIGNMENT.md](docs/ALIGNMENT.md)). On hold until real colour is checked.
 - Windows build, automatic tests with real raw files, and the Mac app in CI.
