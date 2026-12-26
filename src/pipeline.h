@@ -337,9 +337,6 @@ struct FrameAlignment {
 struct Alignment { std::vector<FrameAlignment> frames; };
 // `reference` indexes the first group's exposure-sorted frames.
 Alignment estimateAlignment(const FrameGroups&, size_t reference, const Options&, Warnings&);
-// Harmonic fill of unknown grid cells from known ones (groups.cpp).
-void membrane(std::vector<double>& value, const std::vector<uint8_t>& known, int rows, int cols,
-              std::vector<uint8_t>& reached);
 
 struct BlockCheck { int row, col; RGB ev; std::array<size_t, 3> samples; bool flagged; };
 struct NDResult {
@@ -361,12 +358,12 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
 // veil, flare or a small level mismatch), measured where both are precise and
 // interpolated into the sites the group supplies.
 struct OffsetMatch {
-    size_t samples = 0, knownCells = 0, corrected = 0, unresolved = 0, capped = 0;
+    size_t samples = 0, knownCells = 0, corrected = 0, unresolved = 0, uncertain = 0;
     RGB median{}, share{};  // Applied offset and its share of the uncorrected signal (medians)
     // A field needs an anchor cell in every colour; without one nothing is corrected.
     std::array<bool, 3> anchored{};
     // "no_sites" (the group inserted nothing), "no_overlap" (a colour has no
-    // anchor), "partial" (some inserted sites lie beyond the field) or "corrected".
+    // anchor) or "corrected".
     std::string status;
 };
 

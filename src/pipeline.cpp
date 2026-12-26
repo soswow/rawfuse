@@ -237,7 +237,7 @@ Json matchReport(const std::optional<OffsetMatch>& match, double scale) {
     return {{"status", match->status}, {"overlap_samples", match->samples}, {"known_cells", match->knownCells},
             {"anchored", {{"R", match->anchored[0]}, {"G", match->anchored[1]}, {"B", match->anchored[2]}}},
             {"corrected_sites", match->corrected}, {"unresolved_sites", match->unresolved},
-            {"capped_sites", match->capped},
+            {"uncertain_sites", match->uncertain},
             {"median_offset", rgbReport(median)}, {"median_share", rgbReport(match->share)}};
 }
 
@@ -500,8 +500,8 @@ void reportComposition(const Status& status, const std::vector<GroupResult>& res
                       << " overlap sites; subtracted a median " << std::setprecision(3) << m.median[1] * scale
                       << " (G, camera RGB at output scale), " << fixed(100 * m.share[1], 0) << "% of its signal, at "
                       << grouped(m.corrected) << " sites";
-                if (m.capped) match << " (" << grouped(m.capped) << " capped at their full value)";
-                if (m.unresolved) match << ", " << grouped(m.unresolved) << " beyond reach";
+                if (m.uncertain) match << " (at " << grouped(m.uncertain)
+                                       << " it is nearly all of the signal, so their colour is uncertain)";
             }
             status(match.str());
         }
