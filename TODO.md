@@ -10,9 +10,9 @@ what is not done.
    the colour with a ColorChecker"). Record ΔE00 for `--matrix spectral` and `metadata`, and
    the luminance constant of each camera.
 
-2. **Reduce coloured fringes where a blocker was replaced.** The sun's spikes differ between
-   the blocked and open brackets, so offset matching leaves streaks (veranda set). Try two
-   blocked brackets with the blocker moved, or limit the subtraction per colour.
+2. **Try two blocked brackets with the blocker moved in between.** A streak of glare that lies
+   only behind the blocker cannot be measured from the open bracket, and still leaves faint
+   colour there (veranda set). Needs a new capture.
 
 ## Known bugs
 
