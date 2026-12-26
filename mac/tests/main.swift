@@ -1,0 +1,202 @@
+// Checks everything of the app that needs no window. Run by check.py, which makes the raw files.
+import Foundation
+import Metal
+import simd
+
+var failures = 0
+func check(_ passed: Bool, _ what: @autoclosure () -> String, line: Int = #line) {
+    if !passed { failures += 1; print("line \(line): \(what())") }
+}
+func equal<T: Equatable>(_ a: T, _ b: T, line: Int = #line) { check(a == b, "\(a) is not \(b)", line: line) }
+
+let folder = URL(filePath: CommandLine.arguments[1])
+let photos = FuseSetup.rawFiles(in: [folder])
+
+func testCommand() throws {
+    equal(photos.map(\.lastPathComponent), ["a1.dng", "a2.dng", "a10.dng"])  // As the Finder sorts
+    var setup = FuseSetup()
+    equal(setup.problem, "Add photos first.")
+    setup.add(photos)
+    setup.add(photos)
+    equal(setup.photoCount, 3)
+    equal(setup.output, folder.appending(path: "bracket/fused.exr"))
+    equal(setup.problem, nil)
+    let out = URL(filePath: "/x/o.exr")
+    equal(setup.arguments(output: out, force: false), ["-o", "/x/o.exr", "--aux"] + photos.map(\.path))
+    setup.white = .illuminant
+    check(setup.problem != nil, "a light needs a name")
+    setup.whiteText = " D55 "
+    setup.align = .apply
+    setup.other = "--noise '3e-5,2e-8' --threads 2"
+    equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--align", "apply", "--aux", "--noise", "3e-5,2e-8", "--threads", "2"])
+
+    setup.addBracket()
+    equal(setup.problem, "“bracket 2” has no photos.")
+    setup.add([photos[0]], to: setup.brackets[1].id)
+    setup.brackets[1].filter = .known
+    check(setup.problem != nil, "a known filter needs its strength")
+    setup.brackets[1].stops = "9.5, 10,10.5"
+    setup.brackets[1].masks[.contribution] = URL(filePath: "/x/m.png")
+    equal(setup.problem, nil)
+    equal(setup.arguments(output: out, force: false).prefix(2), ["--groups", "/x/o.groups.json"])
+    let json = try JSONSerialization.jsonObject(with: setup.manifest!) as! [String: [[String: Any]]]
+    equal(json["groups"]![1]["ev"] as! [Double], [9.5, 10, 10.5])
+    equal(json["groups"]![1]["contribution_mask"] as! String, "/x/m.png")
+    check(json["groups"]![0]["ev"] == nil, "the main bracket has no filter")
+    equal(FuseSetup.quoted("/a b/it's"), "'/a b/it'\\''s'")
+    equal(FuseSetup.numbers("1,2"), nil)
+    equal(FuseSetup.words("—align apply --bad-pixels “my list.txt”"), ["--align", "apply", "--bad-pixels", "my list.txt"])
+
+    equal(Explanation.arguments(repeating: ["--aux", "--force", "-o", "a.exr", "--explain", "1,1", "f.dng"], row: 3, col: 4, output: out),
+          ["-o", "/x/o.exr", "--force", "-q", "--explain", "3,4", "--aux", "f.dng"])
+}
+
+func testMask() throws {
+    let mask = Mask(width: 200, height: 100), undo = UndoManager()
+    undo.groupsByEvent = false
+    var painted = Mask.Region(x0: 0, y0: 0, x1: 0, y1: 0)
+    mask.changed = { painted = $0 }
+    func edit(_ change: () -> Void) { undo.beginUndoGrouping(); mask.begin(); change(); mask.end("Paint", undo); undo.endUndoGrouping() }
+    func brute(_ inside: (Double, Double) -> Bool) -> [UInt8] {
+        (0..<100).flatMap { y in (0..<200).map { x in inside(Double(x) + 0.5, Double(y) + 0.5) ? 255 : 0 } }
+    }
+    edit { mask.shape(.rectangle, [CGPoint(x: 10, y: 20), CGPoint(x: 5, y: 10)], erase: false) }
+    equal(mask.selected, 50)
+    equal(painted, Mask.Region(x0: 5, y0: 10, x1: 10, y1: 20))
+    check(!mask.isSaved, "an edit is unsaved")
+    undo.undo()
+    equal(mask.selected, 0)
+    undo.redo()
+    equal(mask.selected, 50)
+    edit { mask.fillAll { 255 - $0 } }
+    equal(mask.selected, 200 * 100 - 50)
+    edit { mask.fillAll { _ in 0 } }
+
+    let a = CGPoint(x: 30.2, y: 20.7), b = CGPoint(x: 150.9, y: 81.3)
+    edit { mask.stroke(from: a, to: b, size: 21, erase: false) }
+    check(mask.data == brute { x, y in
+        let t = min(1, max(0, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / (pow(b.x - a.x, 2) + pow(b.y - a.y, 2))))
+        return hypot(x - a.x - t * (b.x - a.x), y - a.y - t * (b.y - a.y)) <= 10.5
+    }, "a stroke covers what is within its radius")
+    edit { mask.stroke(from: CGPoint(x: -500, y: -500), to: CGPoint(x: 900, y: 900), size: 4000, erase: true) }
+    equal(mask.selected, 0)
+    edit { mask.shape(.ellipse, [CGPoint(x: 20, y: 10), CGPoint(x: 120, y: 70)], erase: false) }
+    check(mask.data == brute { x, y in pow((x - 70) / 50, 2) + pow((y - 40) / 30, 2) <= 1 }, "an ellipse")
+    edit { mask.fillAll { _ in 0 } }
+    edit { mask.shape(.lasso, [CGPoint(x: 10, y: 10), CGPoint(x: 60.3, y: 10), CGPoint(x: 10, y: 60.3)], erase: false) }
+    check(mask.data == brute { x, y in x > 10 && y > 10 && x + y < 70.3 }, "a triangle: \(mask.selected)")
+
+    let file = folder.appending(path: "mask.png")
+    try mask.write(to: file)
+    let again = try Mask(url: file)
+    check(again.data == mask.data && again.width == 200 && again.selected == mask.selected, "a saved mask reads back")
+    do { _ = try Mask(url: folder.appending(path: "none.png")); check(false, "a missing file must fail") } catch { check(error.localizedDescription.contains("none.png"), "\(error)") }
+}
+
+func fuse(_ setup: FuseSetup, _ output: URL) async throws {
+    if let manifest = setup.manifest { try manifest.write(to: setup.manifestURL(for: output)) }
+    let log = Lines(), status = try await Tool().run(Tool.rawfuse, setup.arguments(output: output, force: true)) { log.add($0) }
+    check(status == 0, log.all.joined(separator: "\n"))
+}
+
+func testFuseAndExplain() async throws -> LoadedImage {
+    var setup = FuseSetup()
+    setup.add(photos)
+    let output = folder.appending(path: "it's fused.exr")
+    try await fuse(setup, output)
+    let image = try LoadedImage(url: output)
+    equal(image.space, .aces)
+    equal(image.report?.inputs.count, 3)
+    check(image.report?.whiteBalance?.multipliers.count == 3 && image.report?.matrix?.values?.count == 3, "colour in the report")
+    check(image.flags != nil && image.median > 0 && image.bright >= image.median, "levels and flags")
+    let pixel = try image.read(row: 9, col: 13), shown = image.rgb(row: 9, col: 13)
+    for c in 0..<3 { equal(Float(pixel.rgb[c]), shown[c]) }
+    check(pixel.noise?.allSatisfy { $0 > 0 } == true && (pixel.values["frames"] ?? 0) >= 1, "noise and frames: \(pixel.values)")
+    let explained = try await Explanation.run(image, row: 9, col: 13, scratch: folder)
+    check(explained.matchesImage, "the explanation gives the image's value")
+    equal(explained.trace.groups.first?.frames.count, 3)
+    equal(explained.trace.neighbours?.count, 9)
+    do { _ = try image.read(row: 9, col: 5000); check(false, "outside must fail") } catch {}
+
+    // Two brackets through a manifest.
+    setup.brackets[0].photos = Array(photos.dropFirst())
+    setup.addBracket()
+    setup.add([photos[0]], to: setup.brackets[1].id)
+    let mask = Mask(width: image.width, height: image.height)
+    mask.fillAll { _ in 255 }
+    try mask.write(to: folder.appending(path: "valid.png"))
+    setup.brackets[1].masks[.valid] = folder.appending(path: "valid.png")
+    let grouped = folder.appending(path: "grouped.exr")
+    try await fuse(setup, grouped)
+    equal(try LoadedImage(url: grouped).report?.groups.map(\.name), ["main", "bracket 2"])
+
+    let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["-o", folder.appending(path: "x.exr").path, "/none.dng"]) { log.add($0) }
+    check(status != 0 && log.all.last?.contains("none.dng") == true, "a failure is reported: \(log.all)")
+    return image
+}
+
+func testStopping() async throws {
+    let tool = Tool()
+    Task { try? await Task.sleep(for: .milliseconds(200)); tool.stop() }
+    let start = Date.now, status = try await tool.run(URL(filePath: "/bin/sleep"), ["20"]) { _ in }
+    check(status != 0 && Date.now.timeIntervalSince(start) < 5, "a program can be stopped")
+}
+
+/// What reaches the screen must be the file's colours, through the published matrices.
+func testRendering(_ image: LoadedImage) throws {
+    let renderer = try Renderer()
+    try renderer.setImage(image)
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.format, width: image.width, height: image.height, mipmapped: false)
+    descriptor.usage = [.renderTarget, .shaderRead]
+    let target = renderer.device.makeTexture(descriptor: descriptor)!
+    func drawn(_ state: ViewState) -> [SIMD4<Float>] {
+        renderer.draw(state, into: target)
+        var half = [Float16](repeating: 0, count: image.width * image.height * 4)
+        target.getBytes(&half, bytesPerRow: 8 * image.width, from: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0)
+        return stride(from: 0, to: half.count, by: 4).map { SIMD4(Float(half[$0]), Float(half[$0 + 1]), Float(half[$0 + 2]), Float(half[$0 + 3])) }
+    }
+    func near(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Bool { (0..<3).allSatisfy { abs(a[$0] - b[$0]) <= 2e-3 * max(0.01, abs(b[$0])) } }
+    var state = ViewState(centre: SIMD2(Float(image.width) / 2, Float(image.height) / 2), exposure: 2)
+    let bright = drawn(state)
+    var wrong = 0, above = 0
+    for row in 0..<image.height { for col in 0..<image.width {
+        let expected = LoadedImage.ap0ToRec709 * image.rgb(row: row, col: col) * 4, got = bright[row * image.width + col]
+        if !near(SIMD3(got.x, got.y, got.z), expected) { wrong += 1 }
+        if got.max() > 1.01 { above += 1 }
+    } }
+    equal(wrong, 0)
+    check(above > 0, "highlights stay above 1 for an HDR screen")
+    state.highDynamicRange = false
+    check(drawn(state).allSatisfy { $0.max() <= 1 }, "without HDR nothing is above 1")
+    // The ACES white must be neutral on screen.
+    let white = LoadedImage.ap0ToRec709 * SIMD3(repeating: 1)
+    check(near(white, SIMD3(repeating: 1)), "ACES white is \(white)")
+    // Half size is the mean of the light.
+    state = ViewState(centre: state.centre, zoom: 0.5, channel: 1)
+    let small = drawn(state), x0 = image.width / 4, y0 = image.height / 4
+    var worst: Float = 0
+    for y in 0..<image.height / 2 { for x in 0..<image.width / 2 {
+        let mean = [(0, 0), (0, 1), (1, 0), (1, 1)].reduce(Float(0)) { $0 + image.rgb(row: 2 * y + $1.0, col: 2 * x + $1.1).y } / 4
+        worst = max(worst, abs(small[(y + y0) * image.width + x + x0].x / mean - 1))
+    } }
+    check(worst < 3e-3, "half size differs by \(worst)")
+    // A mask tints only what it selects.
+    let mask = Mask(width: image.width, height: image.height)
+    try renderer.setMask(mask)
+    mask.changed = { renderer.update(mask, $0) }
+    mask.shape(.rectangle, [CGPoint(x: 3, y: 4), CGPoint(x: 20, y: 9)], erase: false)
+    let plain = ViewState(centre: SIMD2(Float(image.width) / 2, Float(image.height) / 2))
+    var tinted = plain
+    tinted.showMask = true
+    let changed = zip(drawn(plain), drawn(tinted)).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+    equal(changed, mask.data.indices.filter { mask.data[$0] > 0 })
+}
+
+do {
+    try testCommand()
+    try testMask()
+    try await testStopping()
+    try testRendering(await testFuseAndExplain())
+} catch { failures += 1; print("error: \(error.localizedDescription)") }
+print(failures == 0 ? "all passed" : "\(failures) failed")
+exit(failures == 0 ? 0 : 1)

@@ -10,6 +10,11 @@ what is not done.
    the colour with a ColorChecker"). Record ΔE00 for `--matrix spectral` and `metadata`, and
    the luminance constant of each camera.
 
+2. **Use the Mac app on a full job** (blocked, open and ND brackets with painted masks) and
+   note what is missing.
+3. **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
+   replacement for the Python colour check inside it, then sign and notarise it.
+
 ## Known bugs
 
 - **Two-frame brackets blend moving objects** without a flag; motion rejection needs three
@@ -32,4 +37,4 @@ Worth fixing upstream; rawfuse works around both ([Colour](docs/ALGORITHM.md#11-
 
 - Alignment stages 4–5 and a manifest `shift` for groups that cannot be measured
   ([ALIGNMENT.md](docs/ALIGNMENT.md)). On hold until real colour is checked.
-- Windows build, and automatic tests with real raw files.
+- Windows build, automatic tests with real raw files, and the Mac app in CI.

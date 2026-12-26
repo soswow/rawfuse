@@ -1,0 +1,147 @@
+#include "Bridge.h"
+
+#include <OpenImageIO/imageio.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+namespace oiio = OIIO;
+
+struct RFImage {
+    std::string path, attribute;
+    oiio::ImageSpec spec;
+    std::vector<float> pixels;
+    std::vector<uint32_t> flags;
+};
+
+namespace {
+template<class T, class Function>
+T guarded(char* error, int size, T failure, Function function) {
+    try {
+        return function();
+    } catch (const std::exception& e) {
+        if (error && size > 0) std::snprintf(error, size_t(size), "%s", e.what());
+        return failure;
+    }
+}
+
+std::unique_ptr<oiio::ImageInput> openInput(const std::string& path) {
+    // Without this, OpenImageIO multiplies colours by an alpha channel.
+    oiio::ImageSpec config;
+    config.attribute("oiio:UnassociatedAlpha", 1);
+    auto input = oiio::ImageInput::open(path, &config);
+    if (!input) throw std::runtime_error("cannot open " + path + ": " + oiio::geterror());
+    if (input->spec().deep || input->spec().width < 1 || input->spec().height < 1)
+        throw std::runtime_error(path + " is not a flat image");
+    return input;
+}
+}
+
+RFImage* rf_image_open(const char* path, char* error, int errorSize) {
+    return guarded<RFImage*>(error, errorSize, nullptr, [&] {
+        auto image = std::make_unique<RFImage>();
+        image->path = path;
+        const auto input = openInput(path);
+        image->spec = input->spec();
+        const auto& spec = image->spec;
+        const size_t size = size_t(spec.width) * size_t(spec.height);
+        int colours[3] = {spec.channelindex("R"), spec.channelindex("G"), spec.channelindex("B")};
+        const bool rgb = *std::min_element(colours, colours + 3) >= 0;
+        image->pixels.assign(size * 4, 1.0f);
+        const auto read = [&](int first, int last, oiio::TypeDesc type, void* data, oiio::stride_t stride) {
+            if (!input->read_image(0, 0, first, last, type, data, stride))
+                throw std::runtime_error("cannot read " + image->path + ": " + input->geterror());
+        };
+        constexpr oiio::stride_t pixel = 4 * sizeof(float);
+        if (rgb && colours[1] == colours[0] + 1 && colours[2] == colours[1] + 1)
+            read(colours[0], colours[2] + 1, oiio::TypeFloat, image->pixels.data(), pixel);
+        else if (rgb)
+            for (int c = 0; c < 3; ++c) read(colours[c], colours[c] + 1, oiio::TypeFloat, image->pixels.data() + c, pixel);
+        else {  // One channel, such as a mosaic, is shown as grey
+            read(0, 1, oiio::TypeFloat, image->pixels.data(), pixel);
+            for (size_t i = 0; i < size; ++i) image->pixels[4 * i + 1] = image->pixels[4 * i + 2] = image->pixels[4 * i];
+        }
+        if (const int flags = spec.channelindex("flags"); flags >= 0) {
+            image->flags.resize(size);
+            read(flags, flags + 1, oiio::TypeUInt32, image->flags.data(), oiio::AutoStride);
+        }
+        return image.release();
+    });
+}
+
+void rf_image_free(RFImage* image) { delete image; }
+int rf_image_width(const RFImage* image) { return image->spec.width; }
+int rf_image_height(const RFImage* image) { return image->spec.height; }
+const float* rf_image_pixels(const RFImage* image) { return image->pixels.data(); }
+const uint32_t* rf_image_flags(const RFImage* image) { return image->flags.empty() ? nullptr : image->flags.data(); }
+int rf_image_channels(const RFImage* image) { return image->spec.nchannels; }
+const char* rf_image_channel(const RFImage* image, int index) { return image->spec.channelnames[size_t(index)].c_str(); }
+
+const char* rf_image_attribute(const RFImage* image, const char* name) {
+    const auto* found = image->spec.find_attribute(name, oiio::TypeString);
+    return found ? found->get_ustring().c_str() : nullptr;  // Interned, so it stays valid
+}
+
+bool rf_image_read_pixel(const RFImage* image, int row, int col, double* values, char* error, int errorSize) {
+    return guarded(error, errorSize, false, [&] {
+        const auto input = openInput(image->path);
+        const auto& spec = input->spec();
+        if (spec.width != image->spec.width || spec.height != image->spec.height || spec.channelnames != image->spec.channelnames)
+            throw std::runtime_error(image->path + " changed since it was opened; open it again");
+        if (row < 0 || col < 0 || row >= spec.height || col >= spec.width) throw std::runtime_error("outside the image");
+        // Doubles hold both floats and 32-bit integers exactly.
+        const auto read = [&](int c, auto example, oiio::TypeDesc type) {
+            std::vector<decltype(example)> plane(size_t(spec.width));
+            if (!input->read_scanlines(0, 0, spec.y + row, spec.y + row + 1, 0, c, c + 1, type, plane.data()))
+                throw std::runtime_error("cannot read the pixel: " + input->geterror());
+            values[c] = double(plane[size_t(col)]);
+        };
+        for (int c = 0; c < spec.nchannels; ++c) {
+            if (spec.channelformat(c).is_floating_point()) read(c, 0.0f, oiio::TypeFloat);
+            else read(c, uint32_t(0), oiio::TypeUInt32);
+        }
+        return true;
+    });
+}
+
+uint8_t* rf_mask_read(const char* path, int* width, int* height, char* error, int errorSize) {
+    return guarded<uint8_t*>(error, errorSize, nullptr, [&] {
+        const auto input = openInput(path);
+        const auto& spec = input->spec();
+        const size_t size = size_t(spec.width) * size_t(spec.height), n = spec.nchannels >= 3 ? 3 : 1;  // As rawfuse reads it
+        std::vector<float> values(size * n);
+        if (!input->read_image(0, 0, 0, int(n), oiio::TypeFloat, values.data()))
+            throw std::runtime_error("cannot read " + std::string(path) + ": " + input->geterror());
+        auto mask = std::make_unique<uint8_t[]>(size);
+        for (size_t i = 0; i < size; ++i)
+            for (size_t c = 0; c < n; ++c) if (values[i * n + c] != 0) mask[i] = 255;
+        *width = spec.width;
+        *height = spec.height;
+        return mask.release();
+    });
+}
+
+void rf_mask_free(uint8_t* mask) { delete[] mask; }
+
+bool rf_mask_write(const char* path, int width, int height, const uint8_t* data, char* error, int errorSize) {
+    return guarded(error, errorSize, false, [&] {
+        // Written beside the target and renamed, so a failure keeps the old mask.
+        const fs::path target(path), partial = target.parent_path() / ("." + target.stem().string() + ".partial.png");
+        const auto output = oiio::ImageOutput::create(partial.string());
+        const bool written = output && output->open(partial.string(), oiio::ImageSpec(width, height, 1, oiio::TypeUInt8)) &&
+            output->write_image(oiio::TypeUInt8, data) && output->close();
+        if (!written) {
+            const auto reason = output ? output->geterror() : oiio::geterror();
+            std::error_code ignored;
+            fs::remove(partial, ignored);
+            throw std::runtime_error("cannot write " + target.string() + ": " + reason);
+        }
+        fs::rename(partial, target);
+        return true;
+    });
+}

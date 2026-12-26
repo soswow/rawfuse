@@ -63,6 +63,29 @@ rawfuse --space camera --normalize none --aux --write-cfa mosaic.exr shot-*.dng 
 - `--aux` adds per-channel propagated variance, contribution counts, flags and group source IDs. `--write-cfa` records the unscaled flat-fielded mosaic before missing-site and highlight repair. EXR variance models sensor noise and interpolation weights; it does not include uncertainty in ND strength, exposure metadata, white balance or flat-field calibration. Repairs introduce correlations that the variance planes do not fully model. Repaired or saturated values carry flags for interpretation. Non-finite CFA values and overflowing output variance cause an error before outputs are published.
 - The output EXR, JSON report and optional mosaic use distinct paths. Use `--force` to replace existing files. Install and run the program on a filesystem that supports hard links for atomic publication of new files.
 
+### The Mac app
+
+`Rawfuse.app` puts a window around the same program. It needs Xcode, Ninja and a Mac with Metal. With the prefixes from [the local build](#build-rawtoaces-in-a-local-prefix):
+
+```sh
+cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAWFUSE_MAC_APP=ON \
+    -DCMAKE_PREFIX_PATH="$PWD/build/local;$(brew --prefix)"
+cmake --build build-mac
+open build-mac/Rawfuse.app
+```
+
+1. **Drop the raw photos of one bracket** (or their folder) on the window. They are read where they are; nothing is copied.
+2. Check where the result is saved. It starts as `fused.exr` beside the photos.
+3. Press **Fuse**. The finished EXR opens in *Inspect*.
+
+For a hand-held bracket, set *Camera* to *Hand-held*. For photos through a dark filter, or with the sun blocked, press *Add Another Bracket*. *The same on the command line* shows the command the app runs; the results are identical because the app carries the `rawfuse` program and starts it.
+
+- **Inspect** shows the image at any exposure, and highlights above white on an HDR display. Click a pixel for its values, noise and flags; *Explain This Pixel* repeats the fuse and lists every step, so the raw files must still be where they were. Tick a flag to tint its pixels.
+- **Masks** paints bracket masks at the sensor's size and saves them as PNG.
+- **Colour check** compares a photographed ColorChecker with its reference after you click its four corner patches. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
+
+The app uses the libraries installed on the Mac that built it, so a copy does not run on another Mac.
+
 ### See how a pixel got its value
 
 ```sh

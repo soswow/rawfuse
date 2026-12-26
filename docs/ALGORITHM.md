@@ -245,6 +245,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 | `writer` | EXR and JSON output |
 | `explain` | text and JSON of `--explain` |
 | `pipeline` | orchestration |
+| `mac/` | the Mac app; it runs the program and is not part of the library |
 
 ## Known limits
 

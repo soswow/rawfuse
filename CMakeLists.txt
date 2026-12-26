@@ -40,6 +40,8 @@ set_target_properties(rawfuse PROPERTIES
 install(TARGETS rawfuse RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS tools/colorchecker.py DESTINATION ${CMAKE_INSTALL_DATADIR}/rawfuse)
 
+option(RAWFUSE_MAC_APP "Build Rawfuse.app, the Mac interface (needs Xcode and -G Ninja)" OFF)
+
 if(BUILD_TESTING)
     find_package(Python3 3.8 COMPONENTS Interpreter REQUIRED)
     add_test(NAME synthetic_dng COMMAND Python3::Interpreter
@@ -55,4 +57,8 @@ if(BUILD_TESTING)
     add_test(NAME colorchecker COMMAND Python3::Interpreter
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/chart.py $<TARGET_FILE:rawfuse>)
     set_tests_properties(colorchecker PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+if(RAWFUSE_MAC_APP)
+    add_subdirectory(mac)
 endif()
