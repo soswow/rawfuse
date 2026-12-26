@@ -354,7 +354,8 @@ struct NDResult {
 // filtered frames record without attenuation.
 NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& reference,
                      const std::vector<RawFrame>& filtered, const Mask& calibration, const Mask& drift,
-                     const std::optional<RGB>& manualEV, const Options&, Warnings&);
+                     const std::optional<RGB>& manualEV, const std::string& group,
+                     const Options&, Warnings&);
 
 // Additive offset between a group and the composite of earlier groups (glare
 // veil, flare or a small level mismatch), measured where both are precise and

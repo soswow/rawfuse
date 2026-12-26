@@ -260,7 +260,7 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             auto reference = mergePlain(*frames[ref], ref ? automaticReference : o, selection);
             try {
                 groupResult.calibration = calibrateND(reference, *frames[ref], *frames[g], mask,
-                                                     driftSites, group.ev, o, warnings);
+                                                     driftSites, group.ev, group.name, o, warnings);
             } catch (const std::exception& error) {
                 throw std::runtime_error(group.name + ": " + error.what());
             }
