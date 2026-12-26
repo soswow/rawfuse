@@ -37,7 +37,8 @@ LibRaw opens each frame and supplies the unprocessed mosaic. LibRaw's own proces
 
 ### 2. Clipped, usable and defective sites
 
-- A site is **clipped** if `raw ≥ w − clip_margin·F`, then dilated by `--clip-dilate` sites in every direction to cover blooming.
+- Some sensors saturate below the white level their files state, and clipped sites would then pass for measurements. `--saturation auto` (the default) looks, per ISO and colour, for sites piled up at the top of the raw values, at least 1% of the range below white. A pile counts only if the bracket proves it: frames at least 1.5× apart in exposure stop at the same value, or a shorter frame shows that the piled sites were at least 1.25× brighter. The level `t` found replaces `w` for clipping and scales `high`, with a warning; the scale `F` stays. The report gives it as `saturation_level`. A single frame cannot prove it; `--saturation DN` sets the level by hand, and `--saturation metadata` trusts the file. Below, `t = w` unless found lower.
+- A site is **clipped** if `raw ≥ t − clip_margin·F`, then dilated by `--clip-dilate` sites in every direction to cover blooming.
 - A site is **usable** if it is clear of direct or dilated clipping and `x ≤ high`. If only near-white unsaturated readings exist, the shortest is a fallback. If nearby clipping excludes every usable sample, the shortest non-saturated reading is retained and flagged `ADJACENT_CLIP_FALLBACK`.
 - **Defective sites** from the bad-pixel list, embedded DNG defects and the dark model start as missing. Dated bad-pixel entries apply to frames captured at or after that time. Frames without a capture time receive every entry, with a warning.
 - **Dark model fit.** The CSV is fitted against the median black-subtracted DN of neighbouring same-phase sites, separately for each group, after steps 3 and 4. The fit needs at least eight informative sites. Offset and rate scales are fitted independently when the data constrain both, or as one shared scale when their effects are indistinguishable. Robust weights account for scene texture, sensor noise and model outliers. At an accepted site `d_k = a·offset_dn + b·rate_dn_per_s·t_k` and `extra_k = S·max(0, d_k/F) + (σ_m·d_k/F)²`. The scatter `σ_m` is estimated from the residuals, with `--dark-model-error` as its lower limit. Sites with strong local or repeated disagreement stay missing and are repaired from same-colour neighbours.
@@ -45,7 +46,11 @@ LibRaw opens each frame and supplies the unprocessed mosaic. LibRaw's own proces
 
 ### 3. Measured exposures
 
-Shutter times in EXIF are rounded labels, often by 0.05–0.1 EV per frame, and the error repeats at each setting. For each pair of neighbouring frames in a group, sites usable in both, without a dark-model correction and at least `max(0.03, low)` in the shorter frame give `x_long / x_short`. The median of at least 2,000 such ratios replaces the EXIF ratio of that step, unless it differs by more than 0.25 EV (reported as a warning). Large frames are sampled on an odd-stride grid, retried at full resolution when that leaves too few ratios. A step without a usable measurement takes the correction (measured / EXIF ratio) of a measured step with the same two exposure times and EXIF ratio in another group, typically the plain bracket for an ND bracket whose short frames are nearly black; otherwise it keeps the EXIF ratio. The chained ratios are scaled so the group's geometric-mean exposure equals the EXIF one, so absolute levels still follow the metadata. `--exposures exif` skips this step. The report lists each step's EXIF, measured and used ratio and each frame's correction.
+Shutter times in EXIF are rounded labels, often by 0.05–0.1 EV per frame, and the error repeats at each setting. For each pair of neighbouring frames in a group, sites usable in both, without a dark-model correction and at least `max(0.03, low)` in the shorter frame give `x_long / x_short`. The median of at least 2,000 such ratios replaces the EXIF ratio of that step, unless it differs by more than 0.25 EV or most comparable sites disagree with it (both reported as warnings).
+
+Which sites enter must not depend on which frame happened to see them brighter. Once anything moves, a site bright in the long frame clips and drops out while one dark in it stays, and a plain median reads low (0.12–0.19 EV for a two-site shift). So with `d = ln(x_long / x_short)` and `q = ln(x_long · x_short) / 2`, the range limits allow `d` only up to `D = 2·min(q − ln low, ln high − q)`; sites are kept where `|d − ratio| ≤ D − ratio`, which cuts both sides at the same distance, and dropped where the short frame's own neighbourhood would clip in the long one. The ratio is found by iterating from the EXIF value.
+
+Large frames are sampled on an odd-stride grid, retried at full resolution when that leaves too few ratios. A step without a usable measurement takes the correction (measured / EXIF ratio) of a measured step with the same two exposure times and EXIF ratio in another group, typically the plain bracket for an ND bracket whose short frames are nearly black; otherwise it keeps the EXIF ratio. The chained ratios are scaled so the group's geometric-mean exposure equals the EXIF one, so absolute levels still follow the metadata. `--exposures exif` skips this step. The report lists each step's EXIF, measured and used ratio and each frame's correction.
 
 ### 4. Noise model
 
@@ -64,6 +69,7 @@ The noise model sets the merge weights, the variance output and which samples ar
 1. **Seed.** Triangular weights inside `[low, high]`: `w1 = max(0, min(x − low, high − x))`, and `seed = Σ w1·L_k / Σ w1`. If no frame lies inside the interval, take the longest usable frame's `L`.
 2. **Inverse-variance merge.** The expected fraction is `x̂_k = max(seed, 0)·E_k`, the weight is `w_k = E_k² / (S·x̂_k + O + extra_k)` for usable frames, and `L = Σ w_k L_k / Σ w_k` with `var(L) = 1 / Σ w_k`. The weight uses the predicted signal rather than the noisy sample, which avoids bias. A sample interpolated over several sites (a moved frame, or a colour the pixel did not measure under `--demosaic splat`) has an interpolation error `(1 − Σw²)·D`, where `D` is the scene detail measured from the least noisy such frame: the spread of its sites beyond ten times what their noise explains. Its weight is multiplied by `1 / (1 + (1 − Σw²)·D / var_m)`, with `var_m` the noise of the merge, so a frame that measured the pixel dominates where detail is far above the noise, and frames whose sites land alike keep the noise weights relative to each other. `var(L)` then propagates the weights. Without interpolated samples the merge is unchanged.
 3. **Motion rejection on 2 × 2 quads**, so all four colours of a quad come from the same frames and motion does not turn into colour fringes. The quad value `Q_k` is the mean of its four sites' `L_k`, defined where all four are usable and at least `low`. The reference is `--reference` (first group only), or the frame with the most quads defined. A quad is moving if any frame has `|ln Q_k − ln Q_ref| > ln 2 · deghost_ev`. The moving mask is dilated by one quad, and moving quads take the reference frame alone where it is usable. This needs at least three frames in the group. No registration or deghosting between independent sweeps is attempted.
+   **Consistency where the reference clips** (`--consistency`, `auto` by default: on with `--align apply`, off otherwise, so unaligned output is unchanged). Quad deghosting cannot look where the reference clips, and there a flickering light (a PWM-dimmed LED sampled by a short exposure at some phase of its cycle) or motion makes the remaining frames disagree; their mean then steps wherever the usable set changes, as rings around each light. A longer exposure averages more of the flicker, so at sites where the reference is not usable the frames no longer than it are consulted from the longest down. If a clipped frame's bound is more than `deghost_ev` above the next usable reading, the short frames caught other phases of the light, dim or at a flash's peak, and the site keeps the bound, flagged `LOWER_BOUND` and `INCONSISTENT`. Otherwise that longest usable reading stands in for the reference: with deghosting on, readings that depart from it by more than `deghost_ev` and 4 σ of their combined noise are dropped, flagged `MOVING`. Frames longer than the reference do not count: hand-held, they are the most blurred and their clipped areas spread along the shake. The report's `consistency` block says whether the rules applied.
 4. **Nothing usable at a site.** Use the shortest near-white fallback if one exists. Otherwise keep the shortest unsaturated reading from the clip dilation zone, flagged `ADJACENT_CLIP_FALLBACK`. For direct saturation the reading is known only to have reached the clipping threshold, so each directly saturated frame bounds the site at `L ≥ (1 − clip_margin − d) / E`, with `d` the frame's modelled dark signal there; the strongest of these bounds is kept, flagged `LOWER_BOUND`. Mark `MISSING` when the site has neither a measurement nor a bound.
 5. **Statistics** go into the report: the fractions of unsupported, shadow-only, lower-bound, missing and moving sites.
 
@@ -104,7 +110,7 @@ Repairs keep `MISSING` as a record of absent measurements and inherit quality fl
 
 ### 10. Demosaic, once
 
-Demosaicing runs on the float mosaic, which can span more than 20 EV and is never converted to integers. `bilinear` (default) takes each missing colour as the mean of its nearest same-colour neighbours. It is linear, so it commutes with exposure scaling. `mhc` uses Malvar–He–Cutler 5 × 5 gradient-corrected filters, falling back to bilinear where the correction exceeds half the bilinear value or any site in the window is a lower bound, uncovered or an unfilled hole. Uncovered and unfilled taps are omitted. Image borders are mirrored.
+Demosaicing runs on the float mosaic, which can span more than 20 EV and is never converted to integers. `bilinear` (default) takes each missing colour as the mean of its nearest same-colour neighbours. It is linear, so it commutes with exposure scaling. `mhc` uses Malvar–He–Cutler 5 × 5 gradient-corrected filters. These add detail of one colour to another, which assumes balanced channels, so each tap is weighted by `wb_tap / wb_target`: the result equals MHC on the white-balanced mosaic. It falls back to bilinear where the correction exceeds half the bilinear value or any site in the window is a lower bound, uncovered or an unfilled hole. Uncovered and unfilled taps are omitted. Image borders are mirrored.
 
 `splat` replaces merge-then-demosaic with a merge of every colour at every pixel. Each frame is read for each colour at the pixel's position in it (through its motion with `--align apply`), bilinear over the four nearest sites of that colour, and the frames are merged there as in step 5, interpolation error included. Without motion this is the bilinear demosaic of the merged mosaic, up to float rounding. With motion a frame that measured a colour at the pixel outweighs the interpolated ones, so frames one site apart give every colour at every pixel. The rest of the pipeline then works on three sites per pixel: composition and offset matching per colour (a cell needs as many samples per site of its colour as in the mosaic), repair from the same colour of neighbouring pixels, highlight reconstruction from the pixel's own unclipped colours times the rim ratios, and the colour matrix without a demosaic. Masks apply per pixel: a pixel's own site decides whether a group covers all three of its colours, and a pixel beside a validity edge has no reading of the colours whose sites lie beyond it. `--edges` does not apply; the report's `edges.method` is `none`, and the steep-edge fringes it corrects (the sun's rim) return. `--write-cfa` writes each site's own colour. Counts in the report (`measured_sites`, offset-match sites) are per colour sample, three per pixel. The merge holds three sites per pixel, roughly doubling peak memory.
 
@@ -117,11 +123,47 @@ The log estimate blends in linearly in log contrast, from 2× to 4× between the
 
 ### 11. Colour
 
-With `--space aces`, white-balanced camera RGB is multiplied by the rawtoaces matrix to give AP0. `rawfuse` configures an `rta::util::ImageConverter` from the reference DNG to obtain the white-balance multipliers and the 3 × 3 camera-to-AP0 matrix, then applies `out_i = Σ_j matrix[i][j] · in_j` itself, so variance propagates through the combined demosaic and colour weights. The multipliers are normalized so the smallest of R, G, B is 1. For a white balance other than the reference frame's (`median`, `custom`), rawtoaces is configured with `WBMethod::Custom`, because it derives the illuminant, and so the matrix, from the white balance. `--matrix` is passed through to rawtoaces' `matrix_method`. The default, `auto`, uses the spectral solver when the rawtoaces database has the camera's sensitivity curves and falls back to the metadata matrix otherwise. The two give different matrices for one file, so the report keeps the requested `method` and adds the `resolved` solver, the `fallback_reason` and the `spectral_database` search path, and the EXR header carries `rawfuse:matrixMethod`. rawtoaces' own messages are collected: its warnings join the report's warnings and `-q` silences the rest, and `custom:FILE` holds nine numbers (camera RGB to AP0). With `--space camera`, camera RGB is written without white balance or matrix, and both are recorded in the report and EXR header. Forced `--matrix adobe` rejects DNGs with a non-RGB plane order, because LibRaw may supply an identity fallback matrix for them. rawtoaces' lens correction is not used.
+With `--space aces`, `out = M · diag(wb) · camera`: camera RGB is white-balanced, then taken to AP0 by one 3 × 3 matrix. `rawfuse` configures an `rta::util::ImageConverter` from the reference frame to obtain the multipliers and the matrix, then applies them itself, so variance propagates through the combined demosaic and colour weights.
+
+**White balance** decides which camera colour is neutral. The multipliers are normalized so green is 1; only their ratios matter, and the green level never depends on the white balance.
+
+| `--wb` | Neutral is |
+|---|---|
+| `median` (default) | the median of the first bracket's as-shot values |
+| `reference`, `frame:N` | one frame's as-shot value |
+| `custom:R,G,B` | whatever these multipliers make equal |
+| `illuminant:NAME` | a white object under that light, whatever the camera chose |
+
+`NAME` is a CIE daylight (`D55`, `D5500`), a blackbody (`3200K`) or an illuminant file in the rawtoaces database. With spectral data for the camera the multipliers come from its sensitivities. Otherwise they come from the camera's colour matrices, interpolated between two calibration illuminants in reciprocal temperature as DNG specifies; `white_balance.illuminant_source` in the report says which (`spectral` or `color_matrix`).
+
+**Matrix.** `--matrix` is passed to rawtoaces' `matrix_method`.
+
+- `spectral` fits the matrix to 190 training reflectances seen by the camera's measured sensitivities and by the CIE 1931 observer under one illuminant. That illuminant is the one named by `--wb illuminant:`; otherwise rawtoaces picks the one whose white balance is closest to the multipliers, from a list in 500 K steps. The report (`matrix.illuminant`) and the EXR record it.
+- `metadata` uses the DNG's colour matrices, or for other formats LibRaw's D65 matrix for the camera, which is also `adobe`.
+- `auto` (default) is `spectral` when the database has the camera and `metadata` otherwise. For a white balance other than the reference frame's, rawtoaces is configured with `WBMethod::Custom`, because it derives the illuminant, and so the matrix, from the white balance.
+- `custom:FILE` holds nine numbers, camera RGB to AP0, used exactly as given.
+
+The report keeps the requested `method` and adds the `resolved` solver, the `fallback_reason` and the `spectral_database` search path. rawtoaces' warnings join the report's; `-q` silences its other messages. Forced `--matrix adobe` rejects DNGs with a non-RGB plane order, because LibRaw may supply an identity fallback matrix for them. With `--space camera`, camera RGB is written without white balance or matrix, and both are recorded in the report and EXR header. rawtoaces' lens correction is not used.
+
+**A neutral stays neutral at its own level.** For every method except `custom:`, a white-balanced neutral `(v, v, v)` maps to AP0 `(v, v, v)`, because the rows of the matrix sum to 1. The spectral solver guarantees that. For the metadata methods `rawfuse` ensures it:
+
+- rawtoaces leaves the DNG matrix's scale at the luminance of `1 / wb`, which follows both the white balance and the arbitrary scale of the multipliers. The matrix is divided by its green row's sum.
+- For other formats the camera values go to XYZ through LibRaw's matrix (camera white to D65), and the Bradford adaptation from D65 to the ACES white (x 0.32168, y 0.33767) is computed here. rawtoaces 2.2's constant for that step is 0.45% off in X, a cast of about 1 ΔE00 on greys.
 
 ### 12. Scale and write
 
-- `--normalize geomean` multiplies `L` by `E_ref`, the geometric mean of the first group's effective exposures (equal to its EXIF geometric mean, see step 3), so values resemble a middle frame's. `none` writes `L` itself, a rate per second at ISO 100.
+The merge produces a rate `L`: the sensor signal, as a fraction of saturation, per second at ISO 100 and f/`N_ref`. A green rate of 1 would just saturate a one-second exposure. `--normalize` picks what the output's 1.0 stands for:
+
+| `--normalize` | Output | 1.0 in a neutral is |
+|---|---|---|
+| `geomean` (default) | `L · E_ref` | just saturating in a frame of the first group's geometric mean exposure `E_ref` (equal to its EXIF geometric mean, see step 3) |
+| `none` | `L` | just saturating in 1 s at ISO 100 and f/`N_ref` |
+| `luminance` | `L · C · N_ref²` | 1 cd/m² |
+
+**Compared with rawtoaces.** rawtoaces multiplies its output by a headroom of 6 by default, so a neutral that saturates the camera becomes 6.0. `rawfuse` applies no such factor. A single frame fused with `geomean` is therefore 6 times (2.6 stops) darker than the same frame from rawtoaces with default settings; `rawtoaces --headroom 1` is the comparable setting. Neither places 18% grey at 0.18: that is a grading decision, or a measurement (below).
+
+**Luminance.** The scene luminance behind a rate is `C · N² · L` cd/m². From ISO 12232's saturation-based speed (`S = 78 / H`) and the usual sensor exposure `H = 0.65 · Lv · t / N²`, the nominal constant is `C = 78 / (100 · 0.65) = 1.2`. Cameras rate their ISO differently and lenses lose light, so the nominal value can be half a stop or more off. `tools/colorchecker.py --lux` measures `C` for a camera and lens; pass it with `--luminance-constant`. With either option the report's `white_luminance` and the EXR's standard `whiteLuminance` give the cd/m² of a neutral 1.0 under any `--normalize`, so a `geomean` file can be converted later. An ND or manual lens that records no aperture needs `--f-number`. Vignetting without a flat field, and light loss the f-number does not describe, stay in the values.
+
 - Signed linear output is preserved. `--floor F` applies a positive minimum to every channel after the flat field, colour and normalization, and counts affected pixels.
 - The EXR is float32 (half overflows for bright light sources), ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
 - Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published atomically with hard links.
@@ -137,10 +179,13 @@ With `--space aces`, white-balanced camera RGB is multiplied by the rawtoaces ma
 | `rawfuse:exposureReference` | `E_ref` (seconds at ISO 100, f/`N_ref`); 1 with `--normalize none` |
 | `rawfuse:whiteBalance` | normalized multipliers applied (R G B) |
 | `rawfuse:matrix` | the 3 × 3 matrix applied (or to apply) |
+| `rawfuse:matrixMethod` | the matrix method that was used |
+| `rawfuse:illuminant` | the spectral solver's illuminant, when it was used |
+| `whiteLuminance` | cd/m² of a neutral 1.0, with `--normalize luminance` or `--luminance-constant` |
 | `rawfuse:report` | the report's file name |
 | `rawfuse:referenceFNumber` | aperture used to normalize effective exposure |
 | `capDate` | capture date of the reference frame |
-| `expTime`, `isoSpeed`, `aperture` | geometric-mean equivalent exposure time, ISO 100, and normalization aperture; omitted with `--normalize none` |
+| `expTime`, `isoSpeed`, `aperture` | geometric-mean equivalent exposure time, ISO 100, and normalization aperture; only with `--normalize geomean` |
 
 A non-DNG capture date is LibRaw's local wall-clock timestamp, formatted as local time. For dated bad-pixel entries that wall-clock time becomes UTC through the DNG's `OffsetTimeOriginal` (or `OffsetTime`), else `--camera-timezone`; with neither, the capture time counts as unknown and every dated entry applies. The report gives `capture_utc` and `capture_time_source` per input.
 
@@ -157,7 +202,19 @@ OpenImageIO normalizes integer channels to [0, 1] when asked for floats, so read
 
 ### JSON report
 
-The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the reference frame; the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings.
+The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the reference frame; the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings. `command` and `working_directory` record how the program was called, so that a result can be repeated.
+
+### One pixel's path (`--explain ROW,COL`)
+
+Prints, for a zero-based active-area pixel, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
+
+### Colour accuracy (`tools/colorchecker.py`)
+
+Compares a fused photograph of a 24-patch chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports two figures: as rendered, and with the remaining grey cast removed. A large first and small second figure means the white balance is off; a large second figure means the matrix, the lens or the lighting is.
+
+- `--chart classic` uses the published D50 colours of the ColorChecker Classic. Under any other light these are only adapted, which adds an error of its own.
+- `--chart FILE.csv --light FILE.csv` uses the chart's measured reflectances and the light's measured spectrum. This is the reference to trust. The reference XYZ is adapted to the ACES white with CAT02, as rawtoaces' spectral solver does.
+- `--lux` with the illuminance measured at the chart prints the `--luminance-constant`. It assumes matte patches lit evenly.
 
 ## Errors and warnings
 
@@ -176,6 +233,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 | `options` | command-line parsing and validation |
 | `metadata` | TIFF/DNG tag walker and opcode parsing |
 | `raw_frame` | LibRaw reading: mosaic, geometry, levels, CFA, exposure |
+| `saturation` | where the sensor clips, when below the stated white level |
 | `dark_model` | dark-model CSV, fitting, per-site dark signal and extra variance |
 | `bracket` | measured exposure ratios and noise model |
 | `merge` | exposure merge, motion handling and the full-colour merge |
@@ -185,6 +243,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 | `finish` | flat field, highlights, repair and demosaic, on mosaic or full-colour sites |
 | `colour` | white balance and matrix through rawtoaces |
 | `writer` | EXR and JSON output |
+| `explain` | text and JSON of `--explain` |
 | `pipeline` | orchestration |
 
 ## Known limits
@@ -199,4 +258,5 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 - Without `--align apply`, motion between frames is not compensated. With it and the default demosaic, moved frames are interpolated per colour plane, which softens detail where they dominate; `--demosaic splat` avoids the second interpolation but has no steep-edge estimate. Groups whose motion cannot be measured (sparse ND frames) are read unshifted, and there is no deghosting between independent sweeps.
 - The CLI is the supported interface. `rawfuse_pipeline` is a build target, but there is no installed, versioned C++ package or stable ABI. Its low-level stages assume validated input, and `run()` sets process-wide OpenEXR/OIIO thread limits (restored on return).
 - Peak memory is dominated by decoding all frames of a group at once, roughly 50 MB per full-resolution frame.
-- Development and testing so far use macOS with synthetic Bayer DNGs. Linux and Windows CI and native CR3 coverage are not yet in place.
+- The tests use synthetic Bayer DNGs. CI builds and tests on macOS and Linux; Windows is untested, and native raw formats such as CR3 are only checked by hand.
+- One 3 × 3 matrix cannot reproduce every colour, because camera sensitivities are not a linear combination of the eye's. Saturated colours and narrow-band lights (LEDs, lasers, sodium lamps) have the largest errors. The whole image shares one illuminant.

@@ -9,6 +9,7 @@
 #include <memory>
 #include <map>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <thread>
@@ -24,6 +25,8 @@ using Warnings = std::vector<std::string>;
 constexpr RGB unitWB{1, 1, 1};
 constexpr Matrix identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 
+struct Point { int row, col; };
+
 struct InputGroup {
     std::string name, calibrationReference;
     std::vector<fs::path> files;
@@ -34,27 +37,31 @@ struct InputGroup {
 };
 
 struct Options {
+    std::vector<std::string> command;  // The arguments as given
     std::vector<fs::path> plain;  // Positional frames; parsed into a single group
     fs::path manifest;
     std::vector<InputGroup> groups;
     fs::path output, report, writeCfa, darkModel;
     std::string space = "aces", wb = "median", matrix = "auto";
     std::string normalize = "geomean", badPixels = "dng", noise = "auto";
-    std::string exposures = "measured";
+    std::string exposures = "measured", saturation = "auto";
     std::optional<Matrix> customMatrix;  // Parsed --matrix custom:FILE
     std::string vignette = "dng", highlights = "reconstruct", demosaic = "bilinear";
-    std::string edges = "ratio", align = "off";
+    std::string edges = "ratio", align = "off", consistency = "auto";
     double outputFloor = 0;
     int reference = 0, clipDilate = 1;
     unsigned threads = 1;
     double deghostEv = 1, darkModelError = 0.10, low = 0.0083, high = 0.88;
     double clipMargin = 0.001;
     std::vector<double> noiseOverride;  // Parsed --noise S,O
+    std::string illuminant;  // Parsed --wb illuminant:NAME, lower case
+    std::optional<double> luminanceConstant;  // cd/m² per unit rate at f/1
+    double fNumber = 0;  // For frames that record none
+    std::vector<struct Point> explain;
     std::optional<int> cameraOffset;  // --camera-timezone, seconds east of UTC
     bool deghost = true, aux = false, force = false, verbose = false, quiet = false, allowSceneDrift = false;
 };
 
-struct Point { int row, col; };
 struct Rect { int top, left, bottom, right; };
 struct GainMap {
     Rect area;
@@ -102,6 +109,9 @@ struct RawFrame {
     int blackRows = 1, blackCols = 1;
     std::vector<float> blackPattern, blackDeltaRows, blackDeltaCols;
     float white = 0;
+    // Raw level at which each colour saturates (saturation.cpp): the white level,
+    // or lower. Values stay scaled by the white level.
+    std::array<float, 3> ceiling{};
     double effective = 0, exifEffective = 0;  // Measured (or EXIF) and EXIF-derived exposure
     double opticalBlackSigma = 0;  // Robust DN spread of masked pixels; 0 when unavailable
     std::array<Noise, 3> noise{};
@@ -109,6 +119,10 @@ struct RawFrame {
     RGB wb = unitWB;
     bool dng = false, hasWB = false;
     Matrix cameraToSRGB{};
+    // XYZ to camera RGB for each calibration illuminant (one for non-DNG files,
+    // LibRaw's D65 matrix), with that illuminant's colour temperature.
+    struct Calibration { double kelvin; Matrix xyzToCamera; };
+    std::vector<Calibration> calibrations;
     size_t inputIndex = 0;
     // The recorded capture date and time, in seconds as if it were UTC, and the
     // UTC capture time once a UTC offset is known (0: unknown).
@@ -128,6 +142,14 @@ struct RawFrame {
     // apply or --demosaic splat): sampleAt scales each site by its own gain.
     std::shared_ptr<const std::vector<float>> gains;
 
+    float meanBlack() const {
+        return std::accumulate(blackPattern.begin(), blackPattern.end(), 0.0f) / float(blackPattern.size());
+    }
+    // The saturation level as a fraction of the range from `black` to white.
+    double saturation(int colour, double black) const {
+        const float level = ceiling[size_t(colour)];
+        return level == white ? 1 : (level - black) / (white - black);
+    }
     uint16_t raw(int row, int col) const { return mosaic[size_t(row) * stride + col]; }
     float black(int row, int col) const {
         if (blackPattern.size() == 1 && blackDeltaRows.empty() && blackDeltaCols.empty())
@@ -184,6 +206,8 @@ struct Preparation {
     std::vector<std::vector<ExposureStep>> exposureSteps;  // Per group
     std::vector<NoiseFit> noiseFits;
 };
+// Sets each frame's `ceiling` from the frames themselves (--saturation auto).
+void findSaturation(const FrameGroups&, const Options&, Warnings&);
 Preparation prepareFrames(const FrameGroups&, const Sidecars&, const Options&, Warnings&);
 // bracket.cpp. Both need clipping and defect masks. measureExposures rescales
 // `effective` of exposure-sorted groups; assignNoise uses those exposures for
@@ -232,11 +256,44 @@ struct MergeResult {
 };
 MergeResult mergePlain(const std::vector<RawFrame>&, const Options&, const Mask& selection = {},
                        bool trackShadow = false);
+// How one site got its value, for --explain.
+struct FrameTrace {
+    size_t input = 0;  // One-based input index within the group
+    SampleState state = SampleState::missing;
+    bool interpolated = false;  // Read through a motion field, over several sites
+    double raw = 0, black = 0, white = 0, exposure = 0;
+    double fraction = 0, rate = 0, sigma = 0, weight = 0;
+};
+struct GroupTrace {
+    std::vector<FrameTrace> frames;
+    Site merged;
+    double gain = 1, offset = 0;
+    bool used = false;
+};
+struct PixelTrace {
+    Point at{};
+    std::vector<GroupTrace> groups;
+    Site composite, repaired;
+    double flatGain = 1;
+    std::array<double, 9> neighbours{};  // Repaired mosaic around the pixel; NaN outside
+    bool planes = false, edge = false;
+    RGB camera{}, output{};
+    uint32_t flags = 0;
+};
 struct SiteMerge {
     Site site;
     bool shadow = false;
 };
-SiteMerge mergeSite(const std::vector<RawFrame>&, int row, int col, const Options&);
+// Whether --consistency applies: `on`, or `auto` with --align apply.
+bool checksConsistency(const Options&);
+// `reference`: the bracket's reference frame, whose clipping enables the consistency
+// rules (merge.cpp); null merges without them. With `weights`, also gives each
+// frame's share of the merge.
+SiteMerge mergeSite(const std::vector<RawFrame>&, int row, int col, const Options&,
+                    const RawFrame* reference = nullptr, std::vector<double>* weights = nullptr);
+// The readings behind `merged`, the group's merged site.
+std::vector<FrameTrace> traceSite(const std::vector<RawFrame>&, size_t reference, int row, int col,
+                                  const Site& merged, const Options&);
 // Frame of a bracket the merge uses as its motion and deghosting reference.
 size_t findReference(const std::vector<RawFrame>&, const Options&);
 // Quads where a frame departs from the reference by more than --deghost-ev
@@ -269,6 +326,7 @@ struct FrameAlignment {
     bool inherited = false;           // Too little overlap: motion of alignedTo, same bracket
     bool unconstrained = false;       // Estimated, but too few consistent tiles to trust
     size_t coverage = 0, overlap = 0, measuredTiles = 0, inlierTiles = 0;
+    size_t ownTiles = 0;              // Inherited frames: tiles that keep their own estimate
     std::array<double, 2> shift{};    // Global translation, sites (rows, columns)
     double gainEv = 0;                // Log2 rate ratio against the reference
     double residualScale = 0, uncertainty = 0, medianShift = 0, maxShift = 0;
@@ -324,7 +382,8 @@ struct GroupMerge {
     std::vector<GroupResult> groups;
 };
 std::vector<InputGroup> readGroups(const fs::path&);
-GroupMerge mergeGroups(const FrameGroups&, const Sidecars&, const Options&, Warnings&);
+GroupMerge mergeGroups(const FrameGroups&, const Sidecars&, const Options&, Warnings&,
+                       std::vector<PixelTrace>& traces);
 Mask readMask(const fs::path&, const Layout&);
 void releaseMosaics(std::vector<RawFrame>&);
 
@@ -347,6 +406,8 @@ struct Colour {
     // The solver rawtoaces used ("spectral", "metadata", ...): --matrix auto
     // resolves to one of the first two. fallback says why auto chose metadata.
     std::string method, fallback;
+    std::string illuminant;  // The spectral solver's illuminant, e.g. "d55"
+    std::string wbSource;    // With --wb illuminant: "spectral" or "color_matrix"
     std::vector<std::string> databases;  // Spectral database search path
 };
 Colour configureColour(const std::vector<RawFrame>&, size_t, const Options&, Warnings&);
@@ -355,19 +416,23 @@ struct Output {
     std::vector<uint16_t> frames;
     std::vector<uint32_t> flags, sources;
     size_t flooredPixels = 0, edgePixels = 0;
+    // Camera RGB and steep-edge use of the --explain pixels, by pixel index.
+    struct Probe { RGB camera{}; bool edge = false; };
+    std::map<size_t, Probe> probes;
 };
 Output render(const std::vector<Site>&, const Layout&, const Colour&, double scale,
               const Options&, const std::vector<uint32_t>& sources);
 std::vector<float> readImage(const fs::path&, const Layout&, int& channels);
 int imageChannels(const fs::path&, const Layout&);
 void writeImage(const fs::path&, const Layout&, const Output&, const RawFrame&, const Colour&,
-                double scale, double referenceAperture, const Options&);
+                double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options&);
 void writeCfa(const fs::path&, const Layout&, const std::vector<Site>&, const Options&,
               const std::vector<uint32_t>& sources);
 
 void printHelp();
 Options parseOptions(int, char**);
 void run(const Options&);
+extern std::atomic<bool> cancelled;  // Makes run() throw at its next step
 
 double number(const std::string&);
 std::vector<double> numberList(const std::string&, size_t expected);

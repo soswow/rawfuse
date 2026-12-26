@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 
-from synthetic import SIZE, close, dng, opcode, read_exr
+from synthetic import BLACK, SIZE, WHITE, close, dng, opcode, read_exr
 
 
 EXE = str(Path(sys.argv.pop(1)).resolve())
@@ -35,7 +35,7 @@ def textured_scene(seed=7):
     return scene
 
 
-class ReviewTests(unittest.TestCase):
+class ReviewBase(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory(prefix="rawfuse-review-")
         self.addCleanup(self.scratch.cleanup)
@@ -55,6 +55,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(output.with_suffix(".json").read_text()), read_exr(output)[1]
 
+
+class ReviewTests(ReviewBase):
     def test_odd_active_area_preserves_grid_and_black_levels(self):
         # DNG CFA and black patterns start at ActiveArea, including odd margins.
         for cfa in ((0, 1, 1, 2), (2, 1, 1, 0), (1, 0, 2, 1), (1, 2, 0, 1)):
@@ -174,7 +176,7 @@ class ReviewTests(unittest.TestCase):
         _, rgb = self.fuse("highlight", "--groups", manifest, "--aux", "--space", "aces",
                            "--wb", "custom:1,2,1", "--matrix", "custom:" + str(matrix))
         i = 10 * SIZE + 10
-        close(rgb["R"][i], 1.6)
+        close(rgb["R"][i], 0.8)  # Custom WB 1,2,1 is applied as 0.5,1,0.5
         self.assertEqual(rgb["source"][i], 65535)
         self.assertEqual(rgb["flags"][i] & (1 | 2), 1 | 2)
 
@@ -615,6 +617,55 @@ class ReviewTests(unittest.TestCase):
             self.assertLess(splat[c], mosaic[c] / 2.5, (splat, mosaic))
         self.assertLess(splat[1], 1e-4)
 
+    def test_consistency_drops_readings_the_bracket_contradicts(self):
+        # Two discs clip the reference (the longest frame) and the 1/40 s frame.
+        # Disc A (true level 16 at the reference exposure) also clips the 1/160 s
+        # frame, and the 1/640 s frame caught it 5x too dim, as a PWM-dimmed LED
+        # sampled off its pulse: the 1/160 s clipping contradicts that reading.
+        # Disc B (level 8) is read by the 1/160 s frame, and the 1/640 s frame
+        # caught it 4x too bright, on its pulse.
+        # Disc C (level 8) clips the 1/40 s frame; the 1/160 s frame caught it dim
+        # and the 1/640 s frame on its pulse. Neither is its mean: the longest
+        # frame's bound stays.
+        def level(y, x, k):
+            if math.hypot(y - 96, x - 64) < 10:
+                return (100, 0.5, 8, 8)[k]
+            if math.hypot(y - 32, x - 32) < 10:
+                return 16 / (5 if k == 0 else 1)
+            if math.hypot(y - 32, x - 96) < 10:
+                return 8 * (4 if k == 0 else 1)
+            return 0.2
+        frames = []
+        for k, divisor in enumerate((64, 16, 4, 1)):
+            path = self.folder / f"flicker{k}.dng"
+            dng(path, (1, 10 * divisor), lambda y, x, c, k=k, d=divisor: min(1, level(y, x, k) / d))
+            frames.append(path)
+        background = 31 * SIZE + 64
+        a, b, d = 32 * SIZE + 32, 32 * SIZE + 96, 96 * SIZE + 64
+        def fused(name, mode):
+            report, rgb = self.fuse(name, *frames, "--reference", "4", "--highlights", "bound", "--aux",
+                                    "--consistency", mode)
+            # Levels relative to the background (0.2).
+            return report, {i: 0.2 * rgb["G"][i] / rgb["G"][background] for i in (a, b, d)}, rgb
+        report, off, _ = fused("consistency-off", "auto")
+        self.assertFalse(report["consistency"]["applied"])
+        close(off[a], 3.2, 0.01)
+        self.assertGreater(off[b], 9)
+        report, on, rgb = fused("consistency-on", "on")
+        self.assertTrue(report["consistency"]["applied"])
+        # Disc A keeps the 1/160 s frame's clipping bound; disc B the 1/160 s reading.
+        close(on[a], 16 * 0.999, 0.01)
+        self.assertEqual(rgb["flags"][a] & (1 | 32), 1 | 32)
+        close(on[b], 8, 0.01)
+        self.assertEqual(rgb["flags"][b] & 4, 4)
+        close(on[d], 4 * 0.999, 0.01)
+        self.assertEqual(rgb["flags"][d] & (1 | 32), 1 | 32)
+        # Away from clipping the bracket agrees and nothing changes.
+        _, plain = self.fuse("consistency-plain", *frames, "--reference", "4", "--highlights", "bound")
+        _, checked = self.fuse("consistency-checked", *frames, "--reference", "4", "--highlights", "bound",
+                               "--consistency", "on")
+        self.assertEqual(plain["G"][background], checked["G"][background])
+
     def test_nd_gate_counts_distinct_sites(self):
         # Repeated filtered frames of one small patch add observations, not coverage.
         base = self.folder / "base.dng"
@@ -701,6 +752,77 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(report["groups"][0]["exposure_steps"][0]["applied"])
         self.assertTrue(any("differs from EXIF by 0.50 EV" in w for w in report["warnings"]))
 
+    def test_motion_does_not_bias_measured_exposure(self):
+        # The long frame moved by two sites over texture that clips in part of it:
+        # sites bright in the long frame drop out, those dark in it stay.
+        size = 192
+        rng = random.Random(3)
+        waves = [(rng.uniform(0, 7), rng.uniform(6, 20), rng.uniform(0, 3), 1) for _ in range(12)]
+        def scene(y, x):
+            return 0.13 * math.exp(0.35 * sum(math.sin(2 * math.pi * (x * math.cos(t) + y * math.sin(t)) / l + p)
+                                              for p, l, t, _ in waves))
+        for label, true_ratio in (("nominal", 4), ("shutter-error", 4 * 2 ** 0.1)):
+            short, long = self.folder / "s.dng", self.folder / "l.dng"
+            dng(short, (1, 40), lambda y, x, c: min(1, scene(y, x)), width=size, height=size)
+            dng(long, (1, 10), lambda y, x, c: min(1, true_ratio * scene(y + 2, x + 1)), width=size, height=size)
+            report, _ = self.fuse("moved-" + label, short, long, "--no-deghost")
+            step, = report["groups"][0]["exposure_steps"]
+            self.assertTrue(step["applied"])
+            self.assertLess(abs(math.log2(step["ratio"] / true_ratio)), 0.03, label)
+
+    def test_saturation_below_the_white_level_is_found(self):
+        # The sensor stops at 0.8 of the stated range. A gradient reaches 5 at the
+        # reference exposure, so the frames clip over different areas.
+        def frame(name, seconds, exposure, ceiling, scene):
+            path = self.folder / name
+            dng(path, seconds, lambda y, x, c: min(ceiling, exposure * scene(y, x)))
+            return path
+        ramp = lambda y, x: 5 * (x / SIZE) ** 2 + 0.05
+        frames = [frame("a.dng", (1, 160), 1 / 16, 0.8, ramp), frame("b.dng", (1, 40), 1 / 4, 0.8, ramp),
+                  frame("c.dng", (1, 10), 1, 0.8, ramp)]
+        at = 64 * SIZE + 100  # 3.1: clips in c, near the ceiling of b
+        report, rgb = self.fuse("found", *frames, "--no-deghost", "--normalize", "none", "--aux")
+        level = report["inputs"][0]["saturation_level"][1]
+        close(level, BLACK + 0.79 * (WHITE - BLACK), 0.002)
+        self.assertTrue(any("saturates below its stated white level" in w for w in report["warnings"]))
+        close(rgb["G"][at] * 0.1, ramp(64, 100), 0.03)
+        _, wrong = self.fuse("metadata", *frames, "--no-deghost", "--normalize", "none", "--saturation", "metadata")
+        self.assertLess(wrong["G"][at] * 0.1, 0.7 * ramp(64, 100))
+        # Two frames: only one clips, and the shorter shows the scene was brighter.
+        report, _ = self.fuse("proved", frames[0], frames[2], "--no-deghost")
+        close(report["inputs"][0]["saturation_level"][1], level, 1e-3)
+        # A flat bright patch piles up too, but nothing shows that it clipped.
+        patch = lambda y, x: 0.7 if x > 64 else 0.05
+        flat = [frame("p.dng", (1, 40), 1 / 4, 1, patch), frame("q.dng", (1, 10), 1, 1, patch)]
+        report, _ = self.fuse("patch", *flat, "--no-deghost")
+        close(report["inputs"][0]["saturation_level"][1], WHITE, 1e-6)
+        report, _ = self.fuse("given", frames[2], "--saturation", str(BLACK + 0.79 * (WHITE - BLACK)))
+        close(report["inputs"][0]["saturation_level"][1], level, 1e-3)
+        self.fuse("bad", frames[2], "--saturation", "10", error="between the black and white")
+
+    def test_mhc_keeps_neutral_texture_neutral(self):
+        # A grey scene seen with unequal channel sensitivities: the demosaic must
+        # not turn its detail into colour.
+        sensitivity = (0.5, 1, 0.625)
+        frame = self.folder / "grey.dng"
+        def scene(y, x):
+            return 0.3 * (1 + 0.5 * math.sin(2 * math.pi * (0.8 * x + 0.6 * y) / 7))
+        dng(frame, (1, 10), lambda y, x, c: sensitivity[c] * scene(y, x))
+        def cast(*args):
+            _, rgb = self.fuse("grey", frame, "--space", "camera", "--force", *args)
+            errors = []
+            for y in range(8, SIZE - 8):
+                for x in range(8, SIZE - 8):
+                    r, g, b = (rgb[k][y * SIZE + x] / s for k, s in zip("RGB", sensitivity))
+                    errors += [r / g - 1, b / g - 1]
+            return math.sqrt(sum(e * e for e in errors) / len(errors))
+        cast_mhc = cast("--demosaic", "mhc", "--edges", "linear")
+        # The same scene recorded with equal channels is the best MHC can do.
+        balanced = self.folder / "balanced.dng"
+        dng(balanced, (1, 10), lambda y, x, c: scene(y, x), neutral=((1, 1), (1, 1), (1, 1)))
+        frame, sensitivity = balanced, (1, 1, 1)
+        close(cast_mhc, cast("--demosaic", "mhc", "--edges", "linear"), 0.02)
+
     def test_unmeasurable_step_borrows_the_camera_shutter_correction(self):
         true_ratio = 4 * 2 ** 0.1
         frames = {}
@@ -744,6 +866,152 @@ class ReviewTests(unittest.TestCase):
         report, _ = self.fuse("generic", long)
         self.assertEqual(report["noise_profile"]["source"], "generic")
         self.assertTrue(any("generic profile" in w for w in report["warnings"]))
+
+
+# The DNG fixture's ColorMatrix1 (XYZ to camera), written by synthetic.dng().
+COLOR_MATRIX = ((0.671, -0.237, -0.083), (-0.305, 1.175, 0.142), (-0.051, 0.106, 0.507))
+BRADFORD = ((0.8951, 0.2664, -0.1614), (-0.7502, 1.7135, 0.0367), (0.0389, -0.0685, 1.0296))
+ACES_PRIMARIES = ((0.7347, 0.2653), (0.0, 1.0), (0.0001, -0.077))
+ACES_WHITE = (0.32168 / 0.33767, 1.0, (1 - 0.32168 - 0.33767) / 0.33767)
+
+
+def times(m, v):
+    return tuple(sum(a * b for a, b in zip(row, v)) for row in m)
+
+
+def solve(m, v):
+    """m⁻¹ · v by Cramer's rule."""
+    def det(a):
+        return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+                a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]))
+    return tuple(det([[v[r] if c == k else m[r][c] for c in range(3)] for r in range(3)]) / det(m)
+                 for k in range(3))
+
+
+def reference_ap0(raw, neutral):
+    """AP0 of a raw camera triplet, from the definitions alone: ColorMatrix to XYZ,
+    Bradford from the camera neutral to the ACES white, then the AP0 primaries. A
+    neutral keeps its green level."""
+    white = solve(COLOR_MATRIX, neutral)
+    xyz = tuple(v / white[1] for v in solve(COLOR_MATRIX, raw))
+    source = times(BRADFORD, tuple(v / white[1] for v in white))
+    target = times(BRADFORD, ACES_WHITE)
+    adapted = solve(BRADFORD, tuple(c * t / s for c, t, s in zip(times(BRADFORD, xyz), target, source)))
+    primaries = tuple(zip(*((x, y, 1 - x - y) for x, y in ACES_PRIMARIES)))  # Columns are R, G, B
+    scale = solve(primaries, ACES_WHITE)
+    return tuple(v / s for v, s in zip(solve(primaries, adapted), scale))
+
+
+class ColourTests(ReviewBase):
+    """Known colours through the whole program."""
+
+    def ap0(self, name, raw, neutral, *args):
+        frame = self.folder / (name + ".dng")
+        dng(frame, (1, 1), lambda y, x, c: raw[c],
+            neutral=tuple((round(n * 10000), 10000) for n in neutral))
+        report, rgb = self.fuse(name, frame, "--space", "aces", "--normalize", "none", *args)
+        return report, tuple(rgb[c][1000] for c in "RGB")
+
+    def test_neutral_keeps_its_level_under_any_white_balance(self):
+        # Daylight, tungsten (red multiplier below green) and shade neutrals.
+        for i, neutral in enumerate(((0.5, 1, 0.625), (1.25, 1, 0.4), (0.4, 1, 0.8))):
+            for method in ("metadata", "adobe"):
+                with self.subTest(neutral=neutral, matrix=method):
+                    _, rgb = self.ap0(f"neutral-{i}-{method}", [0.2 * n for n in neutral], neutral,
+                                      "--matrix", method)
+                    for value in rgb:
+                        close(value, 0.2, 5e-5)
+
+    def test_white_balance_scale_does_not_change_exposure(self):
+        for i, factor in enumerate((1, 2, 0.3)):
+            wb = ",".join(str(factor * w) for w in (2, 1, 1.6))
+            report, rgb = self.ap0(f"scale-{i}", (0.1, 0.2, 0.125), (0.5, 1, 0.625),
+                                   "--wb", "custom:" + wb, "--matrix", "metadata")
+            for value in rgb:
+                close(value, 0.2, 5e-5)
+            for value, expected in zip(report["white_balance"]["multipliers"], (2, 1, 1.6)):
+                close(value, expected)
+
+    def test_dng_colours_match_an_independent_transform(self):
+        neutral = (0.5, 1, 0.625)
+        for i, raw in enumerate(((0.3, 0.2, 0.05), (0.05, 0.3, 0.1), (0.05, 0.15, 0.3), (0.25, 0.4, 0.2))):
+            with self.subTest(raw=raw):
+                _, rgb = self.ap0(f"patch-{i}", raw, neutral, "--matrix", "metadata")
+                for value, expected in zip(rgb, reference_ap0(raw, neutral)):
+                    close(value, expected, 1e-4)
+
+    def test_scene_white_from_an_illuminant(self):
+        # Published chromaticities. Without spectral data the camera's matrix gives the white.
+        for name, (x, y) in (("D65", (0.31272, 0.32903)), ("d50", (0.34567, 0.35850)), ("2856K", (0.44757, 0.40745))):
+            with self.subTest(illuminant=name):
+                camera = times(COLOR_MATRIX, (x / y, 1, (1 - x - y) / y))
+                report, rgb = self.ap0("white-" + name, [0.2 * v / camera[1] for v in camera], (0.5, 1, 0.625),
+                                       "--wb", "illuminant:" + name)
+                self.assertEqual(report["white_balance"]["illuminant_source"], "color_matrix")
+                for value, expected in zip(report["white_balance"]["multipliers"], camera):
+                    close(value, camera[1] / expected, 4e-3)
+                for value in rgb:
+                    close(value, 0.2, 5e-4)
+        frame = self.folder / "white-D65.dng"
+        self.fuse("bad-light", frame, "--space", "aces", "--wb", "illuminant:candle", error="unknown illuminant 'candle'")
+        self.fuse("no-light", frame, "--space", "aces", "--wb", "illuminant:", error="needs a name")
+
+    def test_luminance_scale(self):
+        # A rate of 0.2 at f/2.2: the constant times N² times the rate.
+        raw, neutral = (0.1, 0.2, 0.125), (0.5, 1, 0.625)
+        report, rgb = self.ap0("nominal", raw, neutral, "--normalize", "luminance")
+        close(rgb[1], 1.2 * 2.2 ** 2 * 0.2, 1e-3)
+        close(report["white_luminance"], 1)
+        self.assertTrue(any("nominal constant" in w for w in report["warnings"]))
+        report, rgb = self.ap0("measured", raw, neutral, "--normalize", "luminance", "--luminance-constant", 2)
+        close(rgb[1], 2 * 2.2 ** 2 * 0.2, 1e-3)
+        self.assertFalse(any("nominal constant" in w for w in report["warnings"]))
+        # Other scales record what 1.0 stands for.
+        report, rgb = self.ap0("recorded", raw, neutral, "--luminance-constant", 2)
+        close(rgb[1] * report["white_luminance"], 2 * 2.2 ** 2 * 0.2, 1e-3)
+
+        manual = self.folder / "manual.dng"
+        dng(manual, (1, 1), lambda y, x, c: raw[c], aperture=(0, 1))
+        aces = ("--space", "aces", "--normalize", "luminance")
+        self.fuse("manual", manual, *aces, error="pass --f-number")
+        _, planes = self.fuse("manual", manual, *aces, "--f-number", 4)
+        close(planes["G"][1000], 1.2 * 16 * 0.2, 2e-3)
+
+    def test_explanation_follows_the_pixel(self):
+        frames = []
+        for i, exposure in enumerate(((1, 4), (1, 1), (4, 1))):
+            frames.append(self.folder / f"explain-{i}.dng")
+            time = exposure[0] / exposure[1]
+            dng(frames[-1], exposure, lambda y, x, c: min(1, time * (0.4 + 0.001 * (x + y))), neutral=((1, 1),) * 3)
+        for demosaic in ("bilinear", "mhc", "splat"):
+            with self.subTest(demosaic=demosaic):
+                report, rgb = self.fuse("explain-" + demosaic, *frames, "--space", "aces", "--demosaic", demosaic,
+                                        "--explain", "10,20", "--explain", "33,41")
+                self.assertEqual(len(report["explain"]), 2)
+                for trace in report["explain"]:
+                    i = trace["row"] * SIZE + trace["col"]
+                    for value, channel in zip(trace["output_rgb"], "RGB"):
+                        self.assertEqual(value, rgb[channel][i])
+                    # The printed steps reproduce the pixel.
+                    balanced = [v * w for v, w in zip(trace["camera_rgb"], report["white_balance"]["multipliers"])]
+                    for value, expected in zip(times(report["matrix"]["values"], balanced), trace["output_rgb"]):
+                        close(value * trace["scale"], expected, 1e-5)
+                    group, = trace["groups"]
+                    used = [f for f in group["frames"] if f["weight"] > 0]
+                    self.assertEqual([f["state"] for f in group["frames"]], ["usable", "usable", "clipped"])
+                    close(sum(f["weight"] for f in used), 1, 1e-9)
+                    close(sum(f["weight"] * f["rate"] for f in used), group["merged"]["value"], 1e-5)
+                    self.assertTrue(group["used"])
+        self.fuse("explain-outside", *frames, "--explain", f"{SIZE},0", error="outside the 128 x 128")
+
+
+def load_tests(loader, tests, pattern):
+    """RAWFUSE_TEST_SHARD=K/N runs every Nth test from the Kth, so CTest can run
+    the suite in parallel. All shards together run every test once."""
+    shard, _, count = os.environ.get("RAWFUSE_TEST_SHARD", "0/1").partition("/")
+    cases = [test(name) for test in (ReviewTests, ColourTests) for name in loader.getTestCaseNames(test)]
+    return unittest.TestSuite(cases[int(shard)::int(count)])
 
 
 if __name__ == "__main__":

@@ -218,7 +218,7 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
 }
 
 GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
-                       const Options& o, Warnings& warnings) {
+                       const Options& o, Warnings& warnings, std::vector<PixelTrace>& traces) {
     const auto& validity = sidecars.valid;
     const auto layout = frames.front()->front().layout;
     // A group's mosaics are needed by its own contribution merge and by any
@@ -278,6 +278,14 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
         if (!g) result.mosaic.reference = contribution.reference;
         RGB gain = unitWB;
         for (int c = 0; c < 3; ++c) gain[c] = std::exp2(groupResult.ev[c]);
+        for (auto& trace : traces) {
+            GroupTrace t;
+            t.merged = contribution.sites[layout.index(trace.at.row, trace.at.col) * channels +
+                (channels == 1 ? 0 : size_t(layout.colour(trace.at.row, trace.at.col)))];
+            t.frames = traceSite(*frames[g], contribution.reference, trace.at.row, trace.at.col, t.merged, options);
+            if (attenuated) t.gain = gain[size_t(layout.colour(trace.at.row, trace.at.col))];
+            trace.groups.push_back(std::move(t));
+        }
         auto replacesAt = [&](size_t i) { return !g || (!contributionMask.empty() && contributionMask[i]); };
 
         // An additive offset between this group and the composite so far (the open
@@ -410,6 +418,18 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                 if (uncorrected > 0) row.share[colour].push_back(float(offset / uncorrected));
             }
         });
+        for (auto& trace : traces) {
+            const int colour = layout.colour(trace.at.row, trace.at.col);
+            const size_t j = layout.index(trace.at.row, trace.at.col) * channels + (channels == 1 ? 0 : size_t(colour));
+            trace.composite = result.mosaic.sites[j];
+            auto& t = trace.groups.back();
+            if (result.sources[j] != g + 1) continue;
+            for (auto& earlier : trace.groups) earlier.used = false;
+            t.used = true;
+            double offset = 0;
+            if (field && field->at(trace.at.row, trace.at.col, colour, offset))
+                t.offset = double(t.merged.signal) * t.gain - trace.composite.signal;
+        }
         if (matching) {
             auto& match = *groupResult.match;
             std::array<std::vector<double>, 3> offsets, shares;

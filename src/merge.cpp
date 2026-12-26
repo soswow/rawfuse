@@ -82,8 +82,36 @@ namespace {
 // reported is noise only.
 constexpr double interpolationGate = 10;
 
+// Consistency where the reference frame is not usable. Quad deghosting compares
+// every frame with the bracket's reference, so it cannot look where the
+// reference clips: bright lights, where the shortest frames are all there is.
+// There a flickering light (a PWM-dimmed LED, sampled by a short exposure at
+// some phase of its cycle) or motion makes the remaining frames disagree, and a
+// noise-weighted mean of them steps wherever the set of usable frames changes:
+// rings around each light. A longer exposure averages more of the cycle, so the
+// frames no longer than the reference are consulted from the longest down:
+// - A clipped frame proves the light's mean over its exposure was at least its
+//   bound. When the next usable reading is below that bound by the deghosting
+//   threshold, the short frames caught other phases, dim or at a flash's peak,
+//   and none of them is the light's mean: the site keeps the bound, flagged
+//   INCONSISTENT.
+// - Otherwise that reading stands in for the reference. With deghosting on, a
+//   reading that departs from it by more than the deghost threshold and
+//   localSigmas of their combined noise is dropped, flagged MOVING.
+// Frames longer than the reference prove nothing: in a hand-held bracket they
+// are the most blurred, and their clipped areas spread along the shake.
+// Where the reference is usable, or no reading is dropped, the merge is as
+// without these rules.
+constexpr double localSigmas = 4;
+
 template<class Read>
-SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read, const Options& o) {
+SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read, const Options& o,
+                     const RawFrame* reference = nullptr, std::vector<double>* weights = nullptr) {
+    if (weights) weights->assign(frames.size(), 0);
+    auto only = [&](const Measurement& m) {
+        if (weights) (*weights)[size_t(m.frame - frames.data())] = 1;
+        return one(m, colour);
+    };
     double seed = 0, seedWeight = 0;
     double bound = -1;  // Strongest clipped lower bound, in signal per unit exposure
     std::optional<Measurement> aboveHigh, adjacent;
@@ -91,33 +119,83 @@ SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read,
     thread_local std::vector<Measurement> usable;
     usable.clear();
     usable.reserve(frames.size());
+    const double referenceExposure = reference ? reference->effective : 0;
+    bool referenceUsable = false;
+    // Clipped frames no longer than the reference: exposure and bound.
+    thread_local std::vector<std::pair<double, double>> clips;
+    clips.clear();
     for (const auto& frame : frames) {
         const auto s = read(frame);
         const double exposure = frame.effective;
-        if (s.state == SampleState::clipped) bound = std::max(bound, std::max(0.0, double(s.fraction)) / exposure);
+        if (s.state == SampleState::clipped) {
+            const double clip = std::max(0.0, double(s.fraction)) / exposure;
+            bound = std::max(bound, clip);
+            if (exposure <= referenceExposure) clips.push_back({exposure, clip});
+        }
+        referenceUsable |= &frame == reference && s.state == SampleState::usable;
         if (s.state == SampleState::aboveHigh && (!aboveHigh || exposure < aboveHigh->exposure))
             aboveHigh = {&frame, exposure, s.fraction, s.extra, s.spread, s.detail};
         if (s.state == SampleState::adjacentClip && (!adjacent || exposure < adjacent->exposure))
             adjacent = {&frame, exposure, s.fraction, s.extra, s.spread, s.detail};
         if (s.state != SampleState::usable) continue;
         usable.push_back({&frame, exposure, s.fraction, s.extra, s.spread, s.detail});
-        const double weight = std::max(0.0, std::min(s.fraction - o.low, o.high - s.fraction));
-        seed += weight * s.fraction / exposure;
+    }
+    // Readings the bracket itself contradicts where the reference is not usable
+    // (consistency, above).
+    uint16_t rejected = 0;
+    const double disagreement = std::exp2(o.deghostEv);
+    const bool check = reference && !referenceUsable;
+    const Measurement* standIn = nullptr;
+    if (check) {
+        for (const auto& m : usable)
+            if (m.exposure <= referenceExposure && (!standIn || m.exposure > standIn->exposure)) standIn = &m;
+        const Measurement* tested = standIn ? standIn : aboveHigh ? &*aboveHigh : adjacent ? &*adjacent : nullptr;
+        double proof = -1;
+        if (tested)
+            for (const auto& [exposure, clip] : clips) if (exposure > tested->exposure) proof = std::max(proof, clip);
+        if (proof > 0 && tested->fraction * disagreement < proof * tested->exposure)
+            return {{float(proof), 0, uint16_t(lowerBound | inconsistent), 0}, false};
+        if (!o.deghost) standIn = nullptr;
+    }
+    if (standIn && usable.size() > 1) {
+        auto rateVariance = [&](const Measurement& m) {
+            return variance(m.frame->noise[colour], m.fraction, m.extra, m.spread) / (m.exposure * m.exposure);
+        };
+        const RawFrame* longestFrame = standIn->frame;
+        const double rate0 = standIn->fraction / standIn->exposure, var0 = rateVariance(*standIn);
+        const auto end = std::remove_if(usable.begin(), usable.end(), [&](const Measurement& m) {
+            if (m.frame == longestFrame) return false;
+            const double rate = m.fraction / m.exposure;
+            return std::abs(rate - rate0) > localSigmas * std::sqrt(rateVariance(m) + var0) &&
+                   (rate > rate0 * disagreement || rate * disagreement < rate0);
+        });
+        if (end != usable.end()) {
+            usable.erase(end, usable.end());
+            rejected |= moving;
+        }
+    }
+    for (size_t k = 0; k < usable.size(); ++k) {
+        const auto& m = usable[k];
+        const double weight = std::max(0.0, std::min(m.fraction - o.low, o.high - m.fraction));
+        seed += weight * m.fraction / m.exposure;
         seedWeight += weight;
-        if (usable.size() == 1 || exposure > usable[longest].exposure) longest = usable.size() - 1;
+        if (k == 0 || m.exposure > usable[longest].exposure) longest = k;
     }
     if (usable.empty()) {
-        if (aboveHigh) return {one(*aboveHigh, colour), false};
+        if (aboveHigh) return {only(*aboveHigh), false};
         if (adjacent) {
-            auto fallback = one(*adjacent, colour);
+            auto fallback = only(*adjacent);
             fallback.flags |= adjacentClipFallback;
             return {fallback, adjacent->fraction < o.low};
         }
         if (bound >= 0) return {{float(bound), 0, lowerBound, 0}, false};
         return {{0, 0, missing, 0}, false};
     }
-    if (usable.size() == 1)
-        return {one(usable.front(), colour), usable.front().fraction < o.low};
+    if (usable.size() == 1) {
+        auto value = only(usable.front());
+        value.flags |= rejected;
+        return {value, usable.front().fraction < o.low};
+    }
     const auto& reach = usable[longest];
     seed = std::max(0.0, seedWeight > 0 ? seed / seedWeight : reach.fraction / reach.exposure);
     // Scene detail from the least noisy interpolated frame, and the noise of a
@@ -142,20 +220,64 @@ SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read,
         const double scaledWeight = geometry * m.exposure / var;
         sum += scaledWeight * m.fraction;
         total += scaledWeight * m.exposure;
+        if (weights) (*weights)[size_t(m.frame - frames.data())] = scaledWeight * m.exposure;
         noise2 += scaledWeight * scaledWeight * var;
         shadow &= m.fraction < o.low;
     }
+    if (weights) for (double& w : *weights) w /= total;
     const double merged = detail > 0 ? noise2 / (total * total) : 1 / total;
-    return {{float(sum / total), float(merged), 0, uint16_t(usable.size())}, shadow};
+    return {{float(sum / total), float(merged), rejected, uint16_t(usable.size())}, shadow};
 }
 
 } // namespace
 
-SiteMerge mergeSite(const std::vector<RawFrame>& frames, int row, int col, const Options& o) {
+bool checksConsistency(const Options& o) {
+    return o.consistency == "on" || (o.consistency == "auto" && o.align == "apply");
+}
+
+SiteMerge mergeSite(const std::vector<RawFrame>& frames, int row, int col, const Options& o,
+                    const RawFrame* reference, std::vector<double>* weights) {
     const auto& layout = frames.front().layout;
     const size_t index = layout.index(row, col);
     return accumulate(frames, layout.colour(row, col),
-                      [&](const RawFrame& frame) { return sample(frame, row, col, index, o); }, o);
+                      [&](const RawFrame& frame) { return sample(frame, row, col, index, o); }, o, reference, weights);
+}
+
+std::vector<FrameTrace> traceSite(const std::vector<RawFrame>& frames, size_t reference, int row, int col,
+                                  const Site& merged, const Options& o) {
+    const auto& layout = frames.front().layout;
+    const size_t index = layout.index(row, col);
+    std::vector<double> weights;
+    mergeSite(frames, row, col, o, checksConsistency(o) ? &frames[reference] : nullptr, &weights);
+    // A moving site takes the reference frame alone where that is usable.
+    if ((merged.flags & moving) && sample(frames[reference], row, col, index, o).state == SampleState::usable) {
+        weights.assign(frames.size(), 0);
+        weights[reference] = 1;
+    }
+    if (merged.flags & uncovered) weights.assign(frames.size(), 0);
+    std::vector<FrameTrace> result;
+    for (size_t k = 0; k < frames.size(); ++k) {
+        const auto& f = frames[k];
+        const auto s = sample(f, row, col, index, o);
+        FrameTrace t;
+        t.input = f.inputIndex + 1;
+        t.state = s.state;
+        t.interpolated = bool(f.motion);
+        t.raw = f.raw(row, col);
+        t.black = f.black(row, col);
+        t.white = f.white;
+        t.exposure = f.effective;
+        t.weight = weights[k];
+        if (s.state == SampleState::missing) t.fraction = t.rate = t.sigma = NAN;
+        else {
+            const auto site = one({&f, f.effective, s.fraction, s.extra, s.spread}, layout.colour(row, col));
+            t.fraction = s.fraction;
+            t.rate = site.signal;
+            t.sigma = s.state == SampleState::clipped ? NAN : std::sqrt(double(site.variance));
+        }
+        result.push_back(t);
+    }
+    return result;
 }
 
 Mask motionQuads(const std::vector<RawFrame>& frames, size_t reference, const Options& o) {
@@ -199,6 +321,7 @@ MergeResult mergePlain(const std::vector<RawFrame>& frames, const Options& o, co
     result.reference = findReference(frames, o);
     const auto& ref = frames[result.reference];
     const auto motion = motionQuads(frames, result.reference, o);
+    const bool consistent = checksConsistency(o);
     result.sites.resize(layout.size());
     if (trackShadow) result.shadowSites.resize(layout.size());
     std::atomic<size_t> shadow{0};
@@ -221,7 +344,7 @@ MergeResult mergePlain(const std::vector<RawFrame>& frames, const Options& o, co
                     continue;
                 }
             }
-            auto value = mergeSite(frames, row, col, o);
+            auto value = mergeSite(frames, row, col, o, consistent ? &ref : nullptr);
             if (isMoving) value.site.flags |= moving;
             result.sites[index] = value.site;
             shadows += value.shadow;
@@ -240,6 +363,7 @@ MergeResult mergeSplat(const std::vector<RawFrame>& frames, const Options& o, co
     result.reference = findReference(frames, o);
     const auto& ref = frames[result.reference];
     const auto motion = motionQuads(frames, result.reference, o);
+    const bool consistent = checksConsistency(o);
     // Offsets, within a pixel's quad, of a site of each colour: it fixes the
     // lattice a colour the pixel does not measure is read on.
     std::array<Point, 3> anchor{};
@@ -285,7 +409,7 @@ MergeResult mergeSplat(const std::vector<RawFrame>& frames, const Options& o, co
                         continue;
                     }
                 }
-                auto value = accumulate(frames, c, read, o);
+                auto value = accumulate(frames, c, read, o, consistent ? &ref : nullptr);
                 if (isMoving) value.site.flags |= moving;
                 result.sites[j] = value.site;
                 shadows += value.shadow;

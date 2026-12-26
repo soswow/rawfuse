@@ -28,7 +28,8 @@ void addChannel(exr::Header& header, exr::FrameBuffer& buffer, const char* name,
 }
 
 void headerAttributes(exr::Header& header, const RawFrame& reference, const Colour& colour,
-                      double scale, double referenceAperture, const Options& o) {
+                      double scale, double referenceAperture, std::optional<double> whiteLuminance,
+                      const Options& o) {
     header.insert("rawfuse:version", exr::StringAttribute(RAWFUSE_VERSION));
     header.insert("rawfuse:space", exr::StringAttribute(o.space == "aces" ? "aces-ap0" : "camera"));
     header.insert("rawfuse:exposureReference", exr::FloatAttribute(float(scale)));
@@ -42,6 +43,8 @@ void headerAttributes(exr::Header& header, const RawFrame& reference, const Colo
         header.insert("rawfuse:matrix", exr::M33fAttribute(values));
     }
     if (!colour.method.empty()) header.insert("rawfuse:matrixMethod", exr::StringAttribute(colour.method));
+    if (!colour.illuminant.empty()) header.insert("rawfuse:illuminant", exr::StringAttribute(colour.illuminant));
+    if (whiteLuminance) exr::addWhiteLuminance(header, float(*whiteLuminance));
     header.insert("rawfuse:report", exr::StringAttribute(o.report.filename().string()));
     if (o.space == "aces") {
         exr::addChromaticities(header, exr::Chromaticities(
@@ -104,10 +107,10 @@ Mask readMask(const fs::path& path, const Layout& layout) {
 
 void writeImage(const fs::path& path, const Layout& layout, const Output& output,
                 const RawFrame& ref, const Colour& colour,
-                double scale, double referenceAperture, const Options& o) {
+                double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options& o) {
     exr::Header header(layout.width, layout.height);
     header.compression() = exr::ZIP_COMPRESSION;
-    headerAttributes(header, ref, colour, scale, referenceAperture, o);
+    headerAttributes(header, ref, colour, scale, referenceAperture, whiteLuminance, o);
     exr::FrameBuffer buffer;
     constexpr const char* rgbNames[] = {"R", "G", "B"};
     constexpr const char* varNames[] = {"var.R", "var.G", "var.B"};

@@ -18,19 +18,80 @@ int strideFor(const Layout& layout, double budget) {
     return stride;
 }
 
-// Calls visit(xa, xb) for sites that both frames record as plain usable samples.
-template<class Visit>
-void forUsablePairs(const RawFrame& a, const RawFrame& b, const Options& o, int stride, Visit visit) {
+// Exposure ratio of frame b (longer) to a from sites both measure well.
+//
+// Taking every such site biases the median once the scene moves: a site bright
+// in b clips and drops out, while one dark in b stays, so the ratio reads low.
+// The selection must therefore not depend on which of the two readings is high.
+// With d = ln(xb/xa) and q = ln(xa·xb)/2, exchanging the two scene brightnesses
+// flips d about the true log ratio and leaves q alone. The range limits allow
+// d only up to 2·min(q − ln low, ln high − q), so departures below the ratio
+// are cut at the same distance as those above it. Likewise a site is left out
+// when a's own neighbourhood would clip in b, as b's clipped neighbourhood
+// leaves it out. Both cuts are centred on the ratio, which is found by iteration.
+struct RatioSite { float q, d, brightest; };
+
+std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Options& o, int stride,
+                                  double low) {
     const auto& layout = a.layout;
-    for (int y = 0; y < layout.height; y += stride)
+    std::vector<std::vector<RatioSite>> rows(size_t((layout.height + stride - 1) / stride));
+    parallelRows(int(rows.size()), o.threads, [&](int r) {
+        const int y = r * stride;
         for (int x = 0; x < layout.width; x += stride) {
             const size_t i = layout.index(y, x);
             const auto sa = sample(a, y, x, i, o);
-            if (sa.state != SampleState::usable || sa.extra != 0) continue;
+            if (sa.state != SampleState::usable || sa.extra != 0 || sa.fraction < low) continue;
             const auto sb = sample(b, y, x, i, o);
-            if (sb.state != SampleState::usable || sb.extra != 0) continue;
-            visit(double(sa.fraction), double(sb.fraction));
+            if (sb.state != SampleState::usable || sb.extra != 0 || sb.fraction <= 0) continue;
+            float brightest = sa.fraction;
+            for (int v = std::max(0, y - o.clipDilate); v <= std::min(layout.height - 1, y + o.clipDilate); ++v)
+                for (int u = std::max(0, x - o.clipDilate); u <= std::min(layout.width - 1, x + o.clipDilate); ++u) {
+                    const auto s = sample(a, v, u, layout.index(v, u), o);
+                    if (s.state != SampleState::missing) brightest = std::max(brightest, s.fraction);
+                }
+            const double la = std::log(double(sa.fraction)), lb = std::log(double(sb.fraction));
+            rows[size_t(r)].push_back({float((la + lb) / 2), float(lb - la), std::log(brightest)});
         }
+    });
+    std::vector<RatioSite> result;
+    for (const auto& row : rows) result.insert(result.end(), row.begin(), row.end());
+    return result;
+}
+
+struct RatioFit {
+    double ratio;           // ln
+    size_t count = 0;       // Sites behind it
+    bool agreed = false;    // Whether those are most of the sites that could be
+};
+RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, double low,
+                                        const RawFrame& longer, const Options& o) {
+    double saturation = 1;
+    for (int c = 0; c < 3; ++c) saturation = std::min(saturation, longer.saturation(c, longer.meanBlack()));
+    const double logLow = std::log(low), logHigh = std::log(o.high * saturation);
+    const double logClip = std::log(saturation - o.clipMargin);
+    // Sites with little room around the ratio say nothing about it.
+    double ratio = start;
+    size_t count = 0, comparable = 0;
+    std::vector<double> kept;
+    for (int pass = 0; pass < 30; ++pass) {
+        const double room = std::min(0.25, (logHigh - logLow - ratio) / 2);
+        kept.clear();
+        comparable = 0;
+        if (!(room > 0)) return {start};
+        for (const auto& s : sites) {
+            const double reach = 2 * std::min(s.q - logLow, logHigh - s.q) - ratio;
+            if (reach < room || s.brightest + ratio >= logClip) continue;
+            ++comparable;
+            if (std::abs(s.d - ratio) <= reach) kept.push_back(s.d);
+        }
+        count = kept.size();
+        if (count < minimumRatioSamples) break;
+        const double next = median(kept);
+        const bool settled = std::abs(next - ratio) < 1e-5;
+        ratio = next;
+        if (settled) break;
+    }
+    return {ratio, count, 2 * count > comparable};
 }
 
 } // namespace
@@ -190,20 +251,19 @@ std::vector<ExposureStep> measureSteps(const std::vector<RawFrame>& frames, cons
         step.ratio = step.exifRatio;
         // Both readings well above the noise and below the nonlinear top of the range.
         const double minimum = std::max(0.03, o.low);
-        std::vector<double> ratios;
-        auto collect = [&](int stride) {
-            ratios.clear();
-            forUsablePairs(a, b, o, stride, [&](double xa, double xb) {
-                if (xa >= minimum) ratios.push_back(xb / xa);
-            });
-        };
         const int stride = strideFor(a.layout, 1'500'000);
-        collect(stride);
+        const double start = std::log(step.exifRatio);
+        auto measured = balancedRatio(ratioSites(a, b, o, stride, minimum), start, minimum, b, o);
         // Short frames of a bright scene can overlap only near highlights.
-        if (ratios.size() < minimumRatioSamples && stride > 1) collect(1);
-        step.samples = ratios.size();
-        if (ratios.size() >= minimumRatioSamples) {
-            step.measuredRatio = median(ratios);
+        if (measured.count < minimumRatioSamples && stride > 1)
+            measured = balancedRatio(ratioSites(a, b, o, 1, minimum), start, minimum, b, o);
+        step.samples = measured.count;
+        if (step.samples >= minimumRatioSamples && !measured.agreed) {
+            warnings.push_back(group + ": most sites of " + a.path.filename().string() + " and " +
+                               b.path.filename().string() + " disagree about their exposure ratio (motion, "
+                               "flickering light, an occluder or flare). Not measuring it");
+        } else if (step.samples >= minimumRatioSamples) {
+            step.measuredRatio = std::exp(measured.ratio);
             const double correction = std::log2(step.measuredRatio / step.exifRatio);
             if (step.measuredRatio > 0 && std::abs(correction) <= maximumCorrectionEv) {
                 step.ratio = step.measuredRatio;

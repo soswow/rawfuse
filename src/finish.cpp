@@ -150,7 +150,11 @@ constexpr int horizontal[5][5] = {
     {0, 0, 1, 0, 0}, {0, -2, 0, -2, 0}, {-2, 8, 10, 8, -2}, {0, -2, 0, -2, 0}, {0, 0, 1, 0, 0}
 };
 
-Kernel mhc(const Layout& layout, int row, int col, int target) {
+// The gradient terms add detail of one colour to another, which assumes that
+// neutral detail has the same amplitude in both. Camera channels do not before
+// white balance, so each tap is weighted by its colour's balance against the
+// target's: the result is MHC on balanced channels, given back in camera units.
+Kernel mhc(const Layout& layout, int row, int col, int target, const RGB& wb) {
     const int center = layout.colour(row, col);
     const bool transpose = center == 1 && layout.colour(row, col ^ 1) != target;
     const auto& weights = center == 1 ? horizontal : target == 1 ? greenAtRedBlue : opposite;
@@ -161,7 +165,7 @@ Kernel mhc(const Layout& layout, int row, int col, int target) {
             const int weight = transpose ? weights[x + 2][y + 2] : weights[y + 2][x + 2];
             if (weight)
                 kernel.add(layout.index(mirror(row + y, layout.height), mirror(col + x, layout.width)),
-                           unit * weight);
+                           float(unit * weight * wb[size_t(layout.colour((row + y) & 1, (col + x) & 1))] / wb[size_t(target)]));
         }
     }
     return kernel;
@@ -837,6 +841,7 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                     double scale, const Options& o, const std::vector<uint32_t>& sources) {
     Output output;
     output.rgb.resize(layout.size() * 3);
+    for (const auto& p : o.explain) output.probes[layout.index(p.row, p.col)];
     if (o.aux) {
         output.variance.resize(layout.size() * 3);
         output.frames.resize(layout.size());
@@ -863,6 +868,8 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                 valued[c] = !(flags & uncovered) && (flags & (missing | filled)) != missing;
                 camera[c] = valued[c] ? pixel[c].signal : 0;
             }
+            if (!output.probes.empty())
+                if (const auto probe = output.probes.find(i); probe != output.probes.end()) probe->second.camera = camera;
             bool anyFloor = false;
             uint16_t frames = 0;
             uint32_t flags = 0, source = 0;
@@ -911,6 +918,7 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
               double scale, const Options& o, const std::vector<uint32_t>& sources) {
     Output output;
     output.rgb.resize(layout.size() * 3);
+    for (const auto& p : o.explain) output.probes[layout.index(p.row, p.col)];
     if (o.aux) {
         output.variance.resize(layout.size() * 3);
         output.frames.resize(layout.size());
@@ -958,7 +966,7 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 k.omitUnmeasured(sites);
                 camera[c] = k.evaluate(sites);
                 if (sharp && c != layout.colour(y, x)) {
-                    auto corrected = mhc(layout, y, x, c);
+                    auto corrected = mhc(layout, y, x, c, colour.wb);
                     const double value = corrected.evaluate(sites);
                     if (std::abs(value - camera[c]) <= 0.5 * std::max(camera[c], 0.0)) {
                         k = corrected;
@@ -991,6 +999,9 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 }
             }
 
+            // Each worker writes only its own pixels' existing entries.
+            if (!output.probes.empty())
+                if (const auto probe = output.probes.find(i); probe != output.probes.end()) probe->second = {camera, edge};
             bool anyFloor = false;
             uint16_t frames = 0;
             uint32_t flags = 0, source = 0;

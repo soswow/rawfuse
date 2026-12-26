@@ -4,14 +4,14 @@
 
 ## Build and install
 
-Use a C++17 compiler, CMake 3.18+, pkg-config, LibRaw 0.21+, OpenImageIO, OpenEXR 3, nlohmann/json, and the rawtoaces 2.2 C++ utility library. Use the same OpenImageIO installation for rawtoaces and rawfuse. CTest uses Python 3.8+ and generates its own DNGs.
+Use a C++17 compiler, CMake 3.18+, pkg-config, LibRaw 0.21+, OpenImageIO, OpenEXR 3, nlohmann/json, and the rawtoaces 2.2 C++ utility library. Use the same OpenImageIO installation for rawtoaces and rawfuse. CTest uses Python 3.8+ and generates its own DNGs; the ColorChecker tool and its test also need numpy and OpenImageIO's Python module (the test is skipped without them).
 
 When rawtoaces is already installed, configure with its installation prefix on `CMAKE_PREFIX_PATH`. CMake also accepts `-DRAWTOACES_DIR=/path/to/the/package/config/directory`.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure --parallel 6
 cmake --install build --prefix "$PWD/build/local"
 build/local/bin/rawfuse --version
 ```
@@ -57,11 +57,36 @@ rawfuse --space camera --normalize none --aux --write-cfa mosaic.exr shot-*.dng 
 - Relative exposures are measured from the frames themselves. Cameras record rounded shutter labels (a "1/125" exposure may really be 1/131 s), which can leave visible steps where the merge moves from one frame to the next. Each pair of neighbouring frames is compared on sites well exposed in both, and the bracket keeps the EXIF geometric mean as its absolute scale. A step with too little overlap borrows the correction measured for the same shutter settings in another group, or uses EXIF. Corrections beyond 0.25 EV are not trusted and are reported. `--exposures exif` uses the metadata as recorded.
 - The noise model comes from the DNG `NoiseProfile`. Without one (CR3, NEF, ARW and most other formats), rawfuse measures it: read noise from the sensor's masked optical-black pixels where LibRaw exposes them, and shot noise from temporal differences between neighbouring frames. A single frame without a profile gets a generic profile and a warning. `--noise S,O` overrides both.
 - Progress goes to stderr: what was read, how each bracket's exposures and noise were measured, each group's attenuation and contribution, the merge result and the files written. `-q` prints only warnings and errors.
-- Positional frames can arrive in any order and form one unattenuated bracket. `--reference N` and `--wb frame:N` use the one-based order of those arguments, or of the first group's frames. Auto reference selects the frame with the widest usable Bayer-quad coverage for motion handling. White balance defaults to the first bracket's median. Use `--wb reference` for the reference frame or `--wb custom:R,G,B` for caller-specified multipliers.
-- The default output is AP0 at the bracket’s geometric mean exposure. Its OpenEXR exposure tags describe that scale at ISO 100 and the normalization f-number. Camera RGB omits the final white balance and matrix and records them as metadata when available. `--normalize none` gives a rate per second at ISO 100 and the first group's first f-number. Linear RGB retains zero and negative values by default. Pass `--floor F` to set a positive minimum in output units for log-domain consumers.
+- Positional frames can arrive in any order and form one unattenuated bracket. `--reference N` and `--wb frame:N` use the one-based order of those arguments, or of the first group's frames. Auto reference selects the frame with the widest usable Bayer-quad coverage for motion handling. White balance defaults to the first bracket's median. Use `--wb reference` for the reference frame, `--wb illuminant:D55` (or `3200K`) to name the light that should look white, or `--wb custom:R,G,B` for caller-specified multipliers.
+- The default output is AP0 at the bracket’s geometric mean exposure. Its OpenEXR exposure tags describe that scale at ISO 100 and the normalization f-number. Camera RGB omits the final white balance and matrix and records them as metadata when available. `--normalize none` gives a rate per second at ISO 100 and the first group's first f-number; `--normalize luminance` gives cd/m². Neutral values are 6 times lower than rawtoaces' defaults, which add a headroom factor; [Scale and write](docs/ALGORITHM.md#12-scale-and-write) explains the scales. Linear RGB retains zero and negative values by default. Pass `--floor F` to set a positive minimum in output units for log-domain consumers.
 - An optional full-frame flat field has one gain per Bayer site or three RGB gains. A per-site dark model CSV takes zero-based active-area `row,col` and `offset_dn,rate_dn_per_s` in stored sensor units. The fuser fits offset and rate scales independently for each group, estimates residual uncertainty, and marks inconsistent sites missing. A text bad-pixel list uses active-area `col row [timestamp]` with a Unix timestamp in seconds. A dated entry applies to frames captured at or after that time. The capture time is the recorded date and time at the DNG's EXIF `OffsetTimeOriginal` (or `OffsetTime`), or at `--camera-timezone +HH:MM` when the file has none, as for non-DNG raws; frames without either receive every dated entry, with a warning, so the result never depends on the host's time zone. Sidecars and masks are checked after the first frame is decoded, before the others. Embedded DNG defect coordinates are translated to the active area.
 - `--aux` adds per-channel propagated variance, contribution counts, flags and group source IDs. `--write-cfa` records the unscaled flat-fielded mosaic before missing-site and highlight repair. EXR variance models sensor noise and interpolation weights; it does not include uncertainty in ND strength, exposure metadata, white balance or flat-field calibration. Repairs introduce correlations that the variance planes do not fully model. Repaired or saturated values carry flags for interpretation. Non-finite CFA values and overflowing output variance cause an error before outputs are published.
 - The output EXR, JSON report and optional mosaic use distinct paths. Use `--force` to replace existing files. Install and run the program on a filesystem that supports hard links for atomic publication of new files.
+
+### See how a pixel got its value
+
+```sh
+rawfuse shot-*.CR3 -o fused.exr --explain 1800,2700
+```
+
+prints the pixel's path from the raw numbers of every frame through the merge weights, white balance and matrix to the ACES value.
+
+### Check the colour with a ColorChecker
+
+1. Light the chart evenly with one light, 45° from the side. Keep the chart flat to the camera, in the middle half of the frame and out of focus falloff, and keep coloured surfaces away from it.
+2. Shoot a raw bracket in which the white patch is unclipped and the black patch is well above noise. Do not move anything.
+3. Measure the light at the chart: its spectrum if you can, and its illuminance in lux.
+4. Fuse, naming the light if you know it, and note the row and column of the four corner patches' centres in any image viewer (rows count from the top, from 0).
+
+```sh
+rawfuse chart-*.CR3 -o chart.exr --aux
+tools/colorchecker.py chart.exr --corners 812,640 830,2210 1890,2190 1870,655 \
+    --lux 1030 --overlay chart-boxes.png
+```
+
+The corners go top left, top right, bottom right, bottom left as the chart is printed. Look at the overlay first: every box must sit inside its patch. For a chart whose reflectances you measured, and a measured light, add `--chart patches.csv --light light.csv --light-row 2`. The patch file has one row per patch with `patch_name`, `chart_row`, `chart_col` (from 0) and one column per wavelength in nm, in percent or 0–1; the light file has wavelength columns and one row per measurement. `--lux` prints the `--luminance-constant` that makes `--normalize luminance` correct for this camera and lens.
+
+As a guide, a mean ΔE00 near 1–2 is as good as a 3 × 3 matrix gets; above 4, look for a second light, glare on the chart or the wrong illuminant.
 
 ### Several brackets: ND filters, occluders and masks
 

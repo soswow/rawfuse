@@ -28,7 +28,7 @@ std::optional<Observation> observe(const RawFrame& frame, size_t i,
             if (frame.rejected[layout.index(row, col)] & (saturated | bloom | excluded | outsideValidity)) continue;
             const double black = frame.black(row, col);
             const double signal = frame.raw(row, col) - black;
-            if (signal <= options.high * (frame.white - black)) neighbours.push_back(signal);
+            if (signal <= options.high * frame.saturation(layout.colour(row, col), black) * (frame.white - black)) neighbours.push_back(signal);
         }
     if (neighbours.size() < 3) return std::nullopt;
 

@@ -711,6 +711,7 @@ Alignment estimateAlignment(const FrameGroups& groups, size_t reference, const O
             continue;
         }
         const auto& source = result.frames[nearest];
+        auto own = std::move(entry.field);
         entry.aligned = entry.inherited = true;
         entry.alignedTo = nearest;
         entry.shift = source.shift;
@@ -718,6 +719,20 @@ Alignment estimateAlignment(const FrameGroups& groups, size_t reference, const O
         entry.gainEv = NAN;
         entry.uncertainty = source.uncertainty;
         entry.field = source.field;
+        // An unconstrained estimate still measured its consistent tiles: often
+        // the only bright ones in a short frame (lights, a window), which are
+        // where that frame contributes. They keep their own motion; the rest of
+        // the field is the neighbour's.
+        if (entry.unconstrained && own.measured.size() == entry.field.measured.size())
+            for (size_t t = 0; t < own.measured.size(); ++t) {
+                if (!own.measured[t]) continue;
+                entry.field.dy[t] = own.dy[t];
+                entry.field.dx[t] = own.dx[t];
+                entry.field.std[t] = own.std[t];
+                entry.field.measured[t] = 1;
+                entry.field.scene[t] = 0;
+                ++entry.ownTiles;
+            }
     }
     for (size_t k = 0; k < nodes.size(); ++k) {
         auto& entry = result.frames[k];

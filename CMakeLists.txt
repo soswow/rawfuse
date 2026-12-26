@@ -15,8 +15,8 @@ find_package(nlohmann_json 3.9 CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
 add_library(rawfuse_pipeline STATIC
-    src/options.cpp src/metadata.cpp src/raw_frame.cpp src/dark_model.cpp src/merge.cpp src/align.cpp
-    src/bracket.cpp src/nd.cpp src/groups.cpp src/finish.cpp src/colour.cpp src/writer.cpp src/pipeline.cpp)
+    src/options.cpp src/metadata.cpp src/raw_frame.cpp src/saturation.cpp src/dark_model.cpp src/merge.cpp src/align.cpp
+    src/bracket.cpp src/nd.cpp src/groups.cpp src/finish.cpp src/colour.cpp src/writer.cpp src/explain.cpp src/pipeline.cpp)
 target_compile_features(rawfuse_pipeline PUBLIC cxx_std_17)
 target_compile_definitions(rawfuse_pipeline PUBLIC RAWFUSE_VERSION="${PROJECT_VERSION}")
 target_link_libraries(rawfuse_pipeline PRIVATE
@@ -43,6 +43,11 @@ if(BUILD_TESTING)
     find_package(Python3 3.8 COMPONENTS Interpreter REQUIRED)
     add_test(NAME synthetic_dng COMMAND Python3::Interpreter
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/synthetic.py $<TARGET_FILE:rawfuse>)
-    add_test(NAME pipeline_regressions COMMAND Python3::Interpreter
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/review.py $<TARGET_FILE:rawfuse>)
+    # Independent parts of one suite, so ctest --parallel shortens the run.
+    foreach(shard RANGE 7)
+        add_test(NAME pipeline_regressions_${shard} COMMAND Python3::Interpreter
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/review.py $<TARGET_FILE:rawfuse>)
+        set_tests_properties(pipeline_regressions_${shard} PROPERTIES
+            ENVIRONMENT "RAWFUSE_TEST_SHARD=${shard}/8")
+    endforeach()
 endif()

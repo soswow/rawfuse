@@ -1,4 +1,4 @@
-#include "pipeline.h"
+#include "explain.h"
 
 #include <OpenEXR/ImfThreading.h>
 #include <OpenImageIO/imageio.h>
@@ -167,7 +167,7 @@ Json inputReport(const RawFrame& f, const char* role) {
             {"capture_time_source", f.captureTimeSource.empty() ? Json(nullptr) : Json(f.captureTimeSource)},
             {"baseline_exposure", m.baseline}, {"noise_profile", noiseReport(f)},
             {"optical_black_sigma_dn", optionalNumber(f.opticalBlackSigma)},
-            {"black_level", f.blackPattern}, {"white_level", f.white},
+            {"black_level", f.blackPattern}, {"white_level", f.white}, {"saturation_level", f.ceiling},
             {"hot_sites", {{"kept", f.hotKept}, {"missing", f.hotMissing}, {"model_rejected", f.hotRejected}}}};
 }
 
@@ -293,11 +293,20 @@ std::string percent(double fraction) {
 // Progress and outcome lines on stderr; --quiet keeps only warnings and errors.
 // -v adds per-frame and per-stage detail; -q overrides it.
 struct Status {
+    static void checkCancelled() {
+        if (cancelled) throw std::runtime_error("cancelled");
+    }
     const Options& o;
     void operator()(const std::string& line) const {
+        checkCancelled();
+        done(line);
+    }
+    // For the time after publishing, when it is too late to cancel.
+    void done(const std::string& line) const {
         if (!o.quiet) std::cerr << "rawfuse: " << line << '\n';
     }
     void detail(const std::string& line) const {
+        checkCancelled();
         if (o.verbose && !o.quiet) std::cerr << "rawfuse: " << line << '\n';
     }
 };
@@ -387,6 +396,7 @@ Json alignmentReport(const Alignment& alignment, const Options& o) {
             entry[a.inherited ? "inherited_from" : "aligned_to"] = {
                 {"group", o.groups[parent.group].name}, {"input", parent.input + 1}};
             entry["shift"] = {{"rows", a.shift[0]}, {"cols", a.shift[1]}};
+            if (a.inherited) entry["own_tiles"] = a.ownTiles;
             entry["shift_uncertainty"] = a.uncertainty;
             entry["median_shift"] = a.medianShift;
             entry["max_shift"] = a.maxShift;
@@ -513,12 +523,20 @@ void fuse(const Options& o, Warnings& warnings) {
             status.detail("reading " + file.string());
             auto frame = readRaw(file, warnings);
             frame.inputIndex = frames.size();
+            if (o.fNumber > 0 && !(frame.metadata.aperture > 0)) frame.metadata.aperture = o.fNumber;
+            for (const auto& p : o.explain)
+                if (p.row >= frame.layout.height || p.col >= frame.layout.width)
+                    throw std::runtime_error("--explain pixel is outside the " + std::to_string(frame.layout.height) +
+                                             " x " + std::to_string(frame.layout.width) + " (rows x columns) image");
             frames.push_back(std::move(frame));
             // Fail on a bad sidecar before decoding the remaining frames.
             if (!sidecars) sidecars = loadSidecars(o, frames.back().layout);
         }
     };
     for (size_t g = 0; g < o.groups.size(); ++g) read(o.groups[g].files, storage[g]);
+    const bool luminance = o.normalize == "luminance" || o.luminanceConstant;
+    if (luminance && std::none_of(plain.begin(), plain.end(), [](const auto& f) { return f.metadata.aperture > 0; }))
+        throw std::runtime_error("luminance needs an aperture, and the first group's frames record none; pass --f-number N");
     const double referenceAperture = validateFrames(frames, warnings);
     auto byExposure = [](const auto& a, const auto& b) { return a.effective < b.effective; };
     for (auto* group : frames) std::stable_sort(group->begin(), group->end(), byExposure);
@@ -553,14 +571,28 @@ void fuse(const Options& o, Warnings& warnings) {
         for (auto* group : frames)
             for (auto& frame : *group) frame.gains = gains;
     status.detail(splat ? "merging every colour at each pixel" : "merging Bayer samples");
-    auto composition = mergeGroups(frames, *sidecars, o, warnings);
+    std::vector<PixelTrace> traces;
+    for (const auto& p : o.explain) {
+        traces.emplace_back();
+        traces.back().at = p;
+    }
+    auto composition = mergeGroups(frames, *sidecars, o, warnings, traces);
     auto merge = std::move(composition.mosaic);
     auto sources = std::move(composition.sources);
     const auto groupResults = std::move(composition.groups);
     time.mark("merge");
     double sum = 0;
     for (const auto& frame : plain) sum += std::log(frame.effective);
-    const double scale = o.normalize == "none" ? 1 : std::exp(sum / plain.size());
+    // A rate of 1 saturates in 1 s at ISO 100. With the ISO 12232 saturation-based
+    // speed, S = 78 / H, and H = 0.65 L t / N² on the sensor, that is a luminance of
+    // 78 / (100 · 0.65) N² = 1.2 N² cd/m². Cameras rate their ISO differently, so a
+    // measured constant replaces the nominal one.
+    const double perRate = o.luminanceConstant.value_or(1.2) * referenceAperture * referenceAperture;
+    const double scale = o.normalize == "none" ? 1 : o.normalize == "luminance" ? perRate : std::exp(sum / plain.size());
+    const std::optional<double> whiteLuminance = luminance ? std::optional<double>(perRate / scale) : std::nullopt;
+    if (luminance && !o.luminanceConstant)
+        warnings.push_back("luminance uses the nominal constant 1.2, which can be off by half a stop or more; "
+                           "measure yours with tools/colorchecker.py and pass --luminance-constant");
     reportComposition(status, groupResults, scale, o);
     sidecars.reset();
     const auto& ref = plain[merge.reference];
@@ -571,7 +603,11 @@ void fuse(const Options& o, Warnings& warnings) {
     time.mark("colour_setup");
     if (o.matrix == "auto" && !colour.method.empty())
         status("colour: --matrix auto uses the " + colour.method + " solver" +
-               (colour.fallback.empty() ? "" : " (" + colour.fallback + ")"));
+               (colour.fallback.empty() ? "" : " (" + colour.fallback + ")") +
+               (colour.illuminant.empty() ? "" : ", illuminant " + colour.illuminant));
+    if (!o.illuminant.empty())
+        status("colour: white is " + o.illuminant + ", from the camera's " +
+               (colour.wbSource == "spectral" ? "spectral sensitivities" : "colour matrix"));
     if (o.vignette == "dng" && std::any_of(frames.begin(), frames.end(), [&](const auto* group) {
         return std::any_of(group->begin(), group->end(), [&](const auto& frame) {
             return frame.metadata.maps != ref.metadata.maps;
@@ -602,14 +638,38 @@ void fuse(const Options& o, Warnings& warnings) {
         time.mark("write_cfa");
     }
     repairSites(merge.sites, ref.layout, colour.wb, o, sources);
+    for (auto& t : traces) {
+        const auto& layout = ref.layout;
+        const size_t i = layout.index(t.at.row, t.at.col);
+        t.planes = splat;
+        t.flatGain = gains->empty() ? 1 : (*gains)[i];
+        t.repaired = merge.sites[splat ? i * 3 + size_t(layout.colour(t.at.row, t.at.col)) : i];
+        for (int k = 0; k < 9; ++k) {
+            const int y = t.at.row + k / 3 - 1, x = t.at.col + k % 3 - 1;
+            const bool inside = !splat && y >= 0 && x >= 0 && y < layout.height && x < layout.width;
+            t.neighbours[size_t(k)] = inside ? merge.sites[layout.index(y, x)].signal : NAN;
+        }
+    }
     status.detail(splat ? "converting colour" : "demosaicing and converting colour");
     const auto output = render(merge.sites, ref.layout, colour, scale, o, sources);
     time.mark("render");
+    const ExplainContext context{o, ref, colour, scale};
+    Json explained = Json::array();
+    for (auto& t : traces) {
+        const size_t i = ref.layout.index(t.at.row, t.at.col);
+        const auto& probe = output.probes.at(i);
+        t.camera = probe.camera;
+        t.edge = probe.edge;
+        for (size_t c = 0; c < 3; ++c) t.output[c] = output.rgb[i * 3 + c];
+        t.flags = o.aux ? output.flags[i] : t.repaired.flags | (t.edge ? edgeRatio : 0);
+        printExplanation(std::cout, t, context);
+        explained.push_back(explanationReport(t, context));
+    }
 
     const auto stats = mergeReport(merge, output);
     std::vector<Site>().swap(merge.sites);
     StagedFile imageFile(o.output), reportFile(o.report);
-    writeImage(imageFile.path(), ref.layout, output, ref, colour, scale, referenceAperture, o);
+    writeImage(imageFile.path(), ref.layout, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
     time.mark("write_exr");
 
     Json inputs = Json::array();
@@ -635,17 +695,21 @@ void fuse(const Options& o, Warnings& warnings) {
             {"dark_model", o.darkModel.empty() ? Json(nullptr) : darkReport(preparation.darkFits[g])}});
     }
     const Json report{
-        {"rawfuse_version", RAWFUSE_VERSION}, {"inputs", std::move(inputs)},
+        {"rawfuse_version", RAWFUSE_VERSION}, {"command", o.command},
+        {"working_directory", fs::current_path().string()}, {"inputs", std::move(inputs)},
         {"reference_frame", ref.inputIndex + 1}, {"width", ref.layout.width}, {"height", ref.layout.height},
         {"cfa", ref.layout.pattern()}, {"make", ref.make}, {"model", ref.model},
         {"space", o.space == "aces" ? "aces-ap0" : "camera"},
-        {"white_balance", {{"method", o.wb}, {"multipliers", colour.wb}, {"spread_across_frames", spread}}},
+        {"white_balance", {{"method", o.wb},
+            {"illuminant_source", colour.wbSource.empty() ? Json(nullptr) : Json(colour.wbSource)}, {"multipliers", colour.wb}, {"spread_across_frames", spread}}},
         {"matrix", {{"method", o.matrix},
                     {"resolved", colour.method.empty() ? Json(nullptr) : Json(colour.method)},
                     {"fallback_reason", colour.fallback.empty() ? Json(nullptr) : Json(colour.fallback)},
+                    {"illuminant", colour.illuminant.empty() ? Json(nullptr) : Json(colour.illuminant)},
                     {"spectral_database", colour.databases},
                     {"values", colour.matrix ? Json(*colour.matrix) : Json(nullptr)}}},
-        {"exposure_reference", scale}, {"reference_f_number", referenceAperture},
+        {"normalize", o.normalize}, {"exposure_reference", scale},
+        {"white_luminance", whiteLuminance ? Json(*whiteLuminance) : Json(nullptr)}, {"reference_f_number", referenceAperture},
         {"exposures", o.exposures},
         {"noise_profile", noiseReport(ref)}, {"noise_fits", noiseFitsReport(preparation.noiseFits)},
         {"output_floor", o.outputFloor > 0 ? Json(o.outputFloor) : Json(nullptr)},
@@ -654,9 +718,11 @@ void fuse(const Options& o, Warnings& warnings) {
         {"groups", std::move(groupsReport)}, {"alignment", alignmentReport(alignment, o)},
         {"merge", stats},
         {"demosaic", o.demosaic},
+        {"consistency", {{"method", o.consistency},
+                         {"applied", checksConsistency(o)}}},
         {"edges", {{"method", splat ? "none" : o.edges}, {"pixels", output.edgePixels},
                    {"fraction", double(output.edgePixels) / ref.layout.size()}}},
-        {"warnings", warnings}, {"timing_seconds", time.values}};
+        {"explain", std::move(explained)}, {"warnings", warnings}, {"timing_seconds", time.values}};
     {
         std::ofstream stream(reportFile.path(), std::ios::binary);
         stream.exceptions(std::ios::failbit | std::ios::badbit);
@@ -678,8 +744,8 @@ void fuse(const Options& o, Warnings& warnings) {
             << percent(stats["lower_bound_fraction"].get<double>()) << " clipped lower bounds, "
             << percent(stats["moving_fraction"].get<double>()) << " motion-rejected samples, "
             << percent(stats["inconsistent_fraction"].get<double>()) << " inconsistent";
-    status(outcome.str());
-    status("wrote " + o.output.string() + " (" + (o.space == "aces" ? "ACES AP0" : "camera RGB") + ") and " +
+    status.done(outcome.str());
+    status.done("wrote " + o.output.string() + " (" + (o.space == "aces" ? "ACES AP0" : "camera RGB") + ") and " +
            o.report.string() + (o.writeCfa.empty() ? "" : " and " + o.writeCfa.string()) + " in " +
            fixed(time.values["total"].get<double>(), 1) + " s" +
            (warnings.empty() ? "" : "; " + std::to_string(warnings.size()) +
@@ -691,6 +757,8 @@ void printWarnings(const Warnings& warnings) {
 }
 
 } // namespace
+
+std::atomic<bool> cancelled{false};
 
 void run(const Options& o) {
     Warnings warnings;

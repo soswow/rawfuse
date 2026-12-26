@@ -1,5 +1,6 @@
 #include "pipeline.h"
 
+#include <csignal>
 #include <iostream>
 #include <string_view>
 
@@ -13,6 +14,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     try {
+        // Stop at the next step, so that run() removes its staged files.
+        std::signal(SIGTERM, [](int) { rawfuse::cancelled = true; });
         rawfuse::run(rawfuse::parseOptions(argc, argv));
         return 0;
     } catch (const std::exception& error) {

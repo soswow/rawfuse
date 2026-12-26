@@ -1,6 +1,7 @@
 #include "pipeline.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -53,9 +54,12 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --report PATH                       JSON report (default: OUT.json)
   --force                             Replace existing output files
   --space aces|camera                 Output colour space (aces)
-  --wb reference|median|frame:N|custom:R,G,B  (median)
+  --wb reference|median|frame:N|custom:R,G,B|illuminant:NAME  (median)
+                                      Scene white: NAME is D55, 3200K or a rawtoaces illuminant
   --matrix auto|metadata|spectral|adobe|custom:FILE  (auto)
-  --normalize geomean|none
+  --normalize geomean|none|luminance  Output scale (geomean); luminance is cd/m²
+  --luminance-constant C              Measured cd/m² per unit rate at f/1 (nominal 1.2)
+  --f-number N                        Aperture of frames that record none (manual lenses)
   --floor F                           Positive minimum in output units (off by default)
   --reference auto|N                  Frame number in the first group (positional order)
   --align off|report|apply            Estimate motion between frames; apply it in the merge (off)
@@ -68,6 +72,8 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --dark-model-error F                Minimum relative model uncertainty (0.10)
   --noise auto|S,O                    Normalized shot/read noise (auto: DNG profile, else measured)
   --exposures measured|exif           Relative exposures from the frames or from EXIF (measured)
+  --saturation auto|metadata|DN       Raw level where the sensor clips, when below the stated white
+                                      level (auto: found in the bracket)
   --low F --high F                    Signal range (0.0083, 0.88)
   --clip-margin F --clip-dilate N      Saturation margin and radius (0.001, 1)
   --vignette dng|none|FILE             DNG gain maps or float flat-field EXR
@@ -75,8 +81,11 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
                                       Clipped-site estimate (reconstruct)
   --demosaic bilinear|mhc|splat       Merge then demosaic, or merge every colour at each pixel (bilinear)
   --edges ratio|linear                Steep-edge interpolation (ratio)
+  --consistency auto|on|off           Drop readings a bracket contradicts where its reference clips
+                                      (flicker, motion); auto: on with --align apply
   --allow-scene-drift                 Keep a manual group ev despite measured scene drift
   --write-cfa PATH                    Diagnostic mosaic EXR
+  --explain ROW,COL                   Print how one pixel got its value; repeatable
   --aux                               Include variance, frame count and flags
   --threads N                         Worker limit (all logical cores)
   -v                                  Also list each frame as it is read
@@ -99,14 +108,15 @@ static void oneOf(const std::string& option, const std::string& value,
 
 Options parseOptions(int argc, char** argv) {
     Options o;
+    o.command.assign(argv + 1, argv + argc);
     o.threads = std::max(1u, std::thread::hardware_concurrency());
     const std::unordered_map<std::string, std::string Options::*> strings{
         {"--space", &Options::space}, {"--wb", &Options::wb}, {"--matrix", &Options::matrix},
         {"--normalize", &Options::normalize}, {"--bad-pixels", &Options::badPixels},
         {"--noise", &Options::noise}, {"--vignette", &Options::vignette},
         {"--highlights", &Options::highlights}, {"--demosaic", &Options::demosaic},
-        {"--edges", &Options::edges}, {"--align", &Options::align},
-        {"--exposures", &Options::exposures}};
+        {"--edges", &Options::edges}, {"--align", &Options::align}, {"--consistency", &Options::consistency},
+        {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation}};
     const std::unordered_map<std::string, fs::path Options::*> paths{
         {"-o", &Options::output}, {"--output", &Options::output}, {"--report", &Options::report},
         {"--write-cfa", &Options::writeCfa}, {"--dark-model", &Options::darkModel},
@@ -135,6 +145,17 @@ Options parseOptions(int argc, char** argv) {
         else if (key == "--reference") {
             const auto value = argument();
             o.reference = value == "auto" ? 0 : integer(value, 1, 65535);
+        } else if (key == "--explain") {
+            const auto at = numberList(argument(), 2);
+            for (double v : at)
+                if (v < 0 || v > 1e6 || v != std::floor(v)) throw std::runtime_error("--explain expects ROW,COL");
+            o.explain.push_back({int(at[0]), int(at[1])});
+        } else if (key == "--luminance-constant") {
+            o.luminanceConstant = number(argument());
+            if (!(*o.luminanceConstant > 0)) throw std::runtime_error("--luminance-constant must be positive");
+        } else if (key == "--f-number") {
+            o.fNumber = number(argument());
+            if (!(o.fNumber > 0)) throw std::runtime_error("--f-number must be positive");
         } else if (key == "--threads") o.threads = unsigned(integer(argument(), 1, 1024));
         else if (key == "--clip-dilate") o.clipDilate = integer(argument(), 0, 65535);
         else if (key == "--allow-scene-drift") o.allowSceneDrift = true;
@@ -174,12 +195,14 @@ Options parseOptions(int argc, char** argv) {
         throw std::runtime_error("frame count or reference is out of range");
     if (o.report.empty()) o.report = fs::path(o.output).replace_extension(".json");
     oneOf("--space", o.space, {"aces", "camera"});
-    oneOf("--normalize", o.normalize, {"geomean", "none"});
+    oneOf("--normalize", o.normalize, {"geomean", "none", "luminance"});
     oneOf("--highlights", o.highlights, {"reconstruct", "neutral", "bound"});
     oneOf("--demosaic", o.demosaic, {"bilinear", "mhc", "splat"});
     oneOf("--edges", o.edges, {"ratio", "linear"});
     oneOf("--align", o.align, {"off", "report", "apply"});
+    oneOf("--consistency", o.consistency, {"auto", "on", "off"});
     oneOf("--exposures", o.exposures, {"measured", "exif"});
+    if (o.saturation != "auto" && o.saturation != "metadata") number(o.saturation);
     if (o.matrix.rfind("custom:", 0) == 0) {
         const auto path = o.matrix.substr(7);
         std::ifstream file(path);
@@ -203,7 +226,14 @@ Options parseOptions(int argc, char** argv) {
     else if (o.wb.rfind("custom:", 0) == 0) {
         for (double w : numberList(o.wb.substr(7), 3))
             if (w <= 0 || w > 1e6 || w < 1e-6) throw std::runtime_error("invalid white balance multiplier");
+    } else if (o.wb.rfind("illuminant:", 0) == 0) {
+        o.illuminant = o.wb.substr(11);
+        std::transform(o.illuminant.begin(), o.illuminant.end(), o.illuminant.begin(),
+                       [](unsigned char c) { return char(std::tolower(c)); });
+        if (o.illuminant.empty()) throw std::runtime_error("--wb illuminant: needs a name such as D55 or 3200K");
     } else oneOf("--wb", o.wb, {"reference", "median"});
+    if (o.space != "aces" && (o.normalize == "luminance" || o.luminanceConstant))
+        throw std::runtime_error("luminance output needs --space aces");
     if (o.low < 0 || o.low >= o.high || o.high > 1 ||
         o.clipMargin < 0 || o.clipMargin >= 1 || o.darkModelError < 0 || o.deghostEv < 0)
         throw std::runtime_error("signal thresholds or uncertainty are out of range");

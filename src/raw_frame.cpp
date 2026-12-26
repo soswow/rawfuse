@@ -37,6 +37,23 @@ std::optional<long long> wallClockSeconds(const std::string& text) {
 }
 
 
+// Colour temperature of an EXIF LightSource code, with rawtoaces' values.
+double lightSourceKelvin(unsigned code) {
+    if (code >= 32768) return code - 32768.0;
+    switch (code) {
+    case 2: return 3500;
+    case 3: return 3400;
+    case 10: return 5550;
+    case 17: return 2856;
+    case 18: return 4874;
+    case 19: return 6774;
+    case 21: return 6500;
+    case 22: return 7500;
+    case 23: return 5000;
+    default: return 5500;
+    }
+}
+
 void readLevels(RawFrame& frame, LibRaw& raw, Warnings& warnings) {
     const auto& meta = frame.metadata;
     const auto& levels = raw.imgdata.color;
@@ -87,6 +104,7 @@ void readLevels(RawFrame& frame, LibRaw& raw, Warnings& warnings) {
     if (!std::isfinite(maxBlack) || !std::isfinite(frame.white) || frame.white <= maxBlack ||
         frame.white > 65535)
         throw std::runtime_error("invalid black or white level");
+    frame.ceiling.fill(frame.white);
 }
 
 DarkModel readDarkModel(const fs::path& path, const Layout& size) {
@@ -169,7 +187,7 @@ void markClipping(RawFrame& frame, const Options& o, std::vector<uint8_t>& horiz
         for (int col = 0; col < size.width; ++col) {
             const float black = frame.black(row, col);
             const bool eligible = validity.empty() || validity[start + col];
-            mask[col] = eligible && data[col] >= frame.white - o.clipMargin * (frame.white - black) ? saturated : 0;
+            mask[col] = eligible && data[col] >= frame.ceiling[size_t(size.colour(row, col))] - o.clipMargin * (frame.white - black) ? saturated : 0;
         }
         if (!radius) return;
         int hits = 0;
@@ -418,6 +436,30 @@ RawFrame readRaw(const fs::path& path, Warnings& warnings) {
             for (int j = 0; j < 3; ++j)
                 frame.cameraToSRGB[i][m.planeColours[j]] = c.rgb_cam[i][j];
 
+        auto calibrated = [&](double kelvin, auto element) {
+            RawFrame::Calibration result{kelvin, {}};
+            double magnitude = 0;
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j) {
+                    const double value = element(i, j);
+                    result.xyzToCamera[size_t(m.planeColours[size_t(i)])][size_t(j)] = value;
+                    magnitude += std::abs(value);
+                }
+            if (magnitude > 0 && std::isfinite(magnitude)) frame.calibrations.push_back(result);
+        };
+        if (frame.dng)
+            for (const auto& d : c.dng_color)
+                // CameraCalibration · ColorMatrix, as rawtoaces combines them.
+                calibrated(lightSourceKelvin(d.illuminant), [&](int i, int j) {
+                    double sum = 0;
+                    bool calibration = false;
+                    for (int k = 0; k < 3; ++k) calibration |= d.calibration[k][k] != 0;
+                    for (int k = 0; k < 3; ++k)
+                        sum += (calibration ? d.calibration[i][k] : i == k ? 1.0f : 0.0f) * d.colormatrix[k][j];
+                    return sum;
+                });
+        else calibrated(6504, [&](int i, int j) { return double(c.cam_xyz[i][j]); });
+
         frame.opticalBlackSigma = opticalBlackSigma(*raw, frame);
         frame.mosaic = raw->imgdata.rawdata.raw_image + size_t(frame.top) * frame.stride + frame.left;
         frame.mosaicOwner = std::move(raw);
@@ -524,6 +566,7 @@ Preparation prepareFrames(const FrameGroups& groups, const Sidecars& sidecars,
                           const Options& o, Warnings& warnings) {
     const auto& model = sidecars.darkModel;
     const auto& bad = sidecars.badPixels;
+    findSaturation(groups, o, warnings);
     std::vector<uint8_t> horizontal;
     size_t undated = 0;
     Preparation result;
@@ -584,6 +627,7 @@ Sample siteSample(const RawFrame& frame, int row, int col, size_t index, const O
     if (mask & (excluded | outsideValidity)) return {SampleState::missing};
     const float black = frame.black(row, col);
     const double full = frame.white - black;
+    const double saturation = frame.saturation(frame.layout.colour(row, col), black);
     double dark = 0, extra = 0;
     const bool clipped = mask & saturated;
     if (mask & modeled) {
@@ -591,14 +635,14 @@ Sample siteSample(const RawFrame& frame, int row, int col, size_t index, const O
             [](const auto& entry, size_t site) { return entry.first < site; });
         dark = it->second / full;
         // A clipped site read at least the clipping threshold, which bounds its signal.
-        if (clipped) return {SampleState::clipped, float(1 - o.clipMargin - dark)};
+        if (clipped) return {SampleState::clipped, float(saturation - o.clipMargin - dark)};
         const double sigma = frame.darkUncertainty * dark;
         extra = frame.noise[frame.layout.colour(row, col)].shot * std::max(0.0, dark) + sigma * sigma;
     }
-    if (clipped) return {SampleState::clipped, float(1 - o.clipMargin)};
+    if (clipped) return {SampleState::clipped, float(saturation - o.clipMargin)};
     const float fraction = float((frame.raw(row, col) - black) / full - dark);
     if (mask & bloom) return {SampleState::adjacentClip, fraction, float(extra)};
-    return {fraction <= o.high ? SampleState::usable : SampleState::aboveHigh, fraction, float(extra)};
+    return {fraction <= o.high * saturation ? SampleState::usable : SampleState::aboveHigh, fraction, float(extra)};
 }
 
 } // namespace
@@ -671,7 +715,7 @@ Sample sampleAt(const RawFrame& frame, double y, double x, int row, int col, con
     }
     if (clipped) return {SampleState::clipped, float(fraction)};
     const auto state = adjacent ? SampleState::adjacentClip
-                     : above || fraction > o.high ? SampleState::aboveHigh : SampleState::usable;
+                     : above || fraction > o.high * frame.saturation(colour, frame.black(row, col)) ? SampleState::aboveHigh : SampleState::usable;
     double detail = 0;
     for (size_t k = 0; k < taps.size(); ++k) detail += weights[k] * (values[k] - fraction) * (values[k] - fraction);
     return {state, float(fraction), float(extra), float(spread), float(detail)};

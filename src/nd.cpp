@@ -118,7 +118,7 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
                                 if (s.state != SampleState::usable || s.fraction <= 0) continue;
                                 const double expected = predicted ?
                                     frame.effective * measurement.signal * std::exp2(-(*predicted)[colour]) : s.fraction;
-                                if (expected < o.low || expected > 0.8 * o.high ||
+                                if (expected < o.low || expected > 0.8 * o.high * frame.saturation(colour, frame.black(y, x)) ||
                                     relativeVariance(frame, colour, expected, s.extra) >= sampleVariance)
                                     continue;
                                 // At most 2,048 sites per colour and block (a 64 × 64 block
@@ -140,9 +140,9 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
                                 const float black = frame.black(y, x);
                                 const double full = frame.white - black;
                                 const double raw = frame.raw(y, x);
-                                if (raw >= frame.white - o.clipMargin * full) continue;
+                                if (raw >= frame.ceiling[size_t(colour)] - o.clipMargin * full) continue;
                                 const double fraction = (raw - black) / full;
-                                if (fraction < o.low || fraction > o.high ||
+                                if (fraction < o.low || fraction > o.high * frame.saturation(colour, black) ||
                                     relativeVariance(frame, colour, fraction, 0) >= driftVariance)
                                     continue;
                                 block.drift.push_back(float(std::log2(fraction / (frame.effective * measurement.signal))));

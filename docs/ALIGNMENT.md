@@ -1,8 +1,9 @@
-# Alignment and splatting merge (design, in progress)
+# Alignment and splatting merge (design)
 
-Status: stages 1 (motion estimation), 2 (motion-compensated merge on the
-reference mosaic, `--align apply`) and 3 (full-colour merge, `--demosaic
-splat`) are implemented on the `splat-merge` branch. Stages 4–5 are planned.
+Status: stages 1 (motion estimation, `--align report`), 2 (motion-compensated
+merge on the reference mosaic, `--align apply`) and 3 (full-colour merge,
+`--demosaic splat`) are implemented. Stages 4–5 are planned, and on hold until
+the colour of real charts has been checked ([TODO.md](../TODO.md)).
 This note records the design so the stages can land one at a time.
 
 ## Goal
@@ -37,7 +38,9 @@ sample is never interpolated, only weighted by its distance to the output pixel.
    of every colour land where they fell and the separate demosaic goes. Repair,
    highlight reconstruction and offset matching work on per-colour sites with
    provenance.
-4. **Per-pixel robustness.** Wronski's local-statistics test replaces quad
+4. **Per-pixel robustness (begun).** Where the reference clips, readings the
+   bracket contradicts are dropped (`--consistency`, see the hand-held section).
+   Wronski's local-statistics test replaces quad
    motion rejection and decides where scene motion (clouds, foliage) is
    followed or rejected.
 5. **Anisotropic kernels.** Structure-tensor kernels per output pixel (edge
@@ -89,7 +92,9 @@ max(16, 4% of tiles) and span at least 40% of the frame's height and width
 around the sun in an ND frame) usually measures the sun's or a cloud's motion.
 Frames that fail, or that share too little with any aligned frame, take the
 motion of the nearest exposure in their own bracket when one was measured, and
-are otherwise reported unaligned.
+are otherwise reported unaligned. A frame that failed only the spread test
+keeps the tiles that agreed with its own model (`own_tiles`): in a short frame
+those are the lights and bright objects it contributes.
 
 **Which frame aligns to which.** Pairs inside a bracket see the same glare and
 scene and match far better (residual scale 0.6–1.0 on Katoomba) than pairs
@@ -233,6 +238,48 @@ quieter there only because it interpolates twice, which blurs detail as much.
   areas where red and blue noise is no longer smoothed by a demosaic. The run
   takes 22.7 s (merge 11.1 s) and peaks at 4.4 GB against 2.3 GB.
 
+## Hand-held brackets with LED strips (Canon R6, 8 mm, f/1 assumed)
+
+Two seven-frame brackets, 1/8000 s to 0.5 s and to 1/5 s, of a workshop lit by
+PWM-dimmed LED strips. Motion between frames is 1–3 sites with up to 2.2 mrad
+of roll; parallax at half a metre leaves tiles 0.6–2 sites off a rigid model.
+
+**Flicker, not motion, made the rings.** Exposure steps between the short
+frames measure 4–6 EV off EXIF, and one LED reads 24, 167 and 2.1 (rate) at
+1/8000, 1/2000 and 1/500 s while 1/125 s clips at 125: each short exposure
+samples the LEDs at a different phase of their pulse, and with the shutter
+scanning down the frame the phase changes by row. The reference (1/8 s)
+clips there, so quad deghosting never compared them, and the merge averaged
+2, 24 and 167 by noise weight, stepping wherever the usable set changed.
+
+Matching each frame's local level to the next longer one (a per-cell gain
+field, filled into the clipped cores) was tried and dropped: at a point source
+a short frame's one or two sites of misalignment read as a huge ratio, and the
+fill carried it into the core, which went dark. The consistency rules (merge
+step 3 in ALGORITHM.md) drop the readings instead. The LEDs become solid discs
+at the level the clipped frames prove, with their glow on the shelf, which the
+dim short frames had hidden; bright bottle caps lose their posterized steps.
+That level is a minimum: the 1/125 s frame proves 126, and the LEDs' true mean
+is unknown.
+
+The first version dropped readings below 0.9 times the strongest bound. In the
+second bracket the 1/8000 s frame clipped on a flash, so its bound of 5,900 set
+the LEDs 47 times above what 1/125 s proves, and on the ceiling lamp, where
+mains flicker moves frames by tens of percent, the tight limit drew faint pink
+contours at each clipping edge. Asking the longest frame first, with the
+deghosting threshold, removes both.
+On the first version the bounds also counted frames longer than the
+reference, and the 0.5 s frame's shake trail (40 sites) became a second row of
+lights.
+
+**Short frames.** At 1/8000–1/125 s only the lights and the brightest objects
+are matchable, in clusters, so their estimates fail the spread test and they
+take a neighbour's motion. They now keep their own consistent tiles
+(`own_tiles` in the report: 9–109 here) and inherit the rest. The LED tiles
+themselves rarely fit, flicker varying down each tile, so the LED cores keep
+a sub-site to one-site error from the inherited motion: a few coloured sites
+at their edges.
+
 ## Open questions
 
 - **Scene motion.** Clouds and foliage are labelled per tile but not followed.
@@ -243,7 +290,7 @@ quieter there only because it interpolates twice, which blurs detail as much.
   bracket's long frames unless the evidence is strong.
 - **Unconstrained groups.** The ND group cannot be measured and is read
   unshifted, although it was shot between the open and blocked brackets. A
-  manifest `shift` (TODO.md) would let the caller supply it.
+  manifest `shift` (not implemented) would let the caller supply it.
 - **Noise measurement** still pairs frames site by site, so handheld brackets
   inflate it; it needs aligned pairs with the Σw² factor.
 - **Scene drift** sites in ND calibration read frames directly.
