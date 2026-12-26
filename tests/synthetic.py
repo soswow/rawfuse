@@ -455,7 +455,13 @@ def main(exe, folder):
     assert nd_image["flags"][130 * 256 + 208] & 2
     # A deviating calibration block is reported, but still fills its clipped sites.
     assert {"row": 0, "col": 0} in calibration["blocks_flagged"]
-    assert any("calibration blocks differ" in w for w in report["warnings"])
+    assert any("calibration blocks differ" in w and "one strength" not in w for w in report["warnings"])
+    # A strength that varies over most of the image is not one filter.
+    uneven = folder / "nd-uneven.dng"
+    dng(uneven, (1, 40), lambda y, x, c: 250 * plain_signal(y, x) /
+        math.exp2(evs[c] + 3 * x / 224 - 1.5) if x < 224 else 1, **dims)
+    report, _ = fuse("nd-uneven", "--groups", nd_groups([uneven], drift_mask=False))
+    assert any(w.startswith("filter: ") and "one strength" in w for w in report["warnings"]), report["warnings"]
     # Offset matching against the surrounding plain samples pulls that fill towards
     # the truth (2); without it the deviating block's own value is used.
     deviating = 2 / math.exp2(0.55)

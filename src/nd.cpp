@@ -57,7 +57,7 @@ std::string overlapError(const std::vector<RawFrame>& reference, const std::vect
                                 "shorten the reference bracket by at least that much";
         else message << "; the brackets overlap, but too little of the scene falls in the shared range";
     }
-    message << ". Widen the calibration_mask or set a measured ev for this group";
+    message << ". Widen the calibration_mask, choose another calibration_reference or set a measured ev for this group";
     return message.str();
 }
 
@@ -75,7 +75,8 @@ double relativeVariance(const RawFrame& frame, int colour, double fraction, doub
 
 NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& reference,
                      const std::vector<RawFrame>& filtered, const Mask& calibration, const Mask& drift,
-                     const std::optional<RGB>& manualEV, const Options& o, Warnings& warnings) {
+                     const std::optional<RGB>& manualEV, const std::string& group, const Options& o,
+                     Warnings& warnings) {
     const auto& layout = reference.front().layout;
     const int across = (layout.width + blockSize - 1) / blockSize;
     const int down = (layout.height + blockSize - 1) / blockSize;
@@ -283,9 +284,17 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
         flagged += block.flagged;
         result.blocks.push_back(block);
     }
-    if (flagged)
-        warnings.push_back(std::to_string(flagged) + " calibration blocks differ from the group's ev by more "
-                           "than 0.25 EV (glare, filter edge or scene change); see blocks_flagged");
+    if (flagged) {
+        auto text = std::to_string(flagged) + " of " + std::to_string(result.blocks.size()) +
+                    " calibration blocks differ from the group's ev by more than 0.25 EV (glare, filter edge or "
+                    "scene change); see blocks_flagged";
+        // One number cannot describe a filter that most of the image disagrees with.
+        if (2 * flagged > result.blocks.size())
+            text += ". The filter does not have one strength over this area, so the group's brightness is "
+                    "probably wrong. If it covers only part of the view, give the group a valid_mask of the "
+                    "part it covers";
+        warnings.push_back(group + ": " + text);
+    }
     return result;
 }
 }
