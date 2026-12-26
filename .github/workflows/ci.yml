@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # An upstream rawtoaces 2.2 commit. Change it together with a look at src/colour.cpp.
+  RAWTOACES_COMMIT: c796d675a20e6329bd75b2ab68ae29a7e1c25258
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake ninja pkgconf libraw openimageio openexr nlohmann-json eigen ceres-solver exiftool numpy
+          echo "PYTHON=$(brew --prefix)/bin/python3" >> "$GITHUB_ENV"
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libraw-dev libopenimageio-dev openimageio-tools \
+              libopenexr-dev nlohmann-json3-dev libeigen3-dev libceres-dev libopencv-dev libimage-exiftool-perl \
+              python3-numpy python3-openimageio
+          echo "PYTHON=/usr/bin/python3" >> "$GITHUB_ENV"
+
+      - name: Build rawtoaces
+        run: |
+          git init -q deps/source
+          git -C deps/source fetch -q --depth 1 https://github.com/AcademySoftwareFoundation/rawtoaces.git "$RAWTOACES_COMMIT"
+          git -C deps/source checkout -q FETCH_HEAD
+          cmake -S deps/source -B deps/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$PWD/deps/install" -DRTA_BUILD_PYTHON_BINDINGS=OFF \
+              -DRTA_BUILD_TESTS=OFF -DRTA_INSTALL_DATABASE=OFF -DRTA_ENABLE_LENSFUN=OFF
+          cmake --build deps/build --parallel
+          cmake --install deps/build
+
+      - name: Build rawfuse
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_PREFIX_PATH="$PWD/deps/install" -DPython3_EXECUTABLE="$PYTHON"
+          cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
