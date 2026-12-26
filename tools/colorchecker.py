@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Measure how far a rawfuse ACES image is from a photographed 24-patch chart.
+
+    tools/colorchecker.py chart.exr --corners 812,640 830,2210 1890,2190 1870,655
+
+--corners takes the centres of the four corner patches as ROW,COL, in the order top
+left, top right, bottom right, bottom left of the chart as printed. --overlay writes
+a picture with the measured boxes, to check that they sit on the patches.
+
+The reference is what each patch looks like under the photographed light, adapted to
+the ACES white. One exposure factor is fitted on the grey patches, so the numbers
+compare colour and not exposure. Needs numpy and OpenImageIO.
+"""
+
+import argparse
+import csv
+import json
+import math
+import os
+from pathlib import Path
+
+import numpy as np
+
+# Published D50, 2 degree Lab values of the ColorChecker Classic, November 2014 and newer
+# (M0), by printed row.
+CLASSIC = (
+    ("dark skin", 37.54, 14.37, 14.92), ("light skin", 64.66, 19.27, 17.50), ("blue sky", 49.32, -3.82, -22.54),
+    ("foliage", 43.46, -12.74, 22.72), ("blue flower", 54.94, 9.61, -24.79), ("bluish green", 70.48, -32.26, -0.37),
+    ("orange", 62.73, 35.83, 56.50), ("purplish blue", 39.43, 10.75, -45.17), ("moderate red", 50.57, 48.64, 16.67),
+    ("purple", 30.10, 22.54, -20.87), ("yellow green", 71.77, -24.13, 58.19), ("orange yellow", 71.51, 18.24, 67.37),
+    ("blue", 28.37, 15.42, -49.80), ("green", 54.38, -39.72, 32.27), ("red", 42.43, 51.05, 28.62),
+    ("yellow", 81.80, 2.67, 80.41), ("magenta", 50.63, 51.28, -14.12), ("cyan", 49.57, -29.71, -28.32),
+    ("white", 95.19, -1.03, 2.93), ("neutral 8", 81.29, -0.57, 0.44), ("neutral 6.5", 66.89, -0.75, -0.06),
+    ("neutral 5", 50.76, -0.13, 0.14), ("neutral 3.5", 35.63, -0.46, -0.48), ("black", 20.64, 0.07, -0.46))
+
+# CIE daylight components S0, S1, S2, 380 to 780 nm in steps of 10.
+DAYLIGHT = np.array((
+    (63.4, 38.5, 3.0), (65.8, 35.0, 1.2), (94.8, 43.4, -1.1), (104.8, 46.3, -0.5), (105.9, 43.9, -0.7),
+    (96.8, 37.1, -1.2), (113.9, 36.7, -2.6), (125.6, 35.9, -2.9), (125.5, 32.6, -2.8), (121.3, 27.9, -2.6),
+    (121.3, 24.3, -2.6), (113.5, 20.1, -1.8), (113.1, 16.2, -1.5), (110.8, 13.2, -1.3), (106.5, 8.6, -1.2),
+    (108.8, 6.1, -1.0), (105.3, 4.2, -0.5), (104.4, 1.9, -0.3), (100.0, 0.0, 0.0), (96.0, -1.6, 0.2),
+    (95.1, -3.5, 0.5), (89.1, -3.5, 2.1), (90.5, -5.8, 3.2), (90.3, -7.2, 4.1), (88.4, -8.6, 4.7),
+    (84.0, -9.5, 5.1), (85.1, -10.9, 6.7), (81.9, -10.7, 7.3), (82.6, -12.0, 8.6), (84.9, -14.0, 9.8),
+    (81.3, -13.6, 10.2), (71.9, -12.0, 8.3), (74.3, -13.3, 9.6), (76.4, -12.9, 8.5), (63.3, -10.6, 7.0),
+    (71.7, -11.6, 7.6), (77.0, -12.2, 8.0), (65.2, -10.2, 6.7), (47.7, -7.8, 5.2), (68.6, -11.2, 7.4),
+    (65.0, -10.4, 6.8)))
+
+BRADFORD = np.array(((0.8951, 0.2664, -0.1614), (-0.7502, 1.7135, 0.0367), (0.0389, -0.0685, 1.0296)))
+CAT02 = np.array(((0.7328, 0.4296, -0.1624), (-0.7036, 1.6975, 0.0061), (0.0030, 0.0136, 0.9834)))
+AP0_TO_XYZ = np.linalg.inv(np.array(((1.0498110175, 0, -0.0000974845), (-0.4959030231, 1.3733130458, 0.0982400361),
+                                     (0, 0, 0.9912520182))))
+ACES_WHITE = AP0_TO_XYZ.sum(1)
+D50 = np.array((0.96422, 1, 0.82521))
+WAVELENGTHS = np.arange(380.0, 781.0)
+
+
+def adaptation(source, target, cone):
+    return np.linalg.solve(cone, np.diag((cone @ target) / (cone @ source)) @ cone)
+
+
+def lab(xyz, white):
+    t = np.asarray(xyz) / white
+    f = np.where(t > 216 / 24389, np.cbrt(t), (24389 / 27 * t + 16) / 116)
+    return np.stack((116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])), -1)
+
+
+def lab_to_xyz(values, white):
+    fy = (values[..., 0] + 16) / 116
+    f = np.stack((fy + values[..., 1] / 500, fy, fy - values[..., 2] / 200), -1)
+    return np.where(f > 6 / 29, f ** 3, (116 * f - 16) * 27 / 24389) * white
+
+
+def delta_e_2000(first, second):
+    l1, a1, b1 = np.moveaxis(np.asarray(first, float), -1, 0)
+    l2, a2, b2 = np.moveaxis(np.asarray(second, float), -1, 0)
+    c7 = ((np.hypot(a1, b1) + np.hypot(a2, b2)) / 2) ** 7
+    g = 1.5 - 0.5 * np.sqrt(c7 / (c7 + 25.0 ** 7))
+    c1, c2 = np.hypot(a1 * g, b1), np.hypot(a2 * g, b2)
+    h1, h2 = (np.degrees(np.arctan2(b, a * g)) % 360 for a, b in ((a1, b1), (a2, b2)))
+    grey = c1 * c2 == 0
+    dh = np.where(grey, 0, (h2 - h1 + 180) % 360 - 180)
+    dh = np.where((dh == -180) & (h2 > h1), 180, dh)
+    hue = 2 * np.sqrt(c1 * c2) * np.sin(np.radians(dh / 2))
+    lm, cm, total = (l1 + l2) / 2, (c1 + c2) / 2, h1 + h2
+    hm = np.where(grey, total, np.where(np.abs(h1 - h2) <= 180, total / 2,
+                                        np.where(total < 360, total / 2 + 180, total / 2 - 180)))
+    t = (1 - 0.17 * np.cos(np.radians(hm - 30)) + 0.24 * np.cos(np.radians(2 * hm)) +
+         0.32 * np.cos(np.radians(3 * hm + 6)) - 0.20 * np.cos(np.radians(4 * hm - 63)))
+    sl = 1 + 0.015 * (lm - 50) ** 2 / np.sqrt(20 + (lm - 50) ** 2)
+    sc, sh = 1 + 0.045 * cm, 1 + 0.015 * cm * t
+    rotation = (-2 * np.sqrt(cm ** 7 / (cm ** 7 + 25.0 ** 7)) *
+                np.sin(np.radians(60 * np.exp(-((hm - 275) / 25) ** 2))))
+    lightness, chroma, hue = (l2 - l1) / sl, (c2 - c1) / sc, hue / sh
+    return np.sqrt(lightness ** 2 + chroma ** 2 + hue ** 2 + rotation * chroma * hue)
+
+
+def spectra(path):
+    """Rows of a CSV whose numeric column names are wavelengths in nm."""
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        rows = list(csv.DictReader(file))
+    columns = []
+    for name in rows[0] if rows else ():
+        try:
+            value = float(name)
+        except (TypeError, ValueError):
+            continue
+        if 300 <= value <= 1100:
+            columns.append((value, name))
+    if len(columns) < 10:
+        raise SystemExit(f"{path}: needs a header with wavelengths in nm and at least one row")
+    columns.sort()
+    return rows, [c[0] for c in columns], np.array([[float(r[c[1]]) for c in columns] for r in rows])
+
+
+def daylight(kelvin):
+    t = 1000 / kelvin
+    x = (0.244063 + t * (0.09911 + t * (2.9678 - 4.6070 * t)) if kelvin <= 7000 else
+         0.237040 + t * (0.24748 + t * (1.9018 - 2.0064 * t)))
+    y = -3 * x * x + 2.87 * x - 0.275
+    m = 0.0241 + 0.2562 * x - 0.7341 * y
+    weights = (1, (-1.3515 - 1.7703 * x + 5.9114 * y) / m, (0.0300 - 31.4424 * x + 30.0717 * y) / m)
+    return np.interp(WAVELENGTHS, np.arange(380, 781, 10), DAYLIGHT @ weights)
+
+
+def light_spectrum(name, row):
+    if Path(name).is_file():
+        rows, nm, values = spectra(name)
+        if not 1 <= row <= len(rows):
+            raise SystemExit(f"{name}: --light-row must be 1 to {len(rows)}")
+        return np.interp(WAVELENGTHS, nm, values[row - 1])
+    key = name.lower()
+    try:
+        if key.startswith("d"):
+            kelvin = float(key[1:])
+            kelvin *= 100 * 1.4387752 / 1.438 if kelvin <= 250 else 1
+            if 4000 <= kelvin <= 25100:
+                return daylight(kelvin)
+        elif key.endswith("k") and 1000 <= float(key[:-1]) <= 25000:
+            metres = WAVELENGTHS * 1e-9
+            return (560e-9 / metres) ** 5 / np.expm1(1.4387752e-2 / (metres * float(key[:-1])))
+    except ValueError:
+        pass
+    raise SystemExit(f"--light {name}: not a file, a daylight such as D55, or a blackbody such as 3200K")
+
+
+def observer(folder):
+    """CIE 1931 colour matching functions from the rawtoaces database."""
+    folders = [folder] if folder else (os.environ.get("RAWTOACES_DATA_PATH") or os.environ.get("AMPAS_DATA_PATH") or
+                                       "/usr/local/share/rawtoaces/data:/opt/homebrew/share/rawtoaces/data").split(":")
+    for f in folders:
+        path = Path(f) / "cmf" / "cmf_1931.json"
+        if path.is_file():
+            table = json.loads(path.read_text())["spectral_data"]["data"]["main"]
+            pairs = sorted((float(k), v) for k, v in table.items())
+            nm, values = [p[0] for p in pairs], np.array([p[1] for p in pairs])
+            return np.stack([np.interp(WAVELENGTHS, nm, values[:, k]) for k in range(3)], 1)
+    raise SystemExit("spectral references need cmf/cmf_1931.json from the rawtoaces database; pass --database")
+
+
+def references(args, illuminant):
+    """Patch names, their grid (rows, columns) in reading order, and XYZ under the
+    ACES white, relative to a perfect white diffuser."""
+    if args.chart == "classic":
+        # Only colours under D50 are published, so a different light is approximated
+        # by adapting them.
+        xyz = lab_to_xyz(np.array([p[1:] for p in CLASSIC]), D50)
+        return [p[0] for p in CLASSIC], (4, 6), xyz @ adaptation(D50, ACES_WHITE, BRADFORD).T, "published D50 colours"
+    rows, nm, values = spectra(args.chart)
+    try:
+        cells = [(int(r["chart_row"]), int(r["chart_col"])) for r in rows]
+    except (KeyError, ValueError):
+        raise SystemExit(f"{args.chart}: needs integer chart_row and chart_col columns, counted from 0")
+    grid = tuple(max(c[k] for c in cells) + 1 for k in (0, 1))
+    if sorted(cells) != [(r, c) for r in range(grid[0]) for c in range(grid[1])] or min(grid) < 2:
+        raise SystemExit(f"{args.chart}: chart_row and chart_col must fill a grid once")
+    order = sorted(range(len(rows)), key=lambda i: cells[i])
+    if values.max() > 2:  # Percent
+        values = values / 100
+    light = args.light or illuminant or "D50"
+    # The spectrometer's range limits both the patch and the white.
+    inside = (WAVELENGTHS >= nm[0]) & (WAVELENGTHS <= nm[-1])
+    weight = (observer(args.database) * light_spectrum(light, args.light_row)[:, None])[inside]
+    white = weight.sum(0)
+    patches = np.stack([np.interp(WAVELENGTHS[inside], nm, values[i]) for i in order])
+    xyz = patches @ weight / white[1]
+    names = [rows[i].get("patch_name") or f"{cells[i][0]},{cells[i][1]}" for i in order]
+    return names, grid, xyz @ adaptation(white / white[1], ACES_WHITE, CAT02).T, f"measured spectra under {light}"
+
+
+def patch_centres(corners, grid):
+    """Centres of the patches by the perspective transform through the four corners."""
+    rows, cols = grid
+    ideal = ((0, 0), (0, cols - 1), (rows - 1, cols - 1), (rows - 1, 0))
+    a, b = [], []
+    for (r, c), (y, x) in zip(ideal, corners):
+        a += [[r, c, 1, 0, 0, 0, -y * r, -y * c], [0, 0, 0, r, c, 1, -x * r, -x * c]]
+        b += [y, x]
+    try:
+        h = np.append(np.linalg.solve(np.array(a, float), np.array(b, float)), 1).reshape(3, 3)
+    except np.linalg.LinAlgError:
+        raise SystemExit("--corners must be four different points that form a quadrilateral")
+
+    def at(r, c):
+        p = h @ (r, c, 1)
+        return p[:2] / p[2]
+    # Boxes cover 40% of the distance to the nearest neighbour, away from patch edges.
+    boxes = []
+    for r in range(rows):
+        for c in range(cols):
+            centre = at(r, c)
+            steps = [np.linalg.norm(at(r + dr, c + dc) - centre) for dr, dc in ((0, .5), (0, -.5), (.5, 0), (-.5, 0))]
+            boxes.append((centre, 0.4 * min(steps) / math.sqrt(2) * 1.4))
+    return boxes
+
+
+def measure(image, chart, grid, corners, gain_from=None):
+    """Mean AP0 of every patch, its relative spread, and its box."""
+    height, width = image.shape[:2]
+    result = []
+    for (y, x), half in patch_centres(corners, grid):
+        top, left, bottom, right = (int(round(v)) for v in (y - half, x - half, y + half + 1, x + half + 1))
+        if top < 0 or left < 0 or bottom > height or right > width:
+            raise SystemExit("--corners put a patch outside the image")
+        if min(bottom - top, right - left) < 4:
+            raise SystemExit("the patches are only a few pixels wide; photograph the chart larger")
+        box = image[top:bottom, left:right, :3].reshape(-1, 3)
+        result.append((box.mean(0), box[:, 1].std() / max(abs(box[:, 1].mean()), 1e-12), (top, left, bottom, right)))
+    return result
+
+
+def evaluate(measured, reference):
+    """Compares measured AP0 (N x 3) with reference XYZ under the ACES white."""
+    xyz = measured @ AP0_TO_XYZ.T
+    target = lab(reference, ACES_WHITE)
+    # Near-neutral patches between black and paper white set the exposure and the cast.
+    neutral = (np.hypot(target[:, 1], target[:, 2]) < 5) & (target[:, 0] > 30)
+    if not neutral.any():
+        raise SystemExit("the chart has no grey patches to set the exposure with")
+    # Weighted by 1 / reference², so every grey counts by its relative error.
+    gain = 1 / np.mean(xyz[neutral, 1] / reference[neutral, 1])
+    if not (math.isfinite(gain) and gain > 0):
+        raise SystemExit("the grey patches measure zero or negative; check --corners")
+    scaled = lab(xyz * gain, ACES_WHITE)
+    # What is left when the greys are made neutral: the matrix and lens, not the white balance.
+    cast = (reference[neutral] @ np.linalg.inv(AP0_TO_XYZ).T / measured[neutral]).mean(0)
+    balanced = lab(measured * cast @ AP0_TO_XYZ.T, ACES_WHITE)
+    return {"gain": gain, "neutral": neutral, "target": target, "lab": scaled, "delta": delta_e_2000(target, scaled),
+            "balanced_delta": delta_e_2000(target, balanced), "cast": cast / cast[1]}
+
+
+def to_srgb(xyz):
+    """Display colours of XYZ under the ACES white, clipped to the sRGB gamut."""
+    rec709 = (np.array(((3.2404542, -1.5371385, -0.4985314), (-0.9692660, 1.8760108, 0.0415560),
+                        (0.0556434, -0.2040259, 1.0572252))) @
+              adaptation(ACES_WHITE, np.array((0.95047, 1, 1.08883)), BRADFORD))
+    linear = np.clip(np.nan_to_num(xyz) @ rec709.T, 0, 1)
+    return np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
+
+
+def overlay(path, image, boxes, gain):
+    import OpenImageIO as oiio
+    picture = to_srgb(image[:, :, :3] @ AP0_TO_XYZ.T * gain)
+    line = max(1, round(max(image.shape) / 1500))
+    for top, left, bottom, right in boxes:
+        for ys, xs in ((slice(top, top + line), slice(left, right)), (slice(bottom - line, bottom), slice(left, right)),
+                       (slice(top, bottom), slice(left, left + line)), (slice(top, bottom), slice(right - line, right))):
+            picture[ys, xs] = (1, 0, 1)
+    out = oiio.ImageOutput.create(str(path))
+    if not out or not out.open(str(path), oiio.ImageSpec(picture.shape[1], picture.shape[0], 3, "uint8")):
+        raise SystemExit(f"cannot write {path}")
+    out.write_image((picture * 255 + 0.5).astype(np.uint8))
+    out.close()
+
+
+def point(text):
+    row, col = (float(v) for v in text.split(","))
+    return row, col
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("image", type=Path, help="ACES EXR written by rawfuse")
+    parser.add_argument("--corners", type=point, nargs=4, required=True, metavar="ROW,COL")
+    parser.add_argument("--chart", default="classic", metavar="classic|CSV",
+                        help="published ColorChecker Classic colours, or a CSV of measured patch reflectances with "
+                             "chart_row, chart_col and wavelength columns (default: classic)")
+    parser.add_argument("--light", metavar="D55|3200K|CSV",
+                        help="the light on the chart, for measured spectra (default: the image's illuminant, or D50)")
+    parser.add_argument("--light-row", type=int, default=1, help="data row to use from a --light CSV (default: 1)")
+    parser.add_argument("--lux", type=float, help="measured illuminance at the chart; prints --luminance-constant")
+    parser.add_argument("--report", type=Path, help="rawfuse report (default: the image's name with .json)")
+    parser.add_argument("--database", help="rawtoaces data folder with the CIE observer")
+    parser.add_argument("--json", type=Path, help="also write the results as JSON")
+    parser.add_argument("--overlay", type=Path, help="write a PNG or JPEG with the measured boxes")
+    args = parser.parse_args()
+
+    import OpenImageIO as oiio
+    source = oiio.ImageInput.open(str(args.image))
+    if not source:
+        raise SystemExit(oiio.geterror())
+    image = source.read_image(0, 3, "float")
+    channels = source.spec().channelnames
+    flags = None
+    if "flags" in channels:
+        k = channels.index("flags")
+        flags = source.read_image(k, k + 1, "uint")[:, :, 0]
+    source.close()
+    path = args.report or args.image.with_suffix(".json")
+    report = json.loads(path.read_text()) if path.is_file() else {}
+    if report.get("space", "aces-ap0") != "aces-ap0":
+        raise SystemExit("the image is in camera colours; fuse it with --space aces")
+
+    names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
+    patches = measure(image, args.chart, grid, args.corners)
+    result = evaluate(np.array([p[0] for p in patches]), reference)
+
+    print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
+    rows = []
+    shown = to_srgb(reference), to_srgb(np.array([p[0] for p in patches]) @ AP0_TO_XYZ.T * result["gain"])
+    for i, (name, (_, spread, box)) in enumerate(zip(names, patches)):
+        notes = []
+        if spread > 0.05:
+            notes.append(f"uneven ({100 * spread:.0f}%)")
+        if flags is not None and np.any(flags[box[0]:box[2], box[1]:box[3]] & 1):
+            notes.append("clipped")
+        rows.append({"patch": name, "reference_lab": result["target"][i].tolist(), "measured_lab": result["lab"][i].tolist(),
+                     "reference_srgb": shown[0][i].tolist(), "measured_srgb": shown[1][i].tolist(),
+                     "delta_e_2000": float(result["delta"][i]), "delta_e_2000_greys_balanced": float(result["balanced_delta"][i]),
+                     "relative_spread": float(spread), "box": box, "notes": notes})
+        numbers = ["".join(f"{v:8.2f}" for v in result[k][i]) for k in ("target", "lab")]
+        print(f"{name:18}{numbers[0]}{numbers[1]}{result['delta'][i]:7.2f}{result['balanced_delta'][i]:16.2f}  {', '.join(notes)}")
+    summary = {}
+    print()
+    for key, label in (("delta", "as rendered"), ("balanced_delta", "with greys made neutral")):
+        d = result[key]
+        summary[label.replace(" ", "_")] = {"mean": float(d.mean()), "median": float(np.median(d)), "max": float(d.max())}
+        print(f"dE00 {label:24} mean {d.mean():.2f}  median {np.median(d):.2f}  max {d.max():.2f} ({names[int(d.argmax())]})")
+    print("remaining cast on greys: R x {:.4f}, B x {:.4f} would make them neutral".format(*result["cast"][[0, 2]]))
+
+    constant = None
+    if args.lux is not None:
+        scale, f_number = report.get("exposure_reference"), report.get("reference_f_number")
+        if not (args.lux > 0 and scale and f_number):
+            raise SystemExit("--lux needs a positive value and a rawfuse report that records the f-number")
+        # A perfect diffuser under E lux has a luminance of E / pi. In this image it would have the
+        # value 1 / gain, which is scale times its rate, and luminance = constant * N² * rate.
+        constant = args.lux / math.pi * scale * result["gain"] / f_number ** 2
+        print(f"\nluminance: pass --luminance-constant {constant:.4f} for this camera and lens (nominal 1.2)")
+    if args.json:
+        args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary,
+                                         "grey_cast": result["cast"].tolist(), "luminance_constant": constant}, indent=2) + "\n")
+    if args.overlay:
+        overlay(args.overlay, image, [p[2] for p in patches], result["gain"])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,148 @@
+"""Checks tools/colorchecker.py against published ΔE pairs and a chart fused by rawfuse."""
+
+import csv
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+try:
+    import numpy as np
+    import OpenImageIO  # noqa: F401
+except ImportError:
+    print("numpy and OpenImageIO are not installed")
+    sys.exit(77)  # CTest's SKIP_RETURN_CODE
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import colorchecker as cc  # noqa: E402
+from review import EXE, reference_ap0  # noqa: E402  (reads the executable from argv)
+from synthetic import dng  # noqa: E402
+
+NEUTRAL = (0.5, 1, 0.625)
+PITCH, MARGIN = 24, 16
+
+
+def tool(*args):
+    return subprocess.run([sys.executable, str(ROOT / "tools" / "colorchecker.py"), *map(str, args)],
+                          capture_output=True, text=True)
+
+
+class ColorCheckerTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory(prefix="rawfuse-chart-")
+        self.addCleanup(self.scratch.cleanup)
+        self.folder = Path(self.scratch.name)
+
+    def test_delta_e_matches_published_pairs(self):
+        # Sharma, Wu and Dalal, "The CIEDE2000 color-difference formula" (2005), table 1.
+        for first, second, expected in (
+                ((50, 2.6772, -79.7751), (50, 0, -82.7485), 2.0425), ((50, -1, 2), (50, 0, 0), 2.3669),
+                ((50, 2.49, -0.001), (50, -2.49, 0.0009), 7.1792), ((50, 2.49, -0.001), (50, -2.49, 0.0011), 7.2195),
+                ((50, 2.5, 0), (73, 25, -18), 27.1492), ((50, 2.5, 0), (58, 24, 15), 19.4535),
+                ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644),
+                ((22.7233, 20.0904, -46.6940), (23.0331, 14.9730, -42.5619), 2.0373),
+                ((2.0776, 0.0795, -1.1350), (0.9033, -0.0636, -0.5514), 0.9082)):
+            self.assertAlmostEqual(float(cc.delta_e_2000(first, second)), expected, places=4)
+
+    def test_named_lights_have_their_published_whites(self):
+        for name, xy in (("D50", (0.34567, 0.35850)), ("D65", (0.31272, 0.32903)), ("2856K", (0.44757, 0.40745))):
+            try:
+                xyz = cc.observer(None).T @ cc.light_spectrum(name, 1)
+            except SystemExit:
+                self.skipTest("no rawtoaces database")
+            for value, expected in zip(xyz[:2] / xyz.sum(), xy):
+                self.assertAlmostEqual(value, expected, places=3)
+
+    def chart(self, reference, grid, *args, cast=(1, 1, 1)):
+        """Fuses a synthetic photograph of patches with the given XYZ."""
+        to_ap0 = np.array([reference_ap0(e, NEUTRAL) for e in np.eye(3)]).T
+        raw = (0.6 * reference @ np.linalg.inv(cc.AP0_TO_XYZ).T) @ np.linalg.inv(to_ap0).T * cast
+        rows, cols = grid
+        frame, output = self.folder / "chart.dng", self.folder / "chart.exr"
+        dng(frame, (1, 1), lambda y, x, c: float(raw[min(max(y - MARGIN, 0) // PITCH, rows - 1) * cols +
+                                                     min(max(x - MARGIN, 0) // PITCH, cols - 1)][c]),
+            neutral=tuple((round(n * 1000), 1000) for n in NEUTRAL),
+            width=cols * PITCH + 2 * MARGIN, height=rows * PITCH + 2 * MARGIN)
+        done = subprocess.run([EXE, "--threads", "2", "--matrix", "metadata", "-o", str(output), str(frame), *args],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        first, bottom, right = (MARGIN + PITCH // 2, MARGIN + rows * PITCH - PITCH // 2,
+                                MARGIN + cols * PITCH - PITCH // 2)
+        return output, [f"{first},{first}", f"{first},{right}", f"{bottom},{right}", f"{bottom},{first}"]
+
+    def check(self, *args):
+        report = self.folder / "result.json"
+        done = tool(*args, "--json", report)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(report.read_text())
+
+    def test_perfect_chart_measures_zero_and_finds_the_luminance(self):
+        reference = cc.lab_to_xyz(np.array([p[1:] for p in cc.CLASSIC]), cc.D50) @ \
+            cc.adaptation(cc.D50, cc.ACES_WHITE, cc.BRADFORD).T
+        image, corners = self.chart(reference, (4, 6))
+        picture = self.folder / "overlay.png"
+        result = self.check(image, "--corners", *corners, "--lux", 1000, "--overlay", picture)
+        self.assertLess(result["summary"]["as_rendered"]["max"], 0.05)
+        self.assertTrue(picture.is_file())
+        # The white diffuser was written at a rate of 0.6, at f/2.2 and ISO 100.
+        self.assertAlmostEqual(result["luminance_constant"], 1000 / math.pi / 0.6 / 2.2 ** 2, delta=0.05)
+
+        # Turned by 180 degrees, the same corners name other patches.
+        wrong = self.check(image, "--corners", *corners[2:], *corners[:2])
+        self.assertGreater(wrong["summary"]["as_rendered"]["mean"], 10)
+
+    def test_cast_is_separated_from_the_matrix(self):
+        reference = cc.lab_to_xyz(np.array([p[1:] for p in cc.CLASSIC]), cc.D50) @ \
+            cc.adaptation(cc.D50, cc.ACES_WHITE, cc.BRADFORD).T
+        image, corners = self.chart(reference, (4, 6), cast=(1.1, 1, 1))
+        result = self.check(image, "--corners", *corners)["summary"]
+        self.assertGreater(result["as_rendered"]["mean"], 2)
+        self.assertLess(result["with_greys_made_neutral"]["mean"], 0.5 * result["as_rendered"]["mean"])
+
+    def test_measured_spectra_and_light(self):
+        # Flat greys and two sloped patches in a 3 x 2 chart, in percent.
+        nm = [380 + 10 * k for k in range(36)]
+        patches = [[level] * 36 for level in (90, 50, 20, 10)] + [[10 + 2 * k for k in range(36)], [80 - 2 * k for k in range(36)]]
+        chart = self.folder / "spectra.csv"
+        with chart.open("w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["patch_name", "chart_row", "chart_col", *nm])
+            for i, values in enumerate(patches):
+                writer.writerow([f"p{i}", i // 2, i % 2, *values])
+        light = self.folder / "light.csv"
+        with light.open("w", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["name", *nm])
+            writer.writerow(["other", *[1] * 36])
+            writer.writerow(["lamp", *[1 + k / 5 for k in range(36)]])
+        try:
+            observer = cc.observer(None)[:351]
+        except SystemExit:
+            self.skipTest("no rawtoaces database")
+        lamp = np.interp(np.arange(380, 731), nm, [1 + k / 5 for k in range(36)])
+        weight = observer * lamp[:, None]
+        xyz = np.array([np.interp(np.arange(380, 731), nm, p) / 100 for p in patches]) @ weight / weight[:, 1].sum()
+        white = weight.sum(0) / weight[:, 1].sum()
+        reference = xyz @ cc.adaptation(white, cc.ACES_WHITE, cc.CAT02).T
+        image, corners = self.chart(reference, (3, 2))
+        good = self.check(image, "--corners", *corners, "--chart", chart, "--light", light, "--light-row", 2)
+        self.assertLess(good["summary"]["as_rendered"]["max"], 0.05)
+        other = self.check(image, "--corners", *corners, "--chart", chart, "--light", light)
+        self.assertGreater(other["summary"]["as_rendered"]["max"], 0.2)
+
+    def test_bad_input_is_refused(self):
+        image, corners = self.chart(np.tile(cc.ACES_WHITE * 0.5, (24, 1)), (4, 6))
+        for args, message in ((("--corners", *corners[:3], "5000,5000"), "outside the image"),
+                              (("--corners", *[corners[0]] * 4), "four different points"),
+                              (("--corners", *corners, "--chart", image), "")):
+            done = tool(image, *args)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(message, done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

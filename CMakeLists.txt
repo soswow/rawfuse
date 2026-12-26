@@ -38,6 +38,7 @@ set_target_properties(rawfuse PROPERTIES
     INSTALL_RPATH "${rawfuse_relative_rpath};$<TARGET_FILE_DIR:rawtoaces_util>;$<TARGET_FILE_DIR:rawtoaces_core>"
     INSTALL_RPATH_USE_LINK_PATH TRUE)
 install(TARGETS rawfuse RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS tools/colorchecker.py DESTINATION ${CMAKE_INSTALL_DATADIR}/rawfuse)
 
 if(BUILD_TESTING)
     find_package(Python3 3.8 COMPONENTS Interpreter REQUIRED)
@@ -50,4 +51,8 @@ if(BUILD_TESTING)
         set_tests_properties(pipeline_regressions_${shard} PROPERTIES
             ENVIRONMENT "RAWFUSE_TEST_SHARD=${shard}/8")
     endforeach()
+    # Needs numpy and OpenImageIO's Python module; skipped without them.
+    add_test(NAME colorchecker COMMAND Python3::Interpreter
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/chart.py $<TARGET_FILE:rawfuse>)
+    set_tests_properties(colorchecker PROPERTIES SKIP_RETURN_CODE 77)
 endif()
