@@ -476,6 +476,49 @@ class ReviewTests(ReviewBase):
         i = 40 * SIZE + 61
         close(rgb["G"][i], scene(40, 61) + veil(40, 61), 0.005)
 
+    def fuse_replaced(self, name, size, hole, blocked, open_):
+        def mask(kind, value):
+            path = self.folder / f"{name}-{kind}.pgm"
+            row = bytes(255 if (x in hole) == value else 0 for x in range(size))
+            path.write_bytes(f"P5\n{size} {size}\n255\n".encode() + row * size)
+            return path.name
+        dims = dict(width=size, height=size, noise=(2e-5, 1e-8))
+        frames = self.folder / f"{name}-blocked.dng", self.folder / f"{name}-open.dng"
+        dng(frames[0], (1, 10), lambda y, x, c: 0 if x in hole else blocked(y, x, c), **dims)
+        dng(frames[1], (1, 10), open_, **dims)
+        manifest = self.folder / f"{name}.json"
+        manifest.write_text(json.dumps({"groups": [
+            {"name": "blocked", "frames": [frames[0].name], "valid_mask": mask("valid", False)},
+            {"name": "open", "frames": [frames[1].name], "contribution_mask": mask("hole", True)}]}))
+        return self.fuse(name + "-fused", "--groups", manifest)
+
+    def test_offset_match_keeps_a_brighter_sky_from_darkening_the_ground(self):
+        # The sky brightens by 6% between the brackets, by nearly as much as all of the
+        # ground's light. The replaced area spans both.
+        size, hole = 320, range(130, 190)
+        def scene(y, x, c):
+            return 0.04 if x < 160 else 0.5
+        _, rgb = self.fuse_replaced("sky", size, hole, scene,
+                                    lambda y, x, c: scene(y, x, c) * (1 if x < 160 else 1.06))
+        for c in "RGB":
+            for x in (135, 145, 154):
+                close(rgb[c][160 * size + x], 0.04, 0.002)
+            close(rgb[c][160 * size + 186], 0.5, 0.01)  # No step at the edge of the area
+
+    def test_offset_match_leaves_no_false_colours_under_strong_glare(self):
+        # Grey ground under glare 30 times brighter, whose colour streaks no
+        # interpolation can predict inside the replaced area.
+        size, hole = 320, range(130, 190)
+        def glare(y, x, c):
+            return 0.6 * (1 + 0.08 * math.sin(y / 14 + 2 * c) * math.cos(x / 25))
+        report, rgb = self.fuse_replaced("streaks", size, hole, lambda y, x, c: 0.02,
+                                         lambda y, x, c: 0.02 + glare(y, x, c))
+        pixels = [[rgb[c][y * size + x] for c in "RGB"] for y in range(20, 300) for x in range(132, 188)]
+        spread = sorted((max(p) - min(p)) / (sum(p) / 3) for p in pixels)
+        self.assertLess(spread[len(spread) // 2], 1.4)  # 2 when the glare is only subtracted
+        self.assertGreater(min(min(p) for p in pixels), 0)
+        self.assertGreater(report["groups"][1]["offset_match"]["uncertain_sites"], 1000)
+
     def test_offset_match_without_overlap_reports_uncorrected_sites(self):
         _, _, blocked, open_, mask = self.stick_brackets()
         manifest = self.folder / "groups.json"

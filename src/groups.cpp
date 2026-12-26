@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <future>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -64,79 +65,200 @@ bool precise(const Site& site) {
            site.variance < matchRelativeVariance * double(site.signal) * site.signal;
 }
 
-struct OffsetField {
-    int rows = 0, cols = 0;
-    std::array<std::vector<double>, 3> value;
-    std::array<std::vector<uint8_t>, 3> reached;
+// How well the offset is known. A scene that changed between the groups, or an
+// exposure slightly off, disturbs a cell in proportion to its brightness; glare
+// changes from cell to cell in proportion to itself. Only the ratio matters.
+constexpr double sceneChange = 0.03, glareStep = 0.3;
+constexpr double defaultStepError = 0.05;       // Where the overlap has too little glare to measure it
+constexpr double ceilingQuantile = 0.05;
+constexpr double maxChange = 0.7;              // Share of the signal that a scene change may take
 
-    // Bilinear between cell centres; false where no cell nearby was reached.
-    bool at(int y, int x, int colour, double& offset) const {
+struct Grid {
+    int rows = 0, cols = 0;
+    size_t size() const { return size_t(rows) * cols; }
+
+    // Bilinear between cell centres.
+    double at(const std::vector<double>& value, int y, int x) const {
         const double fy = std::clamp((y + 0.5) / matchCell - 0.5, 0.0, double(rows - 1));
         const double fx = std::clamp((x + 0.5) / matchCell - 0.5, 0.0, double(cols - 1));
         const int r0 = int(fy), c0 = int(fx);
         const int r1 = std::min(r0 + 1, rows - 1), c1 = std::min(c0 + 1, cols - 1);
         const double wy = fy - r0, wx = fx - c0;
-        const int rs[] = {r0, r0, r1, r1}, cs[] = {c0, c1, c0, c1};
-        const double ws[] = {(1 - wy) * (1 - wx), (1 - wy) * wx, wy * (1 - wx), wy * wx};
-        double sum = 0, weight = 0;
-        for (int k = 0; k < 4; ++k) {
-            const size_t i = size_t(rs[k]) * cols + cs[k];
-            if (!reached[colour][i]) continue;
-            sum += ws[k] * value[colour][i];
-            weight += ws[k];
-        }
-        if (weight <= 1e-9) return false;
-        offset = sum / weight;
-        return true;
+        auto v = [&](int r, int c) { return value[size_t(r) * cols + c]; };
+        return (1 - wy) * ((1 - wx) * v(r0, c0) + wx * v(r0, c1)) + wy * ((1 - wx) * v(r1, c0) + wx * v(r1, c1));
+    }
+    template <class F> void neighbours(size_t i, F&& f) const {
+        const int r = int(i / cols), c = int(i % cols);
+        if (r > 0) f(i - cols);
+        if (r + 1 < rows) f(i + cols);
+        if (c > 0) f(i - 1);
+        if (c + 1 < cols) f(i + 1);
     }
 };
 
-} // namespace
+// What the overlap says about one colour's offset, per cell. Cells that are not
+// known hold only the ceiling: the group's own darkest signal there, which the
+// offset, being part of it, cannot exceed.
+struct OffsetCells {
+    std::vector<double> difference, brightness, ceiling;
+    std::vector<uint8_t> known;
+};
 
-// Membrane (harmonic) interpolation: unknown cells take the average of their
-// neighbours, with known cells fixed. Cells in a component without a known cell
-// stay unreached.
-void membrane(std::vector<double>& value, const std::vector<uint8_t>& known, int rows, int cols,
-              std::vector<uint8_t>& reached) {
-    reached = known;
-    std::vector<size_t> queue;
-    for (size_t i = 0; i < known.size(); ++i) if (known[i]) queue.push_back(i);
-    // Nearest-known start, then Gauss-Seidel with over-relaxation.
-    for (size_t head = 0; head < queue.size(); ++head) {
-        const int r = int(queue[head] / cols), c = int(queue[head] % cols);
-        const int dr[] = {-1, 1, 0, 0}, dc[] = {0, 0, -1, 1};
-        for (int k = 0; k < 4; ++k) {
-            const int rr = r + dr[k], cc = c + dc[k];
-            if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-            const size_t j = size_t(rr) * cols + cc;
-            if (reached[j]) continue;
-            reached[j] = 1;
-            value[j] = value[queue[head]];
-            queue.push_back(j);
-        }
+struct OffsetField {
+    Grid grid;
+    std::array<std::vector<double>, 3> value, error;  // Offset and its relative error
+    // What the offset leaves over next to the replaced area: the scene itself
+    // changed, as a share of its brightness and in absolute terms.
+    std::array<std::vector<double>, 3> change, changeLimit;
+
+    // Takes the change of the scene out of a signal, in proportion to it, so that what
+    // happened to a bright neighbour does not darken a dark place, and by no more than
+    // was seen, so that it does not rescale something far brighter, such as the sun.
+    double unchange(double signal, int y, int x, int colour) const {
+        const double share = grid.at(change[colour], y, x), limit = grid.at(changeLimit[colour], y, x);
+        return signal - std::copysign(std::min(std::abs(share) * std::max(signal, 0.0), limit), share);
     }
-    double scale = 0;
-    for (size_t i = 0; i < known.size(); ++i) if (known[i]) scale = std::max(scale, std::abs(value[i]));
-    const double tolerance = 1e-6 * std::max(scale, 1e-12);
-    for (int iteration = 0; iteration < 5000; ++iteration) {
+
+    // The group's signal without the offset. `local` holds the group's mean signal
+    // of each colour around the site, or zero where a colour has none. Where the
+    // offset is nearly all of the signal, its error is as large as the scene: the
+    // colour then goes from the measured one to that of the offset, which is that of
+    // the light that caused it, and the level stays positive.
+    double correct(double signal, int y, int x, int colour, const RGB& local, bool& uncertain) const {
+        RGB offset;
+        double relative = 0;
+        for (int c = 0; c < 3; ++c) {
+            offset[c] = grid.at(value[c], y, x);
+            relative = std::max(relative, grid.at(error[c], y, x));
+        }
+        const double own = offset[colour];
+        if (own <= 0) return signal - own;
+        double rest = signal / own - 1;  // In units of the offset, whose error is then `relative`
+        if (rest > 100 * relative) return signal - own;
+        if (*std::min_element(offset.begin(), offset.end()) > 0 && *std::min_element(local.begin(), local.end()) > 0) {
+            RGB around;
+            for (int c = 0; c < 3; ++c) around[c] = local[c] / offset[c] - 1;
+            const double grey = (around[0] + around[1] + around[2]) / 3;
+            const double trust = grey > 0 ? grey * grey / (grey * grey + relative * relative) : 0;
+            uncertain = trust < 0.5;
+            rest += (1 - trust) * (grey - around[colour]);
+        } else uncertain = rest < relative;
+        return own * (rest + std::sqrt(rest * rest + relative * relative)) / 2;
+    }
+};
+
+// Minimises Σ weight·(value − target)² + Σ stiffness·(value_i − value_j)² over
+// neighbours, below the ceiling: projected Gauss-Seidel with over-relaxation.
+// `down` and `right` hold the stiffness towards the next row and column.
+void relax(std::vector<double>& value, const std::vector<double>& target, const std::vector<double>& weight,
+           const std::vector<double>& ceiling, const Grid& grid, const std::vector<double>& down,
+           const std::vector<double>& right, double floor) {
+    const size_t cols = size_t(grid.cols);
+    // Optimal for a plain grid of this size.
+    const double relaxation = 2 / (1 + std::sin(M_PI / std::max({grid.rows, grid.cols, 2})));
+    for (int iteration = 0; iteration < 3000; ++iteration) {
         double change = 0;
-        for (int r = 0; r < rows; ++r)
-            for (int c = 0; c < cols; ++c) {
-                const size_t i = size_t(r) * cols + c;
-                if (known[i] || !reached[i]) continue;
-                double sum = 0;
-                int n = 0;
-                if (r > 0) { sum += value[i - cols]; ++n; }
-                if (r + 1 < rows) { sum += value[i + cols]; ++n; }
-                if (c > 0) { sum += value[i - 1]; ++n; }
-                if (c + 1 < cols) { sum += value[i + 1]; ++n; }
-                const double next = value[i] + 1.8 * (sum / n - value[i]);
-                change = std::max(change, std::abs(next - value[i]));
+        size_t i = 0;
+        for (int r = 0; r < grid.rows; ++r)
+            for (int c = 0; c < grid.cols; ++c, ++i) {
+                double sum = weight[i] * target[i], total = weight[i];
+                auto add = [&](double k, size_t j) { sum += k * value[j]; total += k; };
+                if (r > 0) add(down[i - cols], i - cols);
+                if (r + 1 < grid.rows) add(down[i], i + cols);
+                if (c > 0) add(right[i - 1], i - 1);
+                if (c + 1 < grid.cols) add(right[i], i + 1);
+                if (total <= 0) continue;
+                const double next = std::min(ceiling[i], value[i] + relaxation * (sum / total - value[i]));
+                change = std::max(change, std::abs(next - value[i]) / (std::abs(next) + floor));
                 value[i] = next;
             }
-        if (change < tolerance) break;
+        if (change < 1e-3) break;
     }
 }
+
+// Offset of one colour in every cell, and its relative error. Needs a known cell.
+void solveOffset(const OffsetCells& cells, OffsetField& field, int colour) {
+    const auto& grid = field.grid;
+    auto &value = field.value[colour], &error = field.error[colour];
+    const size_t size = grid.size(), cols = size_t(grid.cols);
+    std::vector<double> magnitudes;
+    for (size_t i = 0; i < size; ++i) if (cells.known[i]) magnitudes.push_back(std::abs(cells.difference[i]));
+    const double floor = std::max(0.02 * median(magnitudes), 1e-12);
+
+    // Nearest known cell: the starting value and the distance the error grows with.
+    value = cells.difference;
+    std::vector<int> distance(size, -1);
+    std::vector<size_t> queue;
+    for (size_t i = 0; i < size; ++i) if (cells.known[i]) { distance[i] = 0; queue.push_back(i); }
+    for (size_t head = 0; head < queue.size(); ++head)
+        grid.neighbours(queue[head], [&](size_t j) {
+            if (distance[j] >= 0) return;
+            distance[j] = distance[queue[head]] + 1;
+            value[j] = std::min(value[queue[head]], cells.ceiling[j]);
+            queue.push_back(j);
+        });
+
+    // Plain interpolation between the known cells first; it gives the size of the
+    // offset that the final stiffness and weights are relative to.
+    std::vector<double> weight(size, 0.0);
+    for (size_t i = 0; i < size; ++i) if (cells.known[i]) weight[i] = 1e6;
+    const auto pinned = weight;
+    const std::vector<double> even(size, 1.0);
+    relax(value, cells.difference, weight, cells.ceiling, grid, even, even, floor);
+    for (size_t i = 0; i < size; ++i)
+        if (cells.known[i]) weight[i] = 1 / std::pow(std::max(sceneChange * cells.brightness[i], 0.05 * floor), 2);
+    std::vector<double> down(size), right(size);
+    for (int round = 0; round < 4; ++round) {
+        auto between = [&](size_t i, size_t j) {
+            return 4 / std::pow(glareStep * (std::abs(value[i]) + std::abs(value[j]) + 2 * floor), 2);
+        };
+        for (size_t i = 0; i < size; ++i) {
+            if (i + cols < size) down[i] = between(i, i + cols);
+            if (i + 1 < size) right[i] = between(i, i + 1);
+        }
+        relax(value, cells.difference, weight, cells.ceiling, grid, down, right, floor);
+    }
+
+    // The rest of the difference is the scene's own change; it fades in from the edge.
+    const std::vector<double> unlimited(size, std::numeric_limits<double>::infinity());
+    std::vector<double> share(size, 0.0), limit(size, 0.0);
+    for (size_t i = 0; i < size; ++i) {
+        if (!cells.known[i]) continue;
+        const double rest = cells.difference[i] - value[i];
+        const double group = cells.brightness[i] + cells.difference[i] / 2 - value[i];  // Its signal without glare
+        share[i] = std::clamp(rest / std::max(group, 1e-3 * cells.brightness[i]), -maxChange, maxChange);
+        limit[i] = std::abs(rest);
+    }
+    field.change[colour] = share;
+    field.changeLimit[colour] = limit;
+    relax(field.change[colour], share, pinned, unlimited, grid, even, even, 0.01);
+    relax(field.changeLimit[colour], limit, pinned, unlimited, grid, even, even, floor);
+
+    // The error one cell away from a measurement: how far known cells with strong
+    // glare lie from the mean of the known cells on either side.
+    std::vector<double> misses;
+    auto compare = [&](size_t before, size_t i, size_t after) {
+        if (!cells.known[before] || !cells.known[i] || !cells.known[after]) return;
+        const double expected = (cells.difference[before] + cells.difference[after]) / 2;
+        if (expected > cells.brightness[i] / 2) misses.push_back(std::abs(cells.difference[i] / expected - 1));
+    };
+    for (int r = 0; r < grid.rows; ++r)
+        for (int c = 0; c < grid.cols; ++c) {
+            const size_t i = size_t(r) * grid.cols + c;
+            if (r > 0 && r + 1 < grid.rows) compare(i - grid.cols, i, i + grid.cols);
+            if (c > 0 && c + 1 < grid.cols) compare(i - 1, i, i + 1);
+        }
+    double step = defaultStepError;
+    if (misses.size() >= 30) {
+        auto at = misses.begin() + ptrdiff_t(0.68 * double(misses.size()));
+        std::nth_element(misses.begin(), at, misses.end());
+        step = std::max(*at, 0.002);
+    }
+    error.resize(size);
+    for (size_t i = 0; i < size; ++i) error[i] = std::min(1.0, step * std::max(1, distance[i]));
+}
+
+} // namespace
 
 std::vector<InputGroup> readGroups(const fs::path& path) {
     try {
@@ -294,63 +416,80 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
         std::optional<OffsetField> field;
         if (g && group.matchOffset) {
             OffsetField f;
-            f.rows = (layout.height + matchCell - 1) / matchCell;
-            f.cols = (layout.width + matchCell - 1) / matchCell;
-            const size_t cells = size_t(f.rows) * f.cols;
-            std::array<std::vector<uint8_t>, 3> known;
-            for (int c = 0; c < 3; ++c) {
-                f.value[c].assign(cells, 0);
-                known[c].assign(cells, 0);
+            f.grid = {(layout.height + matchCell - 1) / matchCell, (layout.width + matchCell - 1) / matchCell};
+            const size_t cells = f.grid.size();
+            std::array<OffsetCells, 3> measured;
+            for (auto& m : measured) {
+                m.difference.assign(cells, 0);
+                m.brightness.assign(cells, 0);
+                m.ceiling.assign(cells, std::numeric_limits<double>::infinity());
+                m.known.assign(cells, 0);
             }
-            std::vector<size_t> rowSamples(f.rows);
-            parallelRows(f.rows, o.threads, [&](int cellRow) {
-                std::vector<std::array<std::vector<float>, 3>> samples(f.cols);
+            std::vector<size_t> rowSamples(f.grid.rows);
+            parallelRows(f.grid.rows, o.threads, [&](int cellRow) {
+                struct Samples { std::vector<float> difference, brightness, inserted; };
+                std::vector<std::array<Samples, 3>> samples(f.grid.cols);
                 const int end = std::min(layout.height, (cellRow + 1) * matchCell);
                 for (int y = cellRow * matchCell; y < end; ++y)
                     for (int x = 0; x < layout.width; ++x) {
                         const size_t i = layout.index(y, x);
-                        if ((!selection.empty() && !selection[i]) || replacesAt(i)) continue;
+                        if (!selection.empty() && !selection[i]) continue;
+                        const bool replaces = replacesAt(i);
                         for (size_t channel = 0; channel < channels; ++channel) {
                             const size_t j = i * channels + channel;
                             const auto& before = result.mosaic.sites[j];
                             const auto& site = contribution.sites[j];
-                            if (!precise(before) || !precise(site)) continue;
                             const int colour = colourOf(y, x, channel);
-                            const double factor = attenuated ? gain[colour] : 1;
-                            samples[x / matchCell][colour].push_back(float(site.signal * factor - before.signal));
+                            const double signal = site.signal * (attenuated ? gain[colour] : 1);
+                            auto& s = samples[x / matchCell][colour];
+                            if (quality(site) > 1 && (replaces || quality(before) < 2)) s.inserted.push_back(float(signal));
+                            if (replaces || !precise(before) || !precise(site)) continue;
+                            s.difference.push_back(float(signal - before.signal));
+                            s.brightness.push_back(float((signal + before.signal) / 2));
                         }
                     }
-                for (int c = 0; c < f.cols; ++c)
+                auto quantile = [](std::vector<float>& values, double q) {
+                    auto at = values.begin() + ptrdiff_t(q * double(values.size()));
+                    std::nth_element(values.begin(), at, values.end());
+                    return double(*at);
+                };
+                for (int c = 0; c < f.grid.cols; ++c)
                     for (int colour = 0; colour < 3; ++colour) {
-                        auto& values = samples[c][colour];
-                        rowSamples[cellRow] += values.size();
+                        auto& s = samples[c][colour];
+                        auto& m = measured[colour];
+                        const size_t cell = size_t(cellRow) * f.grid.cols + c;
+                        rowSamples[cellRow] += s.difference.size();
                         // A full-colour merge has a sample of each colour at every pixel,
                         // interpolated from a quarter (red, blue) or half (green) as many
                         // sites; the minimum counts sites, as in the mosaic.
                         const size_t perSite = channels == 1 ? 1 : colour == 1 ? 2 : 4;
-                        if (values.size() < matchMinimum * perSite) continue;
-                        const size_t cell = size_t(cellRow) * f.cols + c;
-                        auto middle = values.begin() + values.size() / 2;
-                        std::nth_element(values.begin(), middle, values.end());
-                        f.value[colour][cell] = *middle;
-                        known[colour][cell] = 1;
+                        if (s.difference.size() >= matchMinimum * perSite) {
+                            m.difference[cell] = quantile(s.difference, 0.5);
+                            m.brightness[cell] = quantile(s.brightness, 0.5);
+                            m.known[cell] = 1;
+                        } else if (s.inserted.size() >= matchMinimum * perSite)
+                            m.ceiling[cell] = std::max(0.0, quantile(s.inserted, ceilingQuantile));
                     }
             });
             OffsetMatch match;
             for (const size_t n : rowSamples) match.samples += n;
             for (int c = 0; c < 3; ++c) {
-                for (const auto k : known[c]) match.knownCells += k;
-                match.anchored[c] = std::find(known[c].begin(), known[c].end(), 1) != known[c].end();
+                for (const auto k : measured[c].known) match.knownCells += k;
+                match.anchored[c] = std::find(measured[c].known.begin(), measured[c].known.end(), 1) != measured[c].known.end();
             }
             if (std::all_of(match.anchored.begin(), match.anchored.end(), [](bool a) { return a; })) {
-                for (int c = 0; c < 3; ++c) membrane(f.value[c], known[c], f.rows, f.cols, f.reached[c]);
+                std::array<std::future<void>, 3> colours;
+                for (int c = 0; c < 3; ++c)
+                    colours[c] = std::async(o.threads > 1 ? std::launch::async : std::launch::deferred,
+                                            [&, c] { solveOffset(measured[c], f, c); });
+                for (auto& colour : colours) colour.get();
                 field = std::move(f);
             }
             groupResult.match = match;
         }
 
         struct RowMatch {
-            size_t corrected = 0, unresolved = 0, capped = 0;
+            size_t corrected = 0, unresolved = 0, uncertain = 0;
             std::array<std::vector<float>, 3> offset, share;
         };
         // Inserted sites are counted whenever matching is on, also when no field
@@ -380,17 +519,31 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                         throw std::runtime_error(group.name + ": attenuation correction overflows float32");
                     site.flags |= fromND;
                 }
-                double offset = 0;
-                const bool resolved = field && field->at(y, x, colour, offset);
-                // The veil is part of what the group measured, so an interpolated offset
-                // larger than the measurement is wrong there; remove at most all of it.
-                bool capped = false;
-                if (offset > site.signal && site.signal > 0) {
-                    offset = site.signal;
-                    capped = true;
-                }
                 const float uncorrected = site.signal;
-                site.signal = float(site.signal - offset);
+                bool uncertain = false;
+                if (field && rank > 1) {
+                    // The group's mean of each colour here: the pixel itself, or in the
+                    // mosaic the 3 × 3 sites around it.
+                    RGB local{}, count{};
+                    const int reach = channels == 1 ? 1 : 0;
+                    for (int yy = std::max(0, y - reach); yy <= std::min(layout.height - 1, y + reach); ++yy)
+                        for (int xx = std::max(0, x - reach); xx <= std::min(layout.width - 1, x + reach); ++xx)
+                            for (size_t k = 0; k < channels; ++k) {
+                                const auto& near = contribution.sites[layout.index(yy, xx) * channels + k];
+                                if (quality(near) < 2) continue;
+                                const int c = colourOf(yy, xx, k);
+                                local[c] += near.signal * (attenuated ? gain[c] : 1);
+                                ++count[c];
+                            }
+                    for (int c = 0; c < 3; ++c) if (count[c] > 0) local[c] /= count[c];
+                    site.signal = float(field->unchange(
+                        field->correct(site.signal, y, x, colour, local, uncertain), y, x, colour));
+                } else if (field) {
+                    // A clipping bound only says "at least this": subtract, down to zero.
+                    const double offset = field->grid.at(field->value[colour], y, x);
+                    site.signal = float(offset > 0 ? std::max(0.0, site.signal - offset) : site.signal - offset);
+                }
+                const double offset = double(uncorrected) - site.signal;
                 // Between two clipping bounds, keep the more informative (higher) one.
                 if (rank == 1 && held == 1 && site.signal <= current.signal) continue;
                 // A measurement well below an earlier clipping bound contradicts it: the
@@ -408,12 +561,12 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                 shadows[j] = contribution.shadowSites[j];
                 if (!matching) continue;
                 auto& row = rowMatch[y];
-                if (!resolved) {
+                if (!field) {
                     ++row.unresolved;
                     continue;
                 }
                 ++row.corrected;
-                row.capped += capped;
+                row.uncertain += uncertain;
                 row.offset[colour].push_back(float(offset));
                 if (uncorrected > 0) row.share[colour].push_back(float(offset / uncorrected));
             }
@@ -426,8 +579,7 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             if (result.sources[j] != g + 1) continue;
             for (auto& earlier : trace.groups) earlier.used = false;
             t.used = true;
-            double offset = 0;
-            if (field && field->at(trace.at.row, trace.at.col, colour, offset))
+            if (field)
                 t.offset = double(t.merged.signal) * t.gain - trace.composite.signal;
         }
         if (matching) {
@@ -436,7 +588,7 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             for (auto& row : rowMatch) {
                 match.corrected += row.corrected;
                 match.unresolved += row.unresolved;
-                match.capped += row.capped;
+                match.uncertain += row.uncertain;
                 for (int c = 0; c < 3; ++c) {
                     offsets[c].insert(offsets[c].end(), row.offset[c].begin(), row.offset[c].end());
                     shares[c].insert(shares[c].end(), row.share[c].begin(), row.share[c].end());
@@ -447,7 +599,7 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                 if (!shares[c].empty()) match.share[c] = median(shares[c]);
             }
             match.status = !match.corrected && !match.unresolved ? "no_sites" :
-                           !field ? "no_overlap" : match.unresolved ? "partial" : "corrected";
+                           !field ? "no_overlap" : "corrected";
         }
         for (size_t r = 0; r <= g; ++r)
             if (lastUse[r] == g) releaseMosaics(*frames[r]);
