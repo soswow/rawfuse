@@ -11,6 +11,7 @@ final class Mask {
     private(set) var selected = 0
     var url: URL?
     var isSaved = true
+    private(set) var isOwnFile = false  // Written from this mask, not only read into it
     /// Told what to redraw after each change.
     var changed: ((Region) -> Void)?
     /// Told when an edit, undo or redo is complete.
@@ -37,7 +38,7 @@ final class Mask {
     func write(to url: URL) throws {
         _ = try bridged { message, size in rf_mask_write(url.path, Int32(width), Int32(height), data, message, size) ? true : nil }
         self.url = url
-        isSaved = true
+        (isSaved, isOwnFile) = (true, true)
     }
 
     private func count() { selected = data.withUnsafeBufferPointer { $0.reduce(0) { $0 + Int($1 & 1) } } }

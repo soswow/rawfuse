@@ -78,10 +78,18 @@ open build-mac/Rawfuse.app
 2. Check where the result is saved. It starts as `fused.exr` beside the photos.
 3. Press **Fuse**. The finished EXR opens in *Inspect*.
 
-For a hand-held bracket, set *Camera* to *Hand-held*. For photos through a dark filter, or with the sun blocked, press *Add Another Bracket*. *The same on the command line* shows the command the app runs; the results are identical because the app carries the `rawfuse` program and starts it.
+For a hand-held bracket, set *Camera* to *Hand-held*. *The same on the command line* shows the command the app runs; the results are identical because the app carries the `rawfuse` program and starts it.
+
+For photos through a dark filter, or with the sun blocked, drop all the brackets together and press *Split into Brackets*, or press *Add Another Bracket* and drop them in its box. Then:
+
+1. Put the bracket that should supply most of the image first (the arrow moves one up). With the sun blocked in one bracket, that is the one.
+2. Set the filtered bracket's *Difference* to *Dark filter, measure it*. With several unfiltered brackets, *Compare with* the one that also sees the sun.
+3. Click a thumbnail to look at a photo, paint in *Masks* and press *Use in Fuse*. Whatever blocks the sun must be outside the first bracket's *Usable area* (paint it, then *Invert*). If the filter covers only part of the view, that part is its *Usable area*.
+
+After the fuse, *Inspect* shows how strong each filter was and warns when one number does not describe it. The brackets are saved beside the result as `….groups.json`, which the app opens again and `rawfuse --groups` reads.
 
 - **Inspect** shows the image at any exposure, and highlights above white on an HDR display. Click a pixel for its values, noise and flags; *Explain This Pixel* repeats the fuse and lists every step, so the raw files must still be where they were. Tick a flag to tint its pixels.
-- **Masks** paints bracket masks at the sensor's size and saves them as PNG.
+- **Masks** paints bracket masks at the sensor's size and saves them as PNG beside the result.
 - **Colour check** compares a photographed ColorChecker with its reference after you click its four corner patches. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
 
 The app uses the libraries installed on the Mac that built it, so a copy does not run on another Mac.

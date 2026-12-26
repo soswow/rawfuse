@@ -43,6 +43,48 @@ func testCommand() throws {
     equal(json["groups"]![1]["ev"] as! [Double], [9.5, 10, 10.5])
     equal(json["groups"]![1]["contribution_mask"] as! String, "/x/m.png")
     check(json["groups"]![0]["ev"] == nil, "the main bracket has no filter")
+    // The filter is compared with the nearest unfiltered bracket before it unless one is chosen.
+    equal(json["groups"]![1]["calibration_reference"] as? String, "main")
+    setup.addBracket()
+    setup.add([photos[1]], to: setup.brackets[2].id)
+    let open = setup.brackets[2].id
+    setup.moveUp(open)
+    equal(setup.brackets.map(\.name), ["main", "bracket 3", "bracket 2"])
+    equal(setup.reference(of: setup.brackets[2])?.id, open)
+    setup.brackets[1].masks[.drift] = URL(filePath: "/x/d.png")  // Means nothing without a filter
+    setup.brackets[1].matchGlare = false
+    setup.brackets[2].reference = setup.brackets[0].id
+    setup.brackets[2].masks[.drift] = URL(filePath: "/x/d.png")
+    let file = folder.appending(path: "set.groups.json")
+    try setup.manifest!.write(to: file)
+    var again = FuseSetup()
+    try again.load(file)
+    equal(again.output, folder.appending(path: "set.exr"))
+    equal(again.manifest, setup.manifest)
+    check(String(decoding: again.manifest!, as: UTF8.self).components(separatedBy: "drift_mask").count == 2, "only the filtered bracket has a drift mask")
+    equal(again.brackets.map(\.photos.count), [3, 1, 1])
+    try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"], "valid_mask": "m.png"}, {"name": "b", "frames": ["q.dng"], "ev": "auto"}]}"#.utf8).write(to: file)
+    try again.load(file)
+    equal(again.brackets.map { $0.photos[0].path }, [folder.path + "/p.dng", folder.path + "/q.dng"])
+    equal(again.brackets[0].masks[.valid]?.path, folder.path + "/m.png")
+    equal(again.brackets[1].filter, .measured)
+    try Data("{}".utf8).write(to: file)
+    do { try again.load(file); check(false, "a report is no manifest") } catch { equal(again.brackets.count, 2) }
+
+    // Brackets shot in a row repeat their exposures.
+    let six = (0..<6).map { URL(filePath: "/p/\($0).dng") }
+    func parts(_ times: [Double?]) -> [Int] { FuseSetup.brackets(in: six, times.map { $0.map { Exposure(time: $0, aperture: 2.2, iso: 100) } }).map(\.count) }
+    equal(parts([1, 2, 4, 1, 2, 4]), [3, 3])
+    equal(parts([1, 2, 1, 2, 4, 8]), [2, 4])
+    equal(parts([1, 2, 3, 4, 5, 6]), [6])
+    equal(parts([1, 1, 2, 2, 4, 4]), [6])
+    equal(parts([1, 2, 4, 1, nil, 4]), [6])
+    var shot = FuseSetup()
+    shot.add(six)
+    shot.split(shot.brackets[0].id, into: [Array(six[0..<3]), Array(six[3...])])
+    equal(shot.brackets.map(\.photos), [Array(six[0..<3]), Array(six[3...])])
+    equal(shot.brackets.map(\.name), ["main", "bracket 2"])
+
     equal(FuseSetup.quoted("/a b/it's"), "'/a b/it'\\''s'")
     equal(FuseSetup.numbers("1,2"), nil)
     equal(FuseSetup.words("—align apply --bad-pixels “my list.txt”"), ["--align", "apply", "--bad-pixels", "my list.txt"])
@@ -90,6 +132,19 @@ func testMask() throws {
     try mask.write(to: file)
     let again = try Mask(url: file)
     check(again.data == mask.data && again.width == 200 && again.selected == mask.selected, "a saved mask reads back")
+    // Inverting a mask for a second purpose must not change the file of the first.
+    var setup = FuseSetup()
+    setup.brackets[0].name = "a/b"
+    setup.output = folder.appending(path: "o.exr")
+    let first = setup.maskURL(for: setup.brackets[0], .valid, of: again)!
+    equal(first.lastPathComponent, "o-a-b-valid-mask.png")  // A file that was only loaded is left alone
+    try again.write(to: first)
+    equal(setup.maskURL(for: setup.brackets[0], .valid, of: again), first)
+    setup.brackets[0].masks[.valid] = first
+    equal(setup.maskURL(for: setup.brackets[0], .valid, of: again), first)
+    equal(setup.maskURL(for: setup.brackets[0], .contribution, of: again)?.lastPathComponent, "o-a-b-contribution-mask.png")
+    equal(setup.maskURL(for: setup.brackets[0], .valid, of: mask)?.lastPathComponent, "mask.png")
+    equal(setup.maskURL(for: setup.brackets[0], .valid, of: try Mask(url: file))?.lastPathComponent, "o-a-b-valid-mask-2.png")
     do { _ = try Mask(url: folder.appending(path: "none.png")); check(false, "a missing file must fail") } catch { check(error.localizedDescription.contains("none.png"), "\(error)") }
 }
 

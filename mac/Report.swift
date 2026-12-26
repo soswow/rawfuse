@@ -3,7 +3,23 @@ import Foundation
 /// The parts of rawfuse's JSON report that the app shows.
 struct Report: Decodable {
     struct Input: Decodable { let path: String }
-    struct Group: Decodable { let name: String }
+    struct Group: Decodable {
+        struct RGB: Decodable {
+            let r, g, b: Double
+            enum CodingKeys: String, CodingKey { case r = "R", g = "G", b = "B" }
+        }
+        struct Block: Decodable {}
+        struct Calibration: Decodable {
+            let blocks, blocksFlagged: [Block]
+            /// Most of the image disagrees with the one strength measured for the filter.
+            var isUneven: Bool { 2 * blocksFlagged.count > blocks.count }
+        }
+        let name: String
+        let ev: RGB?
+        let calibration: Calibration?
+        let calibrationReference: String?
+        let measuredSites: Int?
+    }
     struct WhiteBalance: Decodable { let method: String; let multipliers: [Double] }
     struct Matrix: Decodable { let method: String; let resolved, illuminant: String?; let values: [[Double]]? }
 

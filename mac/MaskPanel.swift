@@ -31,21 +31,22 @@ struct MaskPanel: View {
                         }
                         Text("Hold Shift and drag, or scroll with two fingers, to move the image. ⌘Z undoes.").font(.callout).foregroundStyle(.secondary)
                     }
-                    Section("Save") {
+                    Section("Use it") {
+                        let chosen = model.fuse.brackets.first { $0.id == (bracket ?? model.lookedAt) } ?? model.fuse.brackets[0]
+                        let roles = model.fuse.roles(for: chosen)
+                        let role = roles.contains(role) ? role : .valid
+                        if model.fuse.brackets.count > 1 {
+                            Picker("Bracket", selection: Binding { chosen.id } set: { bracket = $0 }) { ForEach(model.fuse.brackets) { Text($0.name).tag($0.id) } }
+                        }
+                        Picker("As", selection: Binding { role } set: { self.role = $0 }) { ForEach(roles) { Text($0.label).tag($0) } }
+                        Text(role.effect).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("Use in Fuse") { model.useMask(for: chosen.id, as: role) }.buttonStyle(.borderedProminent)
+                            .disabled(model.fuse.photoCount == 0 || mask.selected == 0)
+                    }
+                    Section("File") {
                         LabeledContent("Selected", value: String(format: "%.2f%%", 100 * Double(mask.selected) / Double(mask.width * mask.height)))
                         LabeledContent("File", value: mask.isSaved ? mask.url?.lastPathComponent ?? "None" : "Not saved yet")
-                        Button("Save As…") { model.saveMask() }.buttonStyle(.borderedProminent)
-                    }
-                    if let url = mask.url, mask.isSaved {
-                        Section("Use this mask in Fuse") {
-                            Picker("Bracket", selection: Binding { bracket ?? model.fuse.brackets[0].id } set: { bracket = $0 }) { ForEach(model.fuse.brackets) { Text($0.name).tag($0.id) } }
-                            Picker("As", selection: $role) { ForEach(MaskRole.allCases) { Text($0.label).tag($0) } }
-                            Button("Use in Fuse") {
-                                let index = model.fuse.brackets.firstIndex { $0.id == bracket } ?? 0
-                                model.fuse.brackets[index].masks[role] = url
-                                model.panel = .fuse
-                            }
-                        }
+                        Button("Save As…") { model.saveMask() }
                     }
                 }
             }.formStyle(.grouped)

@@ -51,9 +51,34 @@ private struct About: View {
         if let report = image.report {
             LabeledContent("Camera", value: "\(report.make) \(report.model)")
             LabeledContent("Made from", value: "\(report.inputs.count) photo\(report.inputs.count == 1 ? "" : "s")" + (report.groups.count > 1 ? " in \(report.groups.count) brackets" : ""))
+            if report.groups.count > 1 { ForEach(Array(report.groups.enumerated()), id: \.offset) { BracketResult(group: $0.element, total: report.width * report.height) } }
             if let wb = report.whiteBalance { LabeledContent("White balance", value: wb.method) }
             if let matrix = report.matrix { LabeledContent("Matrix", value: [matrix.resolved ?? matrix.method, matrix.illuminant].compactMap { $0 }.joined(separator: ", ")) }
             if let scale = report.normalize { LabeledContent("Scale", value: scale) }
+        }
+    }
+}
+
+/// What one bracket gave to the result, and how strong its filter was.
+private struct BracketResult: View {
+    let group: Report.Group
+    let total: Int
+
+    private func share(_ percent: Double) -> String { percent > 0 && percent < 0.01 ? "under 0.01%" : String(format: percent < 10 ? "%.2f%%" : "%.0f%%", percent) }
+
+    var body: some View {
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 2) {
+                if let sites = group.measuredSites { Text("\(sites.formatted()) pixels, " + share(100 * Double(sites) / Double(total))) }
+                if let ev = group.ev, max(ev.r, ev.g, ev.b) > 0 {
+                    Text(String(format: "Filter: R %.2f  G %.2f  B %.2f stops", ev.r, ev.g, ev.b))
+                    if let reference = group.calibrationReference, !reference.isEmpty { Text("measured against “\(reference)”").font(.callout) }
+                }
+            }.monospacedDigit()
+        } label: { Text("   " + group.name) }
+        if group.calibration?.isUneven == true {
+            Label("This filter does not have one strength over the image, so “\(group.name)” is probably at the wrong brightness. If the filter covers only part of the view, mark that part as its “\(MaskRole.valid.label)” and fuse again.", systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

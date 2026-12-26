@@ -1,5 +1,4 @@
 import ImageIO
-import QuickLookThumbnailing
 import SwiftUI
 
 struct FusePanel: View {
@@ -92,27 +91,44 @@ private struct BracketBox: View {
 
     private var isMain: Bool { model.fuse.brackets.first?.id == bracket.id }
     private var several: Bool { model.fuse.brackets.count > 1 }
+    @State private var parts: [[URL]] = []
+    @State private var showMasks = false
+    @State private var showPhotos = false
+
+    private var photoList: some View {
+        ForEach(bracket.photos, id: \.self) { photo in
+            PhotoRow(photo: photo, look: { model.preview(photo) }) { bracket.photos.removeAll { $0 == photo } }
+                .contextMenu {
+                    Button("Look at This Photo") { model.preview(photo) }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo]) }
+                }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if several {
                 HStack {
                     TextField("Name", text: $bracket.name).labelsHidden().textFieldStyle(.roundedBorder)
+                    if !isMain { Button("Move Up", systemImage: "arrow.up") { model.fuse.moveUp(bracket.id) }.labelStyle(.iconOnly).help("Move this bracket up. The first one is the main bracket.") }
                     Button("Remove", systemImage: "trash") { let id = bracket.id; model.fuse.brackets.removeAll { $0.id == id } }.labelStyle(.iconOnly).help("Remove this bracket. The photos stay on disk.")
                 }
+            }
+            if parts.count > 1 && Set(parts.joined()) == Set(bracket.photos) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("The exposures repeat, so these look like \(parts.count) brackets. Fused as one, whatever changed between them is lost.", systemImage: "square.stack.3d.up").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Button("Split into \(parts.count) Brackets") { model.fuse.split(bracket.id, into: parts) }
+                }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.15), in: .rect(cornerRadius: 8))
             }
             if bracket.photos.isEmpty {
                 Label("Drop photos or a folder here", systemImage: "square.and.arrow.down").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 64)
                     .background { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
             } else {
-                ForEach(bracket.photos, id: \.self) { photo in
-                    PhotoRow(photo: photo) { bracket.photos.removeAll { $0 == photo } }
-                        .contextMenu {
-                            Button("Look at This Photo") { model.preview(photo) }
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo]) }
-                        }
-                }
+                if several {  // The whole list of every bracket would be long
+                    HStack(spacing: 2) { ForEach(bracket.photos.prefix(8), id: \.self) { photo in Thumbnail(photo: photo) { model.preview(photo) }.frame(maxWidth: 48, maxHeight: 32) } }
+                    DisclosureGroup("\(bracket.photos.count) photo\(bracket.photos.count == 1 ? "" : "s"), from \(bracket.photos[0].lastPathComponent)", isExpanded: $showPhotos) { photoList }.lineLimit(1).truncationMode(.middle)
+                } else { photoList }
             }
             HStack {
                 Button(bracket.photos.isEmpty ? "Choose Photos…" : "Add More…") { model.choosePhotos(for: bracket.id) }
@@ -125,13 +141,27 @@ private struct BracketBox: View {
                     Text("Dark filter, known strength").tag(Bracket.Filter.known)
                 }
                 if bracket.filter == .known { TextField("Stops", text: $bracket.stops, prompt: Text("9.8, or R,G,B")) }
+                let references = model.fuse.references(for: bracket)
+                if bracket.filter != .none && references.count > 1 {
+                    Picker("Compare with", selection: Binding { model.fuse.reference(of: bracket)?.id } set: { bracket.reference = $0 }) {
+                        ForEach(references) { Text($0.name).tag(Optional($0.id)) }
+                    }.help("The filter’s strength is measured against this bracket. With the sun in view, choose the one that also sees the sun: both then have the same glare.")
+                }
+                if bracket.filter != .none && bracket.masks[.valid] == nil {
+                    Text("If the filter covers only part of the view, mark that part as “\(MaskRole.valid.label)” under Masks.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Toggle("Even out glare", isOn: $bracket.matchGlare).help("Subtracts the smooth haze that this bracket has and the ones above it do not.")
             }
-            if several || !bracket.masks.isEmpty {
-                DisclosureGroup("Masks") {
-                    ForEach(MaskRole.allCases) { role in
+            let masks = model.fuse.roles(for: bracket).count { bracket.masks[$0] != nil }
+            if several || masks > 0 {
+                DisclosureGroup(masks == 0 ? "Masks" : "Masks (\(masks))", isExpanded: $showMasks) {
+                    ForEach(model.fuse.roles(for: bracket)) { role in
                         LabeledContent(role.label) {
                             Text(bracket.masks[role]?.lastPathComponent ?? "None").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            if bracket.masks[role] != nil { Button("Clear") { bracket.masks[role] = nil } }
+                            if let url = bracket.masks[role] {
+                                if model.image != nil { Button("Edit") { model.editMask(at: url) }.help("Open this mask over the image") }
+                                Button("Clear") { bracket.masks[role] = nil }
+                            }
                             else { Button("Choose…") { if let url = model.chooseFile(role.label, ["png", "tif", "tiff", "exr"]) { bracket.masks[role] = url } } }
                         }
                     }
@@ -139,22 +169,53 @@ private struct BracketBox: View {
             }
         }
         .padding(.vertical, 4)
+        .task(id: bracket.photos) {
+            let photos = bracket.photos
+            parts = await Task.detached { FuseSetup.brackets(in: photos, photos.map { PhotoRow.settings(of: $0)?.exposure }) }.value
+        }
         .background { if targeted { RoundedRectangle(cornerRadius: 8).fill(.tint.opacity(0.15)).padding(-6) } }
         .dropDestination(for: URL.self) { urls, _ in model.receive(urls, bracket: bracket.id); return true } isTargeted: { targeted = $0 }
     }
 }
 
+private struct Thumbnail: View {
+    let photo: URL
+    let look: () -> Void
+    @State private var image: CGImage?
+    private static let made = NSCache<NSURL, CGImage>()
+
+    var body: some View {
+        Button(action: look) {
+            if let image { Image(decorative: image, scale: 2).resizable().scaledToFit() } else { Rectangle().fill(.quaternary) }
+        }
+        .buttonStyle(.plain).clipShape(.rect(cornerRadius: 3))
+        .help("Look at \(photo.lastPathComponent)").accessibilityLabel("Look at \(photo.lastPathComponent)")
+        .task(id: photo) {
+            let photo = photo
+            image = Self.made.object(forKey: photo as NSURL)
+            if image != nil { return }
+            image = await Task.detached(priority: .utility) { Self.read(photo) }.value
+            if let image { Self.made.setObject(image, forKey: photo as NSURL) }
+        }
+    }
+
+    /// Quick Look draws some DNGs black, so the photo is read here.
+    private nonisolated static func read(_ url: URL) -> CGImage? {
+        let options = [kCGImageSourceCreateThumbnailFromImageIfAbsent: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 96] as [CFString: Any]
+        return CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, options as CFDictionary) }
+    }
+}
+
 private struct PhotoRow: View {
     let photo: URL
-    let remove: () -> Void
-    @State private var thumbnail: NSImage?
+    let look, remove: () -> Void
+
+    init(photo: URL, look: @escaping () -> Void, remove: @escaping () -> Void) { (self.photo, self.look, self.remove) = (photo, look, remove) }
     @State private var exposure = ""
 
     var body: some View {
         HStack(spacing: 10) {
-            Group {
-                if let thumbnail { Image(nsImage: thumbnail).resizable().scaledToFit() } else { Rectangle().fill(.quaternary) }
-            }.frame(width: 48, height: 32).clipShape(.rect(cornerRadius: 3))
+            Thumbnail(photo: photo, look: look).frame(width: 48, height: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(photo.lastPathComponent).lineLimit(1).truncationMode(.middle)
                 Text(exposure).font(.caption).foregroundStyle(.secondary)
@@ -165,20 +226,18 @@ private struct PhotoRow: View {
         .help(photo.path(percentEncoded: false))
         .task(id: photo) {
             let photo = photo
-            exposure = await Task.detached { Self.exposure(of: photo) }.value
-            let request = QLThumbnailGenerator.Request(fileAt: photo, size: CGSize(width: 48, height: 32), scale: 2, representationTypes: .thumbnail)
-            thumbnail = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
+            exposure = await Task.detached { Self.settings(of: photo)?.text ?? "" }.value
         }
     }
 
-    private nonisolated static func exposure(of url: URL) -> String {
+    nonisolated static func settings(of url: URL) -> (exposure: Exposure, text: String)? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let exif = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any] else { return "" }
-        var parts: [String] = []
-        if let time = exif[kCGImagePropertyExifExposureTime] as? Double, time > 0 { parts.append(time < 0.3 ? "1/\(Int((1 / time).rounded())) s" : "\(number(time, 3)) s") }
-        if let aperture = exif[kCGImagePropertyExifFNumber] as? Double, aperture > 0 { parts.append("f/\(number(aperture, 3))") }
-        if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Any])?.first { parts.append("ISO \(iso)") }
-        return parts.joined(separator: "   ")
+              let exif = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyExifDictionary] as? [CFString: Any],
+              let time = exif[kCGImagePropertyExifExposureTime] as? Double, time > 0 else { return nil }
+        let aperture = (exif[kCGImagePropertyExifFNumber] as? Double).flatMap { $0 > 0 ? $0 : nil }
+        let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Double])?.first
+        let text = [time < 0.3 ? "1/\(Int((1 / time).rounded())) s" : "\(number(time, 3)) s", aperture.map { "f/\(number($0, 3))" }, iso.map { "ISO \(number($0, 6))" }]
+        return (Exposure(time: time, aperture: aperture, iso: iso), text.compactMap { $0 }.joined(separator: "   "))
     }
 }
 

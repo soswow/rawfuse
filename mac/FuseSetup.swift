@@ -12,6 +12,22 @@ enum MaskRole: String, CaseIterable, Identifiable {
         case .drift: "Unfiltered area"
         }
     }
+    /// What painting it does.
+    var effect: String {
+        switch self {
+        case .valid: "This bracket is used only inside the orange area. If you painted what is in the way, press Invert first."
+        case .contribution: "Inside the orange area this bracket replaces the ones above it. Elsewhere it only fills what they could not record."
+        case .calibration: "The filter’s strength is measured only inside the orange area."
+        case .drift: "The orange area does not go through the filter. It shows how much the light changed between the brackets."
+        }
+    }
+    /// These describe a filter and mean nothing without one.
+    var needsFilter: Bool { self == .calibration || self == .drift }
+}
+
+/// What tells the photos of one bracket apart.
+struct Exposure: Hashable {
+    var time: Double, aperture: Double?, iso: Double?
 }
 
 struct Bracket: Identifiable, Equatable {
@@ -21,6 +37,8 @@ struct Bracket: Identifiable, Equatable {
     var photos: [URL] = []
     var filter = Filter.none
     var stops = ""  // One number, or R,G,B
+    var reference: Bracket.ID?  // The filter is measured against this one; nil: the nearest before
+    var matchGlare = true
     var masks: [MaskRole: URL] = [:]
 }
 
@@ -59,6 +77,9 @@ struct FuseSetup: Equatable {
         if let b = brackets.dropFirst().first(where: { $0.filter == .known && Self.numbers($0.stops) == nil }) {
             return "Give the filter strength of “\(b.name)” in stops, such as 9.8, or as R,G,B."
         }
+        if let b = brackets.dropFirst().first(where: { $0.filter != .none && reference(of: $0) == nil }) {
+            return "“\(b.name)” needs an unfiltered bracket to compare with."
+        }
         if [.frame, .illuminant, .custom].contains(white) && whiteText.trimmingCharacters(in: .whitespaces).isEmpty { return "Complete the white setting." }
         return output == nil ? "Choose where to save the result." : nil
     }
@@ -76,6 +97,55 @@ struct FuseSetup: Equatable {
         var n = brackets.count + 1
         while brackets.contains(where: { $0.name == "bracket \(n)" }) { n += 1 }
         brackets.append(Bracket(name: "bracket \(n)"))
+    }
+
+    /// The main bracket has no filter and nothing before it to replace.
+    func roles(for bracket: Bracket) -> [MaskRole] {
+        bracket.id == brackets.first?.id ? [.valid] : MaskRole.allCases.filter { !$0.needsFilter || bracket.filter != .none }
+    }
+
+    /// The unfiltered brackets that a filter can be measured against. The main bracket has no filter.
+    func references(for bracket: Bracket) -> [Bracket] {
+        brackets.enumerated().filter { $0.element.id != bracket.id && ($0.offset == 0 || $0.element.filter == .none) }.map(\.element)
+    }
+
+    func reference(of bracket: Bracket) -> Bracket? {
+        let all = references(for: bracket)
+        if let chosen = all.first(where: { $0.id == bracket.reference }) { return chosen }
+        let before = brackets.prefix { $0.id != bracket.id }
+        return all.last { candidate in before.contains { $0.id == candidate.id } } ?? all.first
+    }
+
+    mutating func moveUp(_ id: Bracket.ID) {
+        guard let i = brackets.firstIndex(where: { $0.id == id }), i > 0 else { return }
+        brackets.swapAt(i, i - 1)
+    }
+
+    /// Several brackets shot in a row repeat their exposures. Returns the brackets that
+    /// photos in shooting order seem to hold, or one when there is no such pattern.
+    static func brackets(in photos: [URL], _ exposures: [Exposure?]) -> [[URL]] {
+        var parts: [[URL]] = [], seen = Set<Exposure>()
+        for (photo, exposure) in zip(photos, exposures) {
+            guard let exposure else { return [photos] }
+            if parts.isEmpty || !seen.insert(exposure).inserted {
+                parts.append([])
+                seen = [exposure]
+            }
+            parts[parts.count - 1].append(photo)
+        }
+        return parts.allSatisfy { $0.count > 1 } ? parts : [photos]
+    }
+
+    /// Keeps the first part in the bracket and puts each other one into a new bracket after it.
+    mutating func split(_ id: Bracket.ID, into parts: [[URL]]) {
+        guard let index = brackets.firstIndex(where: { $0.id == id }), Set(parts.joined()) == Set(brackets[index].photos) else { return }
+        brackets[index].photos = parts[0]
+        for (i, part) in parts.dropFirst().enumerated() {
+            addBracket()
+            var new = brackets.removeLast()
+            new.photos = part
+            brackets.insert(new, at: index + 1 + i)
+        }
     }
 
     static func numbers(_ text: String) -> [Double]? {
@@ -115,10 +185,71 @@ struct FuseSetup: Equatable {
             var group: [String: Any] = ["name": bracket.name, "frames": bracket.photos.map(\.path)]
             if index > 0 && bracket.filter == .measured { group["ev"] = "auto" }
             if index > 0 && bracket.filter == .known, let stops = Self.numbers(bracket.stops) { group["ev"] = stops.count == 1 ? stops[0] as Any : stops }
-            for (role, url) in bracket.masks { group[role.rawValue] = url.path }
+            let filtered = index > 0 && bracket.filter != .none
+            if filtered, let reference = reference(of: bracket) { group["calibration_reference"] = reference.name }
+            if index > 0 && !bracket.matchGlare { group["match"] = "none" }
+            for role in roles(for: bracket) { if let url = bracket.masks[role] { group[role.rawValue] = url.path } }
             return group
         }
         return try? JSONSerialization.data(withJSONObject: ["groups": groups], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    /// Reads the brackets of a manifest, such as the one each fuse saves beside its result.
+    mutating func load(_ url: URL) throws {
+        struct Manifest: Decodable {
+            enum Strength: Decodable {
+                case measured, known([Double])
+                init(from decoder: Decoder) throws {
+                    let value = try decoder.singleValueContainer()
+                    if let one = try? value.decode(Double.self) { self = .known([one]) }
+                    else if let three = try? value.decode([Double].self) { self = .known(three) }
+                    else if try value.decode(String.self) == "auto" { self = .measured }
+                    else { throw DecodingError.dataCorruptedError(in: value, debugDescription: "ev") }
+                }
+            }
+            struct Group: Decodable {
+                let name: String, frames: [String], ev: Strength?
+                let valid_mask, contribution_mask, calibration_mask, drift_mask, calibration_reference, match: String?
+            }
+            let groups: [Group]
+        }
+        guard let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url)), !manifest.groups.isEmpty else {
+            throw Failure("\(url.lastPathComponent) does not describe brackets.")
+        }
+        let folder = url.deletingLastPathComponent()
+        func file(_ path: String) -> URL { path.hasPrefix("/") ? URL(filePath: path) : folder.appending(path: path) }
+        var new = manifest.groups.map { group in
+            var bracket = Bracket(name: group.name, photos: group.frames.map(file))
+            switch group.ev {
+            case .measured: bracket.filter = .measured
+            case .known(let stops): (bracket.filter, bracket.stops) = (.known, stops.map { "\($0)" }.joined(separator: ","))
+            case nil: break
+            }
+            bracket.matchGlare = group.match != "none"
+            let masks: [(MaskRole, String?)] = [(.valid, group.valid_mask), (.contribution, group.contribution_mask), (.calibration, group.calibration_mask), (.drift, group.drift_mask)]
+            for (role, path) in masks { if let path { bracket.masks[role] = file(path) } }
+            return bracket
+        }
+        guard new[0].filter == .none else { throw Failure("The first bracket in \(url.lastPathComponent) has a filter. Put an unfiltered one first.") }
+        for (i, group) in manifest.groups.enumerated() where group.ev != nil {
+            // Without a name rawfuse compares with the first bracket.
+            new[i].reference = (new.first { $0.name == group.calibration_reference } ?? new[0]).id
+        }
+        brackets = new
+        let name = url.lastPathComponent, ending = ".groups.json"
+        if name.hasSuffix(ending) { (output, outputChosen) = (folder.appending(path: name.dropLast(ending.count) + ".exr"), true) }
+        else if !outputChosen { output = new[0].photos.first?.deletingLastPathComponent().appending(path: "fused.exr") }
+    }
+
+    /// Where to save a painted mask: its own file, unless that serves another purpose
+    /// already, or else a new one beside the result.
+    func maskURL(for bracket: Bracket, _ role: MaskRole, of mask: Mask) -> URL? {
+        let shared = brackets.contains { other in other.masks.contains { $0.value == mask.url && !(other.id == bracket.id && $0.key == role) } }
+        if mask.isOwnFile && !shared { return mask.url }
+        guard let output else { return nil }
+        let name = [output.deletingPathExtension().lastPathComponent, bracket.name, role.rawValue.replacing("_", with: "-")].joined(separator: "-").replacing("/", with: "-")
+        return (1...).lazy.map { output.deletingLastPathComponent().appending(path: name + ($0 == 1 ? "" : "-\($0)") + ".png") }
+            .first { !FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func manifestURL(for output: URL) -> URL { output.deletingPathExtension().appendingPathExtension("groups.json") }

@@ -72,6 +72,7 @@ struct ColourSetup {
     @ObservationIgnored let renderer = Result { try Renderer() }
     @ObservationIgnored private var replaceAllowed: URL?  // Confirmed in the save dialog
     @ObservationIgnored private var previews = 0
+    var lookedAt: Bracket.ID?  // The bracket of the photo last looked at, likely the one to mask
     @ObservationIgnored private var waiting: URL?  // To open once the current image is open
     @ObservationIgnored let scratch: URL = {
         let url = FileManager.default.temporaryDirectory.appending(path: "rawfuse-app-\(ProcessInfo.processInfo.processIdentifier)")
@@ -94,6 +95,8 @@ struct ColourSetup {
             panel = .fuse
         } else if let image = urls.first(where: { $0.pathExtension.lowercased() == "exr" }) {
             open(image)
+        } else if let setup = urls.first(where: { $0.pathExtension.lowercased() == "json" }) {
+            openBrackets(setup)
         } else {
             error = "Drop raw photos (CR3, DNG, NEF, …), a folder of them, or a finished EXR."
         }
@@ -105,6 +108,17 @@ struct ColourSetup {
         dialog.allowedContentTypes = types(["exr"] + FuseSetup.rawExtensions.sorted())
         guard dialog.runModal() == .OK, let url = dialog.url else { return }
         if FuseSetup.isRaw(url) { preview(url) } else { open(url) }
+    }
+
+    /// Brackets, filters and masks as a fuse saved them.
+    func openBrackets(_ url: URL? = nil) {
+        guard let url = url ?? chooseFile("Open saved brackets. A fuse of several brackets writes them beside its result, as “….groups.json”.", ["json"]) else { return }
+        attempt {
+            var new = fuse
+            try new.load(url)
+            if fuse.photoCount > 0 && !confirm("Replace the photos in Fuse?", "The brackets of \(url.lastPathComponent) take their place. The files stay on disk.", "Replace") { return }
+            (fuse, panel) = (new, .fuse)
+        }
     }
 
     func choosePhotos(for bracket: Bracket.ID? = nil) {
@@ -226,6 +240,7 @@ struct ColourSetup {
 
     /// A raw photo is shown through a quick fuse of that one frame.
     func preview(_ photo: URL) {
+        lookedAt = fuse.brackets.first { $0.photos.contains(photo) }?.id
         guard job?.isActive != true else { error = "Wait for the running fuse to finish."; return }
         previews += 1
         let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr")
@@ -281,13 +296,21 @@ struct ColourSetup {
     }
 
     func loadMask() {
-        guard let image, let url = chooseFile("Load a mask", ["png", "tif", "tiff", "exr"]) else { return }
+        guard let url = chooseFile("Load a mask", ["png", "tif", "tiff", "exr"]) else { return }
+        editMask(at: url)
+    }
+
+    func editMask(at url: URL) {
+        guard let image else { return }
         attempt {
             let loaded = try Mask(url: url)
             guard loaded.width == image.width && loaded.height == image.height else {
                 throw Failure("The mask is \(loaded.width) × \(loaded.height), but the image is \(image.width) × \(image.height).")
             }
-            if mayDiscardMask { setMask(loaded) }
+            if mayDiscardMask {
+                setMask(loaded)
+                panel = .masks
+            }
         }
     }
 
@@ -296,6 +319,19 @@ struct ColourSetup {
                                              folder: mask.url ?? fuse.output) else { return }
         attempt { try mask.write(to: url) }
         maskVersion += 1
+    }
+
+    /// Gives the painted mask to a bracket. It is saved beside the result, but never over a
+    /// file that this app did not write from this mask.
+    func useMask(for id: Bracket.ID, as role: MaskRole) {
+        guard let mask, let index = fuse.brackets.firstIndex(where: { $0.id == id }) else { return }
+        if !mask.isSaved || mask.url == nil {
+            guard let url = fuse.maskURL(for: fuse.brackets[index], role, of: mask) else { error = "Add photos in Fuse first."; return }
+            do { try mask.write(to: url) } catch { self.error = error.localizedDescription; return }
+            maskVersion += 1
+        }
+        fuse.brackets[index].masks[role] = mask.url
+        panel = .fuse
     }
 
     func editMask(_ name: String, _ change: (Mask) -> Void) {

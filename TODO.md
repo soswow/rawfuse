@@ -10,8 +10,9 @@ what is not done.
    the colour with a ColorChecker"). Record ΔE00 for `--matrix spectral` and `metadata`, and
    the luminance constant of each camera.
 
-2. **Use the Mac app on a full job** (blocked, open and ND brackets with painted masks) and
-   note what is missing.
+2. **Reduce coloured fringes where a blocker was replaced.** The sun's spikes differ between
+   the blocked and open brackets, so offset matching leaves streaks (veranda set). Try two
+   blocked brackets with the blocker moved, or limit the subtraction per colour.
 3. **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
    replacement for the Python colour check inside it, then sign and notarise it.
 

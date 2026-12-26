@@ -28,6 +28,7 @@ private struct Menus: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Open Image…") { model.chooseImage() }.keyboardShortcut("o")
+            Button("Open Brackets…") { model.openBrackets() }
             Button("Add Photos…") { model.choosePhotos() }.keyboardShortcut("o", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .saveItem) {
