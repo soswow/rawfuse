@@ -32,7 +32,7 @@ double quad(const RawFrame& frame, int row, int col, const Options& o) {
             sum += s.fraction;
         }
     }
-    return sum / (4 * frame.effective);
+    return sum / (4 * frame.exposureAt(row));
 }
 
 } // namespace
@@ -105,7 +105,7 @@ constexpr double interpolationGate = 10;
 constexpr double localSigmas = 4;
 
 template<class Read>
-SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read, const Options& o,
+SiteMerge accumulate(const std::vector<RawFrame>& frames, int row, int colour, Read read, const Options& o,
                      const RawFrame* reference = nullptr, std::vector<double>* weights = nullptr) {
     if (weights) weights->assign(frames.size(), 0);
     auto only = [&](const Measurement& m) {
@@ -119,14 +119,14 @@ SiteMerge accumulate(const std::vector<RawFrame>& frames, int colour, Read read,
     thread_local std::vector<Measurement> usable;
     usable.clear();
     usable.reserve(frames.size());
-    const double referenceExposure = reference ? reference->effective : 0;
+    const double referenceExposure = reference ? reference->exposureAt(row) : 0;
     bool referenceUsable = false;
     // Clipped frames no longer than the reference: exposure and bound.
     thread_local std::vector<std::pair<double, double>> clips;
     clips.clear();
     for (const auto& frame : frames) {
         const auto s = read(frame);
-        const double exposure = frame.effective;
+        const double exposure = frame.exposureAt(row);
         if (s.state == SampleState::clipped) {
             const double clip = std::max(0.0, double(s.fraction)) / exposure;
             bound = std::max(bound, clip);
@@ -239,7 +239,7 @@ SiteMerge mergeSite(const std::vector<RawFrame>& frames, int row, int col, const
                     const RawFrame* reference, std::vector<double>* weights) {
     const auto& layout = frames.front().layout;
     const size_t index = layout.index(row, col);
-    return accumulate(frames, layout.colour(row, col),
+    return accumulate(frames, row, layout.colour(row, col),
                       [&](const RawFrame& frame) { return sample(frame, row, col, index, o); }, o, reference, weights);
 }
 
@@ -266,11 +266,11 @@ std::vector<FrameTrace> traceSite(const std::vector<RawFrame>& frames, size_t re
         t.raw = f.raw(row, col);
         t.black = f.black(row, col);
         t.white = f.white;
-        t.exposure = f.effective;
+        t.exposure = f.exposureAt(row);
         t.weight = weights[k];
         if (s.state == SampleState::missing) t.fraction = t.rate = t.sigma = NAN;
         else {
-            const auto site = one({&f, f.effective, s.fraction, s.extra, s.spread}, layout.colour(row, col));
+            const auto site = one({&f, t.exposure, s.fraction, s.extra, s.spread}, layout.colour(row, col));
             t.fraction = s.fraction;
             t.rate = site.signal;
             t.sigma = s.state == SampleState::clipped ? NAN : std::sqrt(double(site.variance));
@@ -337,7 +337,7 @@ MergeResult mergePlain(const std::vector<RawFrame>& frames, const Options& o, co
             if (isMoving) {
                 const auto s = sample(ref, row, col, index, o);
                 if (s.state == SampleState::usable) {
-                    result.sites[index] = one({&ref, ref.effective, s.fraction, s.extra, s.spread}, layout.colour(row, col));
+                    result.sites[index] = one({&ref, ref.exposureAt(row), s.fraction, s.extra, s.spread}, layout.colour(row, col));
                     result.sites[index].flags |= moving;
                     shadows += s.fraction < o.low;
                     if (trackShadow) result.shadowSites[index] = s.fraction < o.low;
@@ -402,14 +402,14 @@ MergeResult mergeSplat(const std::vector<RawFrame>& frames, const Options& o, co
                 if (isMoving) {
                     const auto s = read(ref);
                     if (s.state == SampleState::usable) {
-                        result.sites[j] = one({&ref, ref.effective, s.fraction, s.extra, s.spread}, c);
+                        result.sites[j] = one({&ref, ref.exposureAt(row), s.fraction, s.extra, s.spread}, c);
                         result.sites[j].flags |= moving;
                         shadows += s.fraction < o.low;
                         if (trackShadow) result.shadowSites[j] = s.fraction < o.low;
                         continue;
                     }
                 }
-                auto value = accumulate(frames, c, read, o, consistent ? &ref : nullptr);
+                auto value = accumulate(frames, row, c, read, o, consistent ? &ref : nullptr);
                 if (isMoving) value.site.flags |= moving;
                 result.sites[j] = value.site;
                 shadows += value.shadow;

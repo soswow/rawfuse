@@ -181,6 +181,19 @@ Json stepsReport(const std::vector<ExposureStep>& steps) {
     return result;
 }
 
+// Times are how much longer a row is open than the middle one; EV are what that
+// does to the shortest frame.
+Json shutterReport(const ShutterCurve& curve, const std::vector<RawFrame>& frames) {
+    if (!curve.bands) return nullptr;
+    const auto& shortest = frames.front();
+    const int last = shortest.layout.height - 1;
+    return {{"applied", curve.applied}, {"first_row_seconds", curve.at(-1)}, {"last_row_seconds", curve.at(1)},
+            {"coefficients_seconds", curve.c}, {"row_bands", curve.bands},
+            {"shortest_frame_ev", {std::log2(shortest.exposureAt(0) / shortest.effective),
+                                   std::log2(shortest.exposureAt(last) / shortest.effective)}},
+            {"borrowed_from", curve.borrowedFrom.empty() ? Json(nullptr) : Json(curve.borrowedFrom)}};
+}
+
 Json noiseFitsReport(const std::vector<NoiseFit>& fits) {
     Json result = Json::array();
     for (const auto& fit : fits)
@@ -320,7 +333,7 @@ void reportBrackets(const Status& status, const FrameGroups& frames, const Prepa
         if (group.size() > 1)
             line << ", " << seconds(group.front().metadata.seconds) << " to " << seconds(group.back().metadata.seconds);
         else line << ", " << seconds(group.front().metadata.seconds);
-        const auto& steps = preparation.exposureSteps[g];
+        const auto& steps = preparation.exposures.steps[g];
         if (o.exposures == "exif") line << "; EXIF exposures";
         else if (!steps.empty()) {
             size_t measured = 0, borrowed = 0;
@@ -336,6 +349,17 @@ void reportBrackets(const Status& status, const FrameGroups& frames, const Prepa
             line << " (largest correction " << fixed(largest, 2) << " EV)";
         }
         status(line.str());
+        if (const auto& shutter = preparation.exposures.shutter[g]; shutter.applied) {
+            const auto& shortest = group.front();
+            const int last = shortest.layout.height - 1;
+            std::ostringstream curve;
+            curve << o.groups[g].name << ": the shutter exposes the image unevenly, the first row by "
+                  << fixed(std::log2(shortest.exposureAt(0) / shortest.effective), 2) << " EV and the last by "
+                  << fixed(std::log2(shortest.exposureAt(last) / shortest.effective), 2) << " EV at "
+                  << seconds(shortest.metadata.seconds) << "; corrected in every frame"
+                  << (shutter.borrowedFrom.empty() ? "" : " as measured in " + shutter.borrowedFrom);
+            status(curve.str());
+        }
     }
     const auto& noise = frames.front()->front();
     std::ostringstream line;
@@ -371,7 +395,7 @@ size_t applyAlignment(const Alignment& alignment, const FrameGroups& frames, con
         for (auto* group : frames)
             for (auto& frame : *group) frame.effective = frame.exifEffective;
         Warnings again;
-        preparation.exposureSteps = measureExposures(frames, o, again);
+        preparation.exposures = measureExposures(frames, o, again);
         for (auto& w : again)
             if (std::find(warnings.begin(), warnings.end(), w) == warnings.end()) warnings.push_back(w);
         for (auto* group : frames)
@@ -689,7 +713,8 @@ void fuse(const Options& o, Warnings& warnings) {
             {"ev", rgbReport(result.ev)}, {"calibration_reference", spec.calibrationReference},
             {"calibration", result.calibration ?
                 calibrationReport(*result.calibration, bool(spec.ev), spec) : Json(nullptr)},
-            {"exposure_steps", stepsReport(preparation.exposureSteps[g])},
+            {"exposure_steps", stepsReport(preparation.exposures.steps[g])},
+            {"shutter", shutterReport(preparation.exposures.shutter[g], storage[g])},
             {"measured_sites", result.measuredSites}, {"lower_bound_sites", result.boundSites},
             {"offset_match", matchReport(result.match, scale)},
             {"dark_model", o.darkModel.empty() ? Json(nullptr) : darkReport(preparation.darkFits[g])}});

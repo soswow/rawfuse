@@ -1,5 +1,7 @@
 #include "pipeline.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -9,7 +11,15 @@ namespace rawfuse {
 namespace {
 
 constexpr size_t minimumRatioSamples = 2000;
-constexpr double maximumCorrectionEv = 0.25;
+// A shutter label is off by rounding, and by a delay that weighs more the shorter the time.
+constexpr double maximumCorrectionEv = 0.25, maximumDelay = 1e-4;
+// Shutter curve: rows are compared in bands, down to where shot noise is a few
+// percent, and a band's ratio is trusted to `bandError` (moving scene, flare).
+constexpr int shutterBands = 24;
+constexpr size_t minimumBandSamples = 300;
+constexpr double shutterLow = 0.004, bandError = 0.015;
+constexpr std::array<double, 3> usualShutter{5e-4, 3e-4, 3e-4};  // Seconds
+constexpr double longestShutterError = 2e-3, leastExposure = 0.1;
 
 // Odd strides visit every Bayer phase while bounding the work per frame pair.
 int strideFor(const Layout& layout, double budget) {
@@ -29,7 +39,7 @@ int strideFor(const Layout& layout, double budget) {
 // are cut at the same distance as those above it. Likewise a site is left out
 // when a's own neighbourhood would clip in b, as b's clipped neighbourhood
 // leaves it out. Both cuts are centred on the ratio, which is found by iteration.
-struct RatioSite { float q, d, brightest; };
+struct RatioSite { float q, d, brightest; int row; };
 
 std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Options& o, int stride,
                                   double low) {
@@ -37,6 +47,8 @@ std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Op
     std::vector<std::vector<RatioSite>> rows(size_t((layout.height + stride - 1) / stride));
     parallelRows(int(rows.size()), o.threads, [&](int r) {
         const int y = r * stride;
+        // What the shutter adds to this row's ratio, beyond the frames' own.
+        const double uneven = std::log(b.exposureAt(y) / b.effective * a.effective / a.exposureAt(y));
         for (int x = 0; x < layout.width; x += stride) {
             const size_t i = layout.index(y, x);
             const auto sa = sample(a, y, x, i, o);
@@ -50,7 +62,7 @@ std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Op
                     if (s.state != SampleState::missing) brightest = std::max(brightest, s.fraction);
                 }
             const double la = std::log(double(sa.fraction)), lb = std::log(double(sb.fraction));
-            rows[size_t(r)].push_back({float((la + lb) / 2), float(lb - la), std::log(brightest)});
+            rows[size_t(r)].push_back({float((la + lb) / 2), float(lb - la - uneven), std::log(brightest), y});
         }
     });
     std::vector<RatioSite> result;
@@ -64,7 +76,7 @@ struct RatioFit {
     bool agreed = false;    // Whether those are most of the sites that could be
 };
 RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, double low,
-                                        const RawFrame& longer, const Options& o) {
+                       const RawFrame& longer, const Options& o, size_t minimum = minimumRatioSamples) {
     double saturation = 1;
     for (int c = 0; c < 3; ++c) saturation = std::min(saturation, longer.saturation(c, longer.meanBlack()));
     const double logLow = std::log(low), logHigh = std::log(o.high * saturation);
@@ -85,7 +97,7 @@ RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, double
             if (std::abs(s.d - ratio) <= reach) kept.push_back(s.d);
         }
         count = kept.size();
-        if (count < minimumRatioSamples) break;
+        if (count < minimum) break;
         const double next = median(kept);
         const bool settled = std::abs(next - ratio) < 1e-5;
         ratio = next;
@@ -189,14 +201,174 @@ std::string format(double value) {
 std::vector<ExposureStep> measureSteps(const std::vector<RawFrame>&, const std::string& group,
                                        const Options&, Warnings&);
 
+double seconds(const RawFrame& f) { return f.metadata.seconds * f.effective / f.exifEffective; }
+double rowPosition(double row, const Layout& layout) { return 2 * row / std::max(1, layout.height - 1) - 1; }
+// Exposure of a row relative to the middle one's.
+double shutterFactor(const ShutterCurve& curve, double y, double seconds) {
+    return std::max(leastExposure, 1 + curve.at(y) / seconds);
+}
+
+// Ratio of one pair of frames within one band of rows.
+struct Band {
+    size_t step;
+    double y, ratio, a, b;  // ln ratio; shutter times of the two frames
+};
+
+// Robust misfit of the bands after the best ratio per step; `centres` receives those ratios.
+double misfit(const std::vector<Band>& bands, const ShutterCurve& curve, std::vector<double>& centres) {
+    auto residual = [&](const Band& m) {
+        return m.ratio - std::log(shutterFactor(curve, m.y, m.b) / shutterFactor(curve, m.y, m.a));
+    };
+    std::vector<std::vector<double>> values(centres.size());
+    for (const auto& m : bands) values[m.step].push_back(residual(m));
+    for (size_t k = 0; k < centres.size(); ++k) if (!values[k].empty()) centres[k] = median(values[k]);
+    double sum = 0;
+    for (const auto& m : bands) sum += std::min(9.0, std::pow((residual(m) - centres[m.step]) / bandError, 2));
+    return sum;
+}
+
+// A focal-plane shutter need not open every row for the same time: with an
+// electronic first curtain the second, mechanical one travels at another speed
+// and is seen from the lens's exit pupil, so the first and last rows can differ
+// by half a millisecond. That is nothing at 1/20 s and most of the light at
+// 1/4000 s. The error is one curve in time for all frames, so frames of
+// different shutter times tell it from anything in the scene, which changes
+// their ratio by the same factor at any speed.
+ShutterCurve measureShutter(const std::vector<RawFrame>& frames, const Options& o) {
+    ShutterCurve curve;
+    if (frames.size() < 2 || frames.front().layout.height < 4 * shutterBands) return curve;
+    const auto& layout = frames.front().layout;
+    std::vector<std::vector<std::vector<RatioSite>>> sites(frames.size() - 1);
+    for (size_t k = 0; k + 1 < frames.size(); ++k) {
+        // Where the shorter time is long, no shutter error shows.
+        if (frames[k].metadata.seconds > longestShutterError / bandError / 2) continue;
+        sites[k].resize(shutterBands);
+        for (const auto& s : ratioSites(frames[k], frames[k + 1], o, strideFor(layout, 1'500'000), shutterLow))
+            sites[k][size_t(s.row) * shutterBands / size_t(layout.height)].push_back(s);
+    }
+    std::vector<double> centres(frames.size() - 1);
+    for (size_t k = 0; k < centres.size(); ++k) centres[k] = std::log(frames[k + 1].effective / frames[k].effective);
+    std::vector<Band> bands;
+    double before = 0, after = 0;
+    // Shutter times at the middle row from the ratios found so far, scaled as measureExposures
+    // scales the frames: labels are rounded, which matters once the error is most of the time.
+    auto times = [&] {
+        std::vector<double> t(frames.size(), 1);
+        double sum = 0;
+        for (size_t k = 0; k < frames.size(); ++k) {
+            if (k) t[k] = t[k - 1] * std::exp(centres[k - 1]) * seconds(frames[k]) / seconds(frames[k - 1]) *
+                          frames[k - 1].effective / frames[k].effective;
+            sum += std::log(seconds(frames[k]) / t[k]);
+        }
+        for (double& v : t) v *= std::exp(sum / double(frames.size()));
+        return t;
+    };
+    // The rows whose ratio is far from the frames' own only join once the curve
+    // found from the others predicts them.
+    for (int pass = 0; pass < 6; ++pass) {
+        bands.clear();
+        const auto time = times();
+        for (size_t k = 0; k < sites.size(); ++k)
+            for (size_t n = 0; n < sites[k].size(); ++n) {
+                if (sites[k][n].size() < minimumBandSamples) continue;
+                const double y = rowPosition((double(n) + 0.5) * layout.height / shutterBands, layout);
+                const double a = time[k], b = time[k + 1];
+                const double start = centres[k] + std::log(shutterFactor(curve, y, b) / shutterFactor(curve, y, a));
+                const auto fit = balancedRatio(sites[k][n], start, shutterLow, frames[k + 1], o, minimumBandSamples);
+                if (fit.count >= minimumBandSamples && fit.agreed) bands.push_back({k, y, fit.ratio, a, b});
+            }
+        if (bands.size() < 8) return {};
+        ShutterCurve next = curve;
+        next.first = 1;
+        next.last = -1;
+        for (const auto& m : bands) {
+            next.first = std::min(next.first, m.y);
+            next.last = std::max(next.last, m.y);
+        }
+        for (int step = 0; step < 20; ++step) {
+            misfit(bands, next, centres);
+            // Weighted least squares for a change of the three coefficients.
+            std::array<std::array<double, 4>, 3> n{};
+            for (int i = 0; i < 3; ++i) {
+                n[i][i] = 1 / (usualShutter[i] * usualShutter[i]);
+                n[i][3] = -next.c[i] * n[i][i];
+            }
+            for (const auto& m : bands) {
+                const double fa = shutterFactor(next, m.y, m.a), fb = shutterFactor(next, m.y, m.b);
+                const double r = (m.ratio - std::log(fb / fa) - centres[m.step]) / bandError;
+                const double weight = 1 / (1 + r * r / 4);
+                const double slope = (1 / (fb * m.b) - 1 / (fa * m.a)) / bandError;
+                const double y = std::clamp(m.y, next.first, next.last);
+                const std::array<double, 3> basis{slope * y, slope * y * y, slope * y * y * y};
+                for (int i = 0; i < 3; ++i) {
+                    for (int j = 0; j < 3; ++j) n[i][j] += weight * basis[i] * basis[j];
+                    n[i][3] += weight * basis[i] * r;
+                }
+            }
+            for (int i = 0; i < 3; ++i)  // The matrix is positive definite
+                for (int k = 0; k < 3; ++k) {
+                    if (k == i) continue;
+                    const double f = n[k][i] / n[i][i];
+                    for (int j = i; j < 4; ++j) n[k][j] -= f * n[i][j];
+                }
+            double change = 0;
+            for (int i = 0; i < 3; ++i) {
+                const double d = n[i][3] / n[i][i];
+                next.c[i] += d;
+                change = std::max(change, std::abs(d));
+            }
+            if (change < 1e-8) break;
+        }
+        std::vector<double> even = centres;
+        before = misfit(bands, {}, even);
+        after = misfit(bands, next, centres);
+        next.bands = bands.size();
+        const bool settled = pass && std::abs(next.at(-1) - curve.at(-1)) < 2e-6 && std::abs(next.at(1) - curve.at(1)) < 2e-6;
+        curve = next;
+        if (settled) break;
+    }
+    double largest = 0;
+    for (int i = 0; i <= 20; ++i) largest = std::max(largest, std::abs(curve.at(i / 10.0 - 1)));
+    // Used when it clearly explains the rows, matters to the shortest frame, was
+    // seen over most of the height and is no longer than a curtain can be off.
+    curve.applied = before - after > 25 && after < 0.7 * before && curve.last - curve.first > 1.2 &&
+                    largest < longestShutterError && largest > 0.007 * seconds(frames.front());
+    return curve;
+}
+
+void setShutter(std::vector<RawFrame>& frames, const ShutterCurve& curve) {
+    for (auto& frame : frames) {
+        frame.shutter = nullptr;
+        if (!curve.applied) continue;
+        auto rows = std::make_shared<std::vector<float>>(size_t(frame.layout.height));
+        for (int y = 0; y < frame.layout.height; ++y)
+            (*rows)[size_t(y)] = float(shutterFactor(curve, rowPosition(y, frame.layout), seconds(frame)));
+        frame.shutter = rows;
+    }
+}
+
 } // namespace
 
-std::vector<std::vector<ExposureStep>> measureExposures(const FrameGroups& groups, const Options& o,
-                                                        Warnings& warnings) {
-    std::vector<std::vector<ExposureStep>> result(groups.size());
-    if (o.exposures != "measured") return result;
+ExposureFit measureExposures(const FrameGroups& groups, const Options& o, Warnings& warnings) {
+    ExposureFit fit;
+    auto& result = fit.steps;
+    result.resize(groups.size());
+    fit.shutter.resize(groups.size());
+    for (auto* group : groups) setShutter(*group, {});
+    if (o.exposures != "measured") return fit;
+    for (size_t g = 0; g < groups.size(); ++g) fit.shutter[g] = measureShutter(*groups[g], o);
+    // A bracket too dark or too short to show the curve takes another's: it is
+    // the same camera and, within one capture, the same shutter.
     for (size_t g = 0; g < groups.size(); ++g)
+        for (size_t d = 0; d < groups.size() && !fit.shutter[g].applied; ++d)
+            if (fit.shutter[d].applied && fit.shutter[d].borrowedFrom.empty()) {
+                fit.shutter[g] = fit.shutter[d];
+                fit.shutter[g].borrowedFrom = o.groups[d].name;
+            }
+    for (size_t g = 0; g < groups.size(); ++g) {
+        setShutter(*groups[g], fit.shutter[g]);
         result[g] = measureSteps(*groups[g], o.groups[g].name, o, warnings);
+    }
     // Shutter error is a property of the camera at each setting, so a step that
     // cannot be measured takes the correction measured for the same pair of
     // settings in another group, typically a plain bracket for an ND bracket.
@@ -231,7 +403,9 @@ std::vector<std::vector<ExposureStep>> measureExposures(const FrameGroups& group
                                std::to_string(result[g].size()) + " exposure steps could not be measured; "
                                "using EXIF ratios for them");
     }
-    return result;
+    // The factors were set for the EXIF times.
+    for (size_t g = 0; g < groups.size(); ++g) setShutter(*groups[g], fit.shutter[g]);
+    return fit;
 }
 
 namespace {
@@ -257,6 +431,9 @@ std::vector<ExposureStep> measureSteps(const std::vector<RawFrame>& frames, cons
         // Short frames of a bright scene can overlap only near highlights.
         if (measured.count < minimumRatioSamples && stride > 1)
             measured = balancedRatio(ratioSites(a, b, o, 1, minimum), start, minimum, b, o);
+        // Very short frames hold little above the usual minimum; many dimmer sites still settle a median.
+        if (measured.count < minimumRatioSamples && shutterLow < minimum)
+            measured = balancedRatio(ratioSites(a, b, o, stride, shutterLow), start, shutterLow, b, o);
         step.samples = measured.count;
         if (step.samples >= minimumRatioSamples && !measured.agreed) {
             warnings.push_back(group + ": most sites of " + a.path.filename().string() + " and " +
@@ -265,7 +442,8 @@ std::vector<ExposureStep> measureSteps(const std::vector<RawFrame>& frames, cons
         } else if (step.samples >= minimumRatioSamples) {
             step.measuredRatio = std::exp(measured.ratio);
             const double correction = std::log2(step.measuredRatio / step.exifRatio);
-            if (step.measuredRatio > 0 && std::abs(correction) <= maximumCorrectionEv) {
+            const double limit = maximumCorrectionEv + std::log2(1 + maximumDelay / step.fromSeconds);
+            if (step.measuredRatio > 0 && std::abs(correction) <= limit) {
                 step.ratio = step.measuredRatio;
                 step.applied = true;
             } else {
@@ -320,12 +498,13 @@ std::vector<NoiseFit> assignNoise(const FrameGroups& groups, const Options& o, W
             const auto& b = (*group)[k + 1];
             if (a.metadata.iso != b.metadata.iso || !a.noiseSource.empty() || !b.noiseSource.empty())
                 continue;
-            const double r = b.effective / a.effective;
             const auto& layout = a.layout;
             const int stride = strideFor(layout, 1'500'000);
             const int span = tileSize * stride;
             std::vector<double> difference;
-            for (int top = 0; top < layout.height; top += span)
+            for (int top = 0; top < layout.height; top += span) {
+                const int middle = std::min(top + span / 2, layout.height - 1);
+                const double r = b.exposureAt(middle) / a.exposureAt(middle);
                 for (int left = 0; left < layout.width; left += span) {
                     difference.clear();
                     double level = 0;
@@ -346,6 +525,7 @@ std::vector<NoiseFit> assignNoise(const FrameGroups& groups, const Options& o, W
                                      opticalBlackRead(a), opticalBlackRead(b), difference.size()});
                     pairOf.push_back(pairs);
                 }
+            }
             ++pairs;
         }
     }

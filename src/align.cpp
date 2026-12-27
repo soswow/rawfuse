@@ -67,7 +67,7 @@ Level quadLevel(const RawFrame& f, const Options& o) {
             // exposures (their SNRs differ), so it is removed before matching.
             const double noise = variance / (mean * mean);
             const double relative = noise + 1 / (snrCap * snrCap);
-            level.value[level.at(qy, qx)] = float(std::log(mean / f.effective) + noise / 2);
+            level.value[level.at(qy, qx)] = float(std::log(mean / f.exposureAt(2 * qy)) + noise / 2);
             level.weight[level.at(qy, qx)] = float(1 / relative);
         }
     });

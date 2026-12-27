@@ -95,6 +95,39 @@ class ColorCheckerTests(unittest.TestCase):
         wrong = self.check(image, "--corners", *corners[2:], *corners[:2])
         self.assertGreater(wrong["summary"]["as_rendered"]["mean"], 10)
 
+    def test_spydercheckr_and_a_mistaken_chart(self):
+        image, corners = self.chart(cc.published("spydercheckr24"), (6, 4))
+        result = self.check(image, "--corners", *corners, "--chart", "spydercheckr24")
+        self.assertLess(result["summary"]["as_rendered"]["max"], 0.05)
+        self.assertIsNone(result["warning"])
+        # Taken for the other chart, or marked from another corner, it is recognized.
+        wrong = self.check(image, "--corners", *corners)
+        self.assertIn("SpyderCheckr 24", wrong["warning"])
+        turned = self.check(image, "--corners", *corners[2:], *corners[:2], "--chart", "spydercheckr24")
+        self.assertIn("another order", turned["warning"])
+        fixed = turned["warning"].split("--corners ")[1].split()
+        self.assertLess(self.check(image, "--corners", *fixed, "--chart", "spydercheckr24")["summary"]
+                        ["as_rendered"]["max"], 0.05)
+
+    def test_glare_is_measured_and_removed(self):
+        reference = cc.published("classic")
+        image, corners = self.chart(reference + 0.05 * cc.ACES_WHITE, (4, 6))
+        result = self.check(image, "--corners", *corners)
+        for value in result["glare"]:
+            self.assertAlmostEqual(value, 0.05, delta=0.002)
+        self.assertGreater(result["summary"]["with_greys_made_neutral"]["mean"], 2)
+        self.assertLess(result["summary"]["and_glare_removed"]["max"], 0.1)
+
+    def test_suggested_white_balance_makes_the_greys_neutral(self):
+        reference = cc.published("classic")
+        image, corners = self.chart(reference, (4, 6), cast=(1.1, 1, 1))
+        balance = self.check(image, "--corners", *corners)["white_balance"]
+        image, corners = self.chart(reference, (4, 6), "--wb", "custom:" + ",".join(map(str, balance)), "--force",
+                                    cast=(1.1, 1, 1))
+        result = self.check(image, "--corners", *corners)
+        for value in result["grey_cast"]:
+            self.assertAlmostEqual(value, 1, delta=0.005)
+
     def test_cast_is_separated_from_the_matrix(self):
         reference = cc.lab_to_xyz(np.array([p[1:] for p in cc.CLASSIC]), cc.D50) @ \
             cc.adaptation(cc.D50, cc.ACES_WHITE, cc.BRADFORD).T
