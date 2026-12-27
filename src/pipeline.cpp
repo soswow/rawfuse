@@ -194,6 +194,27 @@ Json shutterReport(const ShutterCurve& curve, const std::vector<RawFrame>& frame
             {"borrowed_from", curve.borrowedFrom.empty() ? Json(nullptr) : Json(curve.borrowedFrom)}};
 }
 
+// How much each colour reads above a linear sensor, at readings given as a fraction of the range.
+Json responseReport(const std::vector<ResponseFit>& fits) {
+    Json result = Json::array();
+    for (const auto& fit : fits) {
+        Json entry{{"iso", fit.iso}, {"applied", bool(fit.response)}, {"steps", fit.steps}, {"points", fit.points},
+                   {"uncertainty", optionalNumber(fit.uncertainty)}};
+        if (fit.response) {
+            std::vector<double> readings;
+            std::array<std::vector<double>, 3> excess;
+            for (int k = 0; k < Response::nodes; ++k) {
+                readings.push_back(Response::top * std::exp2(-0.5 * (Response::nodes - 1 - k)));
+                for (int c = 0; c < 3; ++c) excess[size_t(c)].push_back(std::expm1(fit.response->error(c, readings.back())));
+            }
+            entry["readings"] = readings;
+            entry["excess"] = {{"R", excess[0]}, {"G", excess[1]}, {"B", excess[2]}};
+        }
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
 Json noiseFitsReport(const std::vector<NoiseFit>& fits) {
     Json result = Json::array();
     for (const auto& fit : fits)
@@ -360,6 +381,20 @@ void reportBrackets(const Status& status, const FrameGroups& frames, const Prepa
                   << (shutter.borrowedFrom.empty() ? "" : " as measured in " + shutter.borrowedFrom);
             status(curve.str());
         }
+    }
+    for (const auto& fit : preparation.exposures.responses) {
+        if (!fit.response) {
+            if (fit.uncertainty > 0)
+                status("the frames do not show the sensor's response reliably; taking it as linear");
+            continue;
+        }
+        std::ostringstream curve;
+        curve << "the sensor is not quite linear: at 70% of its range";
+        if (preparation.exposures.responses.size() > 1) curve << " and ISO " << fit.iso;
+        for (int c = 0; c < 3; ++c)
+            curve << (c ? ", " : " ") << "RGB"[c] << ' ' << std::showpos
+                  << fixed(100 * std::expm1(fit.response->error(c, 0.7)), 1) << std::noshowpos << '%';
+        status(curve.str() + " against its lower levels; corrected in every frame");
     }
     const auto& noise = frames.front()->front();
     std::ostringstream line;
@@ -736,6 +771,7 @@ void fuse(const Options& o, Warnings& warnings) {
         {"normalize", o.normalize}, {"exposure_reference", scale},
         {"white_luminance", whiteLuminance ? Json(*whiteLuminance) : Json(nullptr)}, {"reference_f_number", referenceAperture},
         {"exposures", o.exposures},
+        {"response", {{"method", o.response}, {"fits", responseReport(preparation.exposures.responses)}}},
         {"noise_profile", noiseReport(ref)}, {"noise_fits", noiseFitsReport(preparation.noiseFits)},
         {"output_floor", o.outputFloor > 0 ? Json(o.outputFloor) : Json(nullptr)},
         {"dark_model", o.darkModel.empty() ? Json(nullptr) : Json(o.darkModel.string())},

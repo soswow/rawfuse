@@ -266,6 +266,8 @@ std::vector<FrameTrace> traceSite(const std::vector<RawFrame>& frames, size_t re
         t.raw = f.raw(row, col);
         t.black = f.black(row, col);
         t.white = f.white;
+        if (f.response && t.raw > t.black)
+            t.response = std::exp(f.response->error(layout.colour(row, col), (t.raw - t.black) / (t.white - t.black)));
         t.exposure = f.exposureAt(row);
         t.weight = weights[k];
         if (s.state == SampleState::missing) t.fraction = t.rate = t.sigma = NAN;

@@ -44,7 +44,7 @@ struct Options {
     fs::path output, report, writeCfa, darkModel;
     std::string space = "aces", wb = "median", matrix = "auto";
     std::string normalize = "geomean", badPixels = "dng", noise = "auto";
-    std::string exposures = "measured", saturation = "auto";
+    std::string exposures = "measured", saturation = "auto", response = "auto";
     std::optional<Matrix> customMatrix;  // Parsed --matrix custom:FILE
     std::string vignette = "dng", highlights = "reconstruct", demosaic = "bilinear";
     std::string edges = "ratio", align = "off", consistency = "auto";
@@ -100,6 +100,25 @@ struct Layout {
 struct Noise { double shot, read; };
 enum FrameMask : uint8_t { saturated = 1, bloom = 2, excluded = 4, modeled = 8, badRect = 16, outsideValidity = 32 };
 struct MotionField;
+// How far the sensor's readings are from proportional to light, per colour, as
+// ln(reading / linear) over ln(reading as a fraction of the range), measured
+// from the frames (response.cpp).
+struct Response {
+    static constexpr int nodes = 12;
+    static constexpr double top = 0.9, spacing = 0.34657359027997264;  // Half a stop
+    std::array<std::array<double, nodes>, 3> curve{};
+    std::array<double, 3> first{}, last{};  // Measured ln readings; constant beyond them
+    std::array<std::vector<float>, 3> table;  // linear / reading at even steps of the reading
+    static double at(const std::array<double, nodes>& curve, double level);
+    double error(int colour, double reading) const;  // ln(reading / linear)
+    void tabulate();
+    double linear(int colour, double reading) const {
+        const auto& t = table[size_t(colour)];
+        const double x = std::clamp(reading, 0.0, 1.0) * double(t.size() - 1);
+        const size_t i = std::min(size_t(x), t.size() - 2);
+        return reading * (t[i] + (x - double(i)) * (t[i + 1] - t[i]));
+    }
+};
 struct RawFrame {
     fs::path path;
     Layout layout;
@@ -116,6 +135,7 @@ struct RawFrame {
     // Exposure of each row relative to `effective`, where the shutter opens the
     // rows for unequal times (bracket.cpp); null when even.
     std::shared_ptr<const std::vector<float>> shutter;
+    std::shared_ptr<const Response> response;  // Null when linear
     double opticalBlackSigma = 0;  // Robust DN spread of masked pixels; 0 when unavailable
     std::array<Noise, 3> noise{};
     std::string noiseSource;
@@ -146,6 +166,7 @@ struct RawFrame {
     std::shared_ptr<const std::vector<float>> gains;
 
     double exposureAt(int row) const { return shutter ? effective * (*shutter)[size_t(row)] : effective; }
+    double linear(int colour, double reading) const { return response ? response->linear(colour, reading) : reading; }
     float meanBlack() const {
         return std::accumulate(blackPattern.begin(), blackPattern.end(), 0.0f) / float(blackPattern.size());
     }
@@ -212,7 +233,15 @@ struct ShutterCurve {
         return y * (c[0] + y * (c[1] + y * c[2]));
     }
 };
+// The sensor's response at one ISO, from all groups' steps.
+struct ResponseFit {
+    double iso = 0;
+    size_t steps = 0, points = 0;
+    double uncertainty = 0;  // Of the curves in ln, from leaving out one step at a time
+    std::shared_ptr<const Response> response;  // Null when not measured or too small to matter
+};
 struct ExposureFit {
+    std::vector<ResponseFit> responses;
     std::vector<std::vector<ExposureStep>> steps;  // Per group
     std::vector<ShutterCurve> shutter;             // Per group
 };
@@ -234,6 +263,24 @@ Preparation prepareFrames(const FrameGroups&, const Sidecars&, const Options&, W
 // `effective` and `shutter` of exposure-sorted groups; assignNoise uses those exposures for
 // its temporal differences.
 ExposureFit measureExposures(const FrameGroups&, const Options&, Warnings&);
+
+// Sites two frames both measure well: ln readings' mean and difference.
+struct RatioSite { float q, d, brightest; int row; uint8_t colour; };
+std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Options&, int stride, double low);
+struct RatioFit {
+    double ratio;           // ln
+    size_t count = 0;       // Sites behind it
+    bool agreed = false;    // Whether those are most of the sites that could be
+};
+// The range the sites of a pair can come from, given frame b.
+struct RatioRange { double low, high, clip; };  // ln
+RatioRange ratioRange(const RawFrame& b, const Options&, double low);
+RatioFit balancedRatio(const std::vector<RatioSite>&, double start, const RatioRange&, size_t minimum);
+int strideFor(const Layout&, double budget);
+// response.cpp. Both set `response` of all frames. The first reads them with their
+// `shutter`; the second takes it from the report at --response.
+std::vector<ResponseFit> measureResponse(const FrameGroups&, const Options&);
+std::vector<ResponseFit> readResponse(const FrameGroups&, const Options&, Warnings&);
 std::vector<NoiseFit> assignNoise(const FrameGroups&, const Options&, Warnings&);
 
 constexpr uint32_t lowerBound = 1u << 0, fromND = 1u << 1, moving = 1u << 2,
@@ -283,6 +330,7 @@ struct FrameTrace {
     SampleState state = SampleState::missing;
     bool interpolated = false;  // Read through a motion field, over several sites
     double raw = 0, black = 0, white = 0, exposure = 0;
+    double response = 1;  // Reading / linear, divided out of the fraction
     double fraction = 0, rate = 0, sigma = 0, weight = 0;
 };
 struct GroupTrace {

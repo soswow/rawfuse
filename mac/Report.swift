@@ -59,6 +59,7 @@ struct Trace: Decodable {
         let interpolated: Bool
         let raw, fraction, rate, sigma: Double?
         let black, white, exposure, weight: Double
+        let response: Double?  // Not in reports of older versions
     }
     struct Site: Decodable { let value, sigma: Double?; let flags: [String] }
     struct Group: Decodable {

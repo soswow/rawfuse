@@ -831,6 +831,65 @@ class ReviewTests(ReviewBase):
         shutter = report["groups"][0]["shutter"]
         self.assertFalse(shutter and shutter["applied"])
 
+    WIDE = 480  # Enough sites per level to measure a response
+
+    def ramp(self, x):
+        return 0.6 * 2 ** (9 * x / self.WIDE)
+
+    def bracket(self, reads, brighter=(1, 1, 1, 1), labels=(400, 100, 25, 6)):
+        """Frames of a camera that reads `reads(colour, linear)`. `brighter`: how the bright
+        side of the scene changes from frame to frame."""
+        frames, size = [], self.WIDE
+        for label, change in zip(labels, brighter):
+            frames.append(self.folder / f"in-{len(list(self.folder.iterdir()))}.dng")
+            row = [[min(1, reads(c, (0.8, 1, 0.7)[c] * self.ramp(x) * (change if x > size / 2 else 1) / label))
+                    for x in range(size)] for c in range(3)]
+            dng(frames[-1], (1, label), lambda y, x, c: row[c][x], width=size, height=size)
+        return frames
+
+    @staticmethod
+    def curved(c, v):  # Reads 5, 3 and 6% high at the top
+        return v * (1 + (0.05, 0.03, 0.06)[c] * max(0, math.log2(max(v, 1e-9) / 0.2)) / math.log2(5))
+
+    def test_sensor_response_is_measured_and_corrected(self):
+        frames = self.bracket(self.curved)
+        report, _ = self.fuse("auto", *frames)
+        fit = report["response"]["fits"][0]
+        self.assertTrue(fit["applied"])
+        for k, reading in enumerate(fit["readings"][:-1]):
+            for c, name in enumerate("RGB"):
+                linear = reading
+                for _ in range(20):
+                    linear *= reading / self.curved(c, linear)
+                self.assertAlmostEqual(fit["excess"][name][k], reading / linear - 1, delta=0.004)
+        # The longest frame alone is linear with this bracket's response, and not without.
+        low, high = 80, next(x for x in range(self.WIDE) if self.ramp(x) / 6 > 0.75)
+        high -= high % 2
+        errors = {}
+        for name, response in (("one", self.folder / "auto.json"), ("raw", "linear")):
+            _, rgb = self.fuse(name, frames[-1], "--normalize", "none", "--response", response)
+            errors[name] = [rgb[c][240 * self.WIDE + high] / rgb[c][240 * self.WIDE + low] /
+                            (self.ramp(high) / self.ramp(low)) - 1 for c in "RGB"]
+        for error in errors["one"]:
+            self.assertAlmostEqual(error, 0, delta=0.005)
+        self.assertGreater(min(errors["raw"]), 0.015)
+
+    def test_linear_sensor_and_changing_scene_leave_the_response_alone(self):
+        for name, brighter in (("linear", (1, 1, 1, 1)), ("changing", (1, 1, 1.04, 1.04))):
+            with self.subTest(name):
+                report, _ = self.fuse(name, *self.bracket(lambda c, v: v, brighter))
+                fit = report["response"]["fits"][0]
+                self.assertGreater(fit["points"], 100)
+                self.assertFalse(fit["applied"])
+
+    def test_response_report_must_fit(self):
+        frame = self.bracket(lambda c, v: v, labels=(25,))[0]
+        saved = self.folder / "saved.json"
+        saved.write_text(json.dumps({"model": "Another", "response": {"fits": []}}))
+        self.fuse("other", frame, "--response", saved, error="from another camera")
+        saved.write_text("{}")
+        self.fuse("empty", frame, "--response", saved, error="--response")
+
     def test_motion_does_not_bias_measured_exposure(self):
         # The long frame moved by two sites over texture that clips in part of it:
         # sites bright in the long frame drop out, those dark in it stay.

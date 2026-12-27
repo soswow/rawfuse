@@ -626,7 +626,8 @@ Sample siteSample(const RawFrame& frame, int row, int col, size_t index, const O
     if (mask & (excluded | outsideValidity)) return {SampleState::missing};
     const float black = frame.black(row, col);
     const double full = frame.white - black;
-    const double saturation = frame.saturation(frame.layout.colour(row, col), black);
+    const int colour = frame.layout.colour(row, col);
+    const double saturation = frame.saturation(colour, black);
     double dark = 0, extra = 0;
     const bool clipped = mask & saturated;
     if (mask & modeled) {
@@ -634,14 +635,15 @@ Sample siteSample(const RawFrame& frame, int row, int col, size_t index, const O
             [](const auto& entry, size_t site) { return entry.first < site; });
         dark = it->second / full;
         // A clipped site read at least the clipping threshold, which bounds its signal.
-        if (clipped) return {SampleState::clipped, float(saturation - o.clipMargin - dark)};
+        if (clipped) return {SampleState::clipped, float(frame.linear(colour, saturation - o.clipMargin) - dark)};
         const double sigma = frame.darkUncertainty * dark;
-        extra = frame.noise[frame.layout.colour(row, col)].shot * std::max(0.0, dark) + sigma * sigma;
+        extra = frame.noise[size_t(colour)].shot * std::max(0.0, dark) + sigma * sigma;
     }
-    if (clipped) return {SampleState::clipped, float(saturation - o.clipMargin)};
-    const float fraction = float((frame.raw(row, col) - black) / full - dark);
+    if (clipped) return {SampleState::clipped, float(frame.linear(colour, saturation - o.clipMargin))};
+    const double reading = (frame.raw(row, col) - black) / full;
+    const float fraction = float(frame.linear(colour, reading) - dark);
     if (mask & bloom) return {SampleState::adjacentClip, fraction, float(extra)};
-    return {fraction <= o.high * saturation ? SampleState::usable : SampleState::aboveHigh, fraction, float(extra)};
+    return {float(reading - dark) <= o.high * saturation ? SampleState::usable : SampleState::aboveHigh, fraction, float(extra)};
 }
 
 } // namespace

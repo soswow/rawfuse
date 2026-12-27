@@ -60,6 +60,18 @@ from the ratios of neighbouring frames in 24 bands of rows, down to a signal of 
 
 On a Canon EOS R6 with an electronic first curtain, four brackets of different scenes gave −0.19 ms for the first row and +0.35 ms for the last, that is −2.7 and +1.3 EV at 1/5000 s. Two fast frames fused alone then differed from the slow ones by 0.02 EV or less in every band of rows, against up to 0.5 EV before. With the mechanical shutter the curve is about ±0.05 ms.
 
+**Readings need not be proportional to light.** Two frames see every site at the same ratio of light, so if the ratio of their readings changes with the level, the sensor is not linear. With `h` the error in ln,
+
+`ln(x_long / x_short) = ln r + h(x_long) − h(x_short)`.
+
+The medians of this ratio per step, colour and level (bins of 0.15 in `q`, at least 200 sites, down to a signal of 0.012) give one curve per colour over nodes half a stop apart, fitted by robust least squares with each step's ratio. Levels are taken from `q`, the mean of both readings, because a level that shares the noise of the ratio it explains biases the fit. Steps whose rows are exposed unevenly are left out, and the shutter curve is measured again afterwards, since a bright sky on one side looks like either.
+
+- *What cannot be known.* A power law, `h = k ln x`, changes the ratio by a constant and cannot be told from the exposures. Green is therefore taken as linear on average below 26% of the range. Red and blue share green's exposure ratio, which fixes theirs. Their level is a matter of white balance and stays as it is.
+- *When it is used.* Something that moves or changes in the scene bends the ratios too, but not alike in every step. So the fit is repeated with each step left out, and the curves are used only if that moves them by less than 0.8% in all (jackknife), at least three steps show them, and they explain the ratios clearly better than none. Otherwise the sensor is taken as linear. A colour that never gets bright takes green's curve.
+- *Reuse.* `--response REPORT.json` takes the curves another bracket of the same camera and ISO measured, for a scene that cannot show them. `--response linear` turns this off. The report has the curves as `response`, and `--explain` shows the factor of each reading.
+
+A Canon EOS R6 at ISO 100 reads about 2.2% (G), 3.4% (R) and 4.3% (B) high at 10,100 DN. Eleven brackets of different scenes and days agree on this within a few tenths of a percent and pass the check at 0.15–0.45%; three do not (water and wind, an amber lamp, a dark room) at 2% or more. With a response measured in another scene, the odd and the even frames of a bracket fused alone differ by 0.3–0.5% over the brightness range instead of 0.7–0.9%.
+
 ### 4. Noise model
 
 A DNG `NoiseProfile` (or `--noise S,O`) is used as given. Otherwise the model is measured from the bracket. For neighbouring frames at one ISO with `r = E_b / E_a`, the temporal difference `x_b − r·x_a` cancels the scene and has variance `S·x_b·(1 + r) + O_b + r²·O_a`. The difference is evaluated in 8 × 8 tiles of the sampling grid, each giving a 4σ-clipped variance and mean level. Motion, misregistration and texture only add variance, so estimates use the 10th percentile of the tile values, divided by its expected bias for Gaussian noise (the Wilson–Hilferty chi-squared quantile).
@@ -239,9 +251,9 @@ Measured on a SpyderCheckr 24 with a Canon EOS R6 and a fisheye lens, mean ΔE00
 | Light | Glare on the chart | `--matrix spectral` | `metadata` |
 |---|---|---|---|
 | Direct sun | 0.5% | 1.6 | 2.2 |
-| Open shade | 0.7% | 1.8 | 2.6 |
+| Open shade | 0.8% | 1.8 | 2.5 |
 | Room, window light | 1.0% | 1.6 | 2.5 |
-| Covered veranda | 1.7% | 2.6 | 3.7 |
+| Covered veranda | 1.8% | 2.5 | 3.6 |
 | Amber lamp, about 1700 K | 2.6% | 5.7 | 6.1 |
 
 Datacolor's sheet and ArgyllCMS's own measurement of this chart differ by 1.4, and the best matrix fitted to the chart itself scores no better than `spectral` in sun and shade. `spectral` was the better of the two in every light. Three single photos without clipped patches, developed with rawtoaces, agree with `rawfuse` within 0.04 ΔE00 on every patch.
@@ -281,7 +293,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 
 - Variance covers the sensor noise model and interpolation weights. It excludes uncertainty in measured exposures, attenuation, colour transforms and flat-field fits. Repaired sites share donors, so their covariance is not fully modelled. The steep-edge estimate is nonlinear: its variance is the linear kernel's, rescaled to the estimate, not propagated through the sites beyond that kernel. Lower bounds count as values in the edge window, as they do in the linear kernels, and their flag reaches the output. Interpret lower bounds and repairs through the flags.
 - Measured exposure ratios include any change of the light between neighbouring frames. A steady change during a bracket is absorbed into the exposures; a large one is rejected by the 0.25 EV limit.
-- The sensor response is taken as linear. The Canon EOS R6 reads about 2% high near the top of its range (0.8% at 4,500 DN, 1.4% at 7,500, 2.3% at 10,500, against below 3,000), the same in every scene. Colours whose channels come from different parts of the range shift by up to about 1 ΔE00.
+- The sensor's response is measured only from a bracket that shows it clearly, and a power law common to all colours stays unknown. A single frame is taken as linear unless `--response` gives a report.
 - A measured noise model assumes a mostly static bracket at one ISO; at least a tenth of the shot-noise tiles must be free of motion and texture.
 - One flat field, the reference frame's, is applied to every frame (relative to the pixel read when frames are interpolated, then to the merged result). Captures whose physical vignetting changes between frames need a deliberate per-frame calibration, not an average of maps.
 - `blocks_flagged` are diagnostic and do not change the composition.

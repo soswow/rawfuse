@@ -72,6 +72,8 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --dark-model-error F                Minimum relative model uncertainty (0.10)
   --noise auto|S,O                    Normalized shot/read noise (auto: DNG profile, else measured)
   --exposures measured|exif           Relative exposures from the frames or from EXIF (measured)
+  --response auto|linear|REPORT.json  Correct the sensor's response as the frames show it, take it as
+                                      linear, or use what another bracket's report measured (auto)
   --saturation auto|metadata|DN       Raw level where the sensor clips, when below the stated white
                                       level (auto: found in the bracket)
   --low F --high F                    Signal range (0.0083, 0.88)
@@ -116,7 +118,8 @@ Options parseOptions(int argc, char** argv) {
         {"--noise", &Options::noise}, {"--vignette", &Options::vignette},
         {"--highlights", &Options::highlights}, {"--demosaic", &Options::demosaic},
         {"--edges", &Options::edges}, {"--align", &Options::align}, {"--consistency", &Options::consistency},
-        {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation}};
+        {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation},
+        {"--response", &Options::response}};
     const std::unordered_map<std::string, fs::path Options::*> paths{
         {"-o", &Options::output}, {"--output", &Options::output}, {"--report", &Options::report},
         {"--write-cfa", &Options::writeCfa}, {"--dark-model", &Options::darkModel},
@@ -202,6 +205,7 @@ Options parseOptions(int argc, char** argv) {
     oneOf("--align", o.align, {"off", "report", "apply"});
     oneOf("--consistency", o.consistency, {"auto", "on", "off"});
     oneOf("--exposures", o.exposures, {"measured", "exif"});
+    if (fs::path(o.response).extension() != ".json") oneOf("--response", o.response, {"auto", "linear", "REPORT.json"});
     if (o.saturation != "auto" && o.saturation != "metadata") number(o.saturation);
     if (o.matrix.rfind("custom:", 0) == 0) {
         const auto path = o.matrix.substr(7);

@@ -5,16 +5,12 @@ what is not done.
 
 ## Next
 
-1. **Correct the sensor's response near the top of its range.** The R6 reads about 2% high there
-   ([Known limits](docs/ALGORITHM.md#known-limits)). The frames of a bracket show it, as they
-   show the shutter's error, so it can be measured the same way for any camera.
-
-2. **Measure colour under a known light.** The R6 is checked under unmeasured light
+1. **Measure colour under a known light.** The R6 is checked under unmeasured light
    ([results](docs/ALGORITHM.md#colour-accuracy-toolscolorcheckerpy)). Photograph the chart with
    the R6 and the Gear 360 under a light whose spectrum and lux are measured, and record the
    luminance constant of each camera.
 
-3. **Try two blocked brackets with the blocker moved in between.** A streak of glare that lies
+2. **Try two blocked brackets with the blocker moved in between.** A streak of glare that lies
    only behind the blocker cannot be measured from the open bracket, and still leaves faint
    colour there (veranda set). Needs a new capture.
 

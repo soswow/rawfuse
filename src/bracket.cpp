@@ -21,6 +21,8 @@ constexpr double shutterLow = 0.004, bandError = 0.015;
 constexpr std::array<double, 3> usualShutter{5e-4, 3e-4, 3e-4};  // Seconds
 constexpr double longestShutterError = 2e-3, leastExposure = 0.1;
 
+} // namespace
+
 // Odd strides visit every Bayer phase while bounding the work per frame pair.
 int strideFor(const Layout& layout, double budget) {
     int stride = 1;
@@ -39,8 +41,6 @@ int strideFor(const Layout& layout, double budget) {
 // are cut at the same distance as those above it. Likewise a site is left out
 // when a's own neighbourhood would clip in b, as b's clipped neighbourhood
 // leaves it out. Both cuts are centred on the ratio, which is found by iteration.
-struct RatioSite { float q, d, brightest; int row; };
-
 std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Options& o, int stride,
                                   double low) {
     const auto& layout = a.layout;
@@ -62,7 +62,8 @@ std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Op
                     if (s.state != SampleState::missing) brightest = std::max(brightest, s.fraction);
                 }
             const double la = std::log(double(sa.fraction)), lb = std::log(double(sb.fraction));
-            rows[size_t(r)].push_back({float((la + lb) / 2), float(lb - la - uneven), std::log(brightest), y});
+            rows[size_t(r)].push_back({float((la + lb) / 2), float(lb - la - uneven), std::log(brightest), y,
+                                        uint8_t(layout.colour(y, x))});
         }
     });
     std::vector<RatioSite> result;
@@ -70,29 +71,29 @@ std::vector<RatioSite> ratioSites(const RawFrame& a, const RawFrame& b, const Op
     return result;
 }
 
-struct RatioFit {
-    double ratio;           // ln
-    size_t count = 0;       // Sites behind it
-    bool agreed = false;    // Whether those are most of the sites that could be
-};
-RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, double low,
-                       const RawFrame& longer, const Options& o, size_t minimum = minimumRatioSamples) {
-    double saturation = 1;
-    for (int c = 0; c < 3; ++c) saturation = std::min(saturation, longer.saturation(c, longer.meanBlack()));
-    const double logLow = std::log(low), logHigh = std::log(o.high * saturation);
-    const double logClip = std::log(saturation - o.clipMargin);
+RatioRange ratioRange(const RawFrame& b, const Options& o, double low) {
+    double high = 1, clip = 1;
+    for (int c = 0; c < 3; ++c) {
+        const double saturation = b.saturation(c, b.meanBlack());
+        high = std::min(high, b.linear(c, o.high * saturation));
+        clip = std::min(clip, b.linear(c, saturation - o.clipMargin));
+    }
+    return {std::log(low), std::log(high), std::log(clip)};
+}
+
+RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, const RatioRange& range, size_t minimum) {
     // Sites with little room around the ratio say nothing about it.
     double ratio = start;
     size_t count = 0, comparable = 0;
     std::vector<double> kept;
     for (int pass = 0; pass < 30; ++pass) {
-        const double room = std::min(0.25, (logHigh - logLow - ratio) / 2);
+        const double room = std::min(0.25, (range.high - range.low - ratio) / 2);
         kept.clear();
         comparable = 0;
         if (!(room > 0)) return {start};
         for (const auto& s : sites) {
-            const double reach = 2 * std::min(s.q - logLow, logHigh - s.q) - ratio;
-            if (reach < room || s.brightest + ratio >= logClip) continue;
+            const double reach = 2 * std::min(s.q - range.low, range.high - s.q) - ratio;
+            if (reach < room || s.brightest + ratio >= range.clip) continue;
             ++comparable;
             if (std::abs(s.d - ratio) <= reach) kept.push_back(s.d);
         }
@@ -105,8 +106,6 @@ RatioFit balancedRatio(const std::vector<RatioSite>& sites, double start, double
     }
     return {ratio, count, 2 * count > comparable};
 }
-
-} // namespace
 
 double robustVariance(std::vector<double> values) {
     auto copy = values;
@@ -268,15 +267,17 @@ ShutterCurve measureShutter(const std::vector<RawFrame>& frames, const Options& 
     for (int pass = 0; pass < 6; ++pass) {
         bands.clear();
         const auto time = times();
-        for (size_t k = 0; k < sites.size(); ++k)
+        for (size_t k = 0; k < sites.size(); ++k) {
+            const auto range = ratioRange(frames[k + 1], o, shutterLow);
             for (size_t n = 0; n < sites[k].size(); ++n) {
                 if (sites[k][n].size() < minimumBandSamples) continue;
                 const double y = rowPosition((double(n) + 0.5) * layout.height / shutterBands, layout);
                 const double a = time[k], b = time[k + 1];
                 const double start = centres[k] + std::log(shutterFactor(curve, y, b) / shutterFactor(curve, y, a));
-                const auto fit = balancedRatio(sites[k][n], start, shutterLow, frames[k + 1], o, minimumBandSamples);
+                const auto fit = balancedRatio(sites[k][n], start, range, minimumBandSamples);
                 if (fit.count >= minimumBandSamples && fit.agreed) bands.push_back({k, y, fit.ratio, a, b});
             }
+        }
         if (bands.size() < 8) return {};
         ShutterCurve next = curve;
         next.first = 1;
@@ -354,19 +355,36 @@ ExposureFit measureExposures(const FrameGroups& groups, const Options& o, Warnin
     auto& result = fit.steps;
     result.resize(groups.size());
     fit.shutter.resize(groups.size());
-    for (auto* group : groups) setShutter(*group, {});
+    for (auto* group : groups) {
+        setShutter(*group, {});
+        for (auto& frame : *group) frame.response = nullptr;
+    }
+    const bool given = o.response != "auto" && o.response != "linear";
+    if (given) fit.responses = readResponse(groups, o, warnings);
     if (o.exposures != "measured") return fit;
-    for (size_t g = 0; g < groups.size(); ++g) fit.shutter[g] = measureShutter(*groups[g], o);
-    // A bracket too dark or too short to show the curve takes another's: it is
-    // the same camera and, within one capture, the same shutter.
-    for (size_t g = 0; g < groups.size(); ++g)
-        for (size_t d = 0; d < groups.size() && !fit.shutter[g].applied; ++d)
-            if (fit.shutter[d].applied && fit.shutter[d].borrowedFrom.empty()) {
-                fit.shutter[g] = fit.shutter[d];
-                fit.shutter[g].borrowedFrom = o.groups[d].name;
-            }
+    auto measureShutters = [&] {
+        for (size_t g = 0; g < groups.size(); ++g) {
+            setShutter(*groups[g], {});
+            fit.shutter[g] = measureShutter(*groups[g], o);
+        }
+        // A bracket too dark or too short to show the curve takes another's: it is
+        // the same camera and, within one capture, the same shutter.
+        for (size_t g = 0; g < groups.size(); ++g)
+            for (size_t d = 0; d < groups.size() && !fit.shutter[g].applied; ++d)
+                if (fit.shutter[d].applied && fit.shutter[d].borrowedFrom.empty()) {
+                    fit.shutter[g] = fit.shutter[d];
+                    fit.shutter[g].borrowedFrom = o.groups[d].name;
+                }
+        for (size_t g = 0; g < groups.size(); ++g) setShutter(*groups[g], fit.shutter[g]);
+    };
+    measureShutters();
+    if (o.response == "auto") {
+        fit.responses = measureResponse(groups, o);
+        // Bright rows read high on a sensor that is not linear, which the shutter's curve took up.
+        if (std::any_of(fit.responses.begin(), fit.responses.end(), [](const auto& r) { return bool(r.response); }))
+            measureShutters();
+    }
     for (size_t g = 0; g < groups.size(); ++g) {
-        setShutter(*groups[g], fit.shutter[g]);
         result[g] = measureSteps(*groups[g], o.groups[g].name, o, warnings);
     }
     // Shutter error is a property of the camera at each setting, so a step that
@@ -427,13 +445,16 @@ std::vector<ExposureStep> measureSteps(const std::vector<RawFrame>& frames, cons
         const double minimum = std::max(0.03, o.low);
         const int stride = strideFor(a.layout, 1'500'000);
         const double start = std::log(step.exifRatio);
-        auto measured = balancedRatio(ratioSites(a, b, o, stride, minimum), start, minimum, b, o);
+        auto measure = [&](int step, double low) {
+            return balancedRatio(ratioSites(a, b, o, step, low), start, ratioRange(b, o, low), minimumRatioSamples);
+        };
+        auto measured = measure(stride, minimum);
         // Short frames of a bright scene can overlap only near highlights.
         if (measured.count < minimumRatioSamples && stride > 1)
-            measured = balancedRatio(ratioSites(a, b, o, 1, minimum), start, minimum, b, o);
+            measured = measure(1, minimum);
         // Very short frames hold little above the usual minimum; many dimmer sites still settle a median.
         if (measured.count < minimumRatioSamples && shutterLow < minimum)
-            measured = balancedRatio(ratioSites(a, b, o, stride, shutterLow), start, shutterLow, b, o);
+            measured = measure(stride, shutterLow);
         step.samples = measured.count;
         if (step.samples >= minimumRatioSamples && !measured.agreed) {
             warnings.push_back(group + ": most sites of " + a.path.filename().string() + " and " +

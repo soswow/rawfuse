@@ -63,16 +63,21 @@ void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainConte
     out << "\nPixel row " << t.at.row << ", col " << t.at.col << ": a " << own << " site of the "
         << layout.pattern() << " mosaic\n";
 
-    out << "\n1. Read each frame: x = (raw - black - dark) / (white - black), rate L = x / exposure\n";
+    bool curved = false;
+    for (const auto& group : t.groups) for (const auto& f : group.frames) curved |= f.response != 1;
+    out << "\n1. Read each frame: x = (raw - black - dark) / (white - black)" << (curved ? " / response" : "")
+        << ", rate L = x / exposure\n";
     for (size_t g = 0; g < t.groups.size(); ++g) {
         const auto& group = t.groups[g];
-        out << "   " << c.options.groups[g].name << "\n     frame       raw     black     white  exposure s"
+        out << "   " << c.options.groups[g].name << "\n     frame       raw     black     white"
+            << (curved ? "  response" : "") << "  exposure s"
             << "           x        rate   +/- noise   weight  state\n";
         for (const auto& f : group.frames) {
             cell("#" + std::to_string(f.input), 10);
             cell(f.interpolated ? "moved" : num(f.raw), 10);
             cell(num(f.black), 10);
             cell(num(f.white), 10);
+            if (curved) cell(num(f.response, 5), 10);
             cell(num(f.exposure), 12);
             cell(num(f.fraction), 12);
             cell(num(f.rate), 12);
@@ -149,7 +154,7 @@ Json explanationReport(const PixelTrace& t, const ExplainContext& c) {
         for (const auto& f : group.frames)
             frames.push_back({{"input", f.input}, {"state", stateName(f.state)}, {"interpolated", f.interpolated},
                               {"raw", finite(f.raw)}, {"black", f.black}, {"white", f.white},
-                              {"exposure", f.exposure}, {"fraction", finite(f.fraction)}, {"rate", finite(f.rate)},
+                              {"response", f.response}, {"exposure", f.exposure}, {"fraction", finite(f.fraction)}, {"rate", finite(f.rate)},
                               {"sigma", finite(f.sigma)}, {"weight", f.weight}});
         groups.push_back({{"name", c.options.groups[g].name}, {"frames", std::move(frames)},
                           {"merged", siteReport(group.merged)}, {"used", group.used},

@@ -123,14 +123,15 @@ private struct TraceView: View {
     private func rgb(_ v: [Double]) -> String { zip("RGB", v).map { "\($0) \(number($1))" }.joined(separator: "   ") }
 
     var body: some View {
+        let curved = t.groups.contains { $0.frames.contains { ($0.response ?? 1) != 1 } }
         let report = explained.report, site = ["R": "red", "G": "green", "B": "blue"][t.siteColour] ?? t.siteColour
         if !explained.matchesImage {
             Label("Repeating the fuse gave another value here. The raw files, masks or program changed since this image was made.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         }
-        Step(1, "Read \(site) from every photo", "This is a \(site) site of the \(report.cfa) mosaic. Signal = (raw − black) ÷ (white − black). Rate = signal ÷ exposure, so all photos should agree on it.") {
+        Step(1, "Read \(site) from every photo", "This is a \(site) site of the \(report.cfa) mosaic. Signal = (raw − black) ÷ (white − black)\(curved ? " ÷ response, what the sensor reads too high at that level" : ""). Rate = signal ÷ exposure, so all photos should agree on it.") {
             ForEach(Array(t.groups.enumerated()), id: \.offset) { _, group in
                 Text(group.name + (group.used ? "" : " (not used here)")).bold()
-                ScrollView(.horizontal) { frames(group) }
+                ScrollView(.horizontal) { frames(group, curved: curved) }
                 Text(summary(group))
             }
         }
@@ -151,13 +152,14 @@ private struct TraceView: View {
         Step(report.space == "aces-ap0" ? 6 : 4, "Output scale (\(report.normalize ?? "?"))") { Text("× \(number(t.scale))\n= \(rgb(t.outputRgb))") }
     }
 
-    private func frames(_ group: Trace.Group) -> some View {
+    private func frames(_ group: Trace.Group, curved: Bool) -> some View {
         Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 3) {
-            GridRow { ForEach(["photo", "raw", "exposure s", "signal", "rate", "±", "weight"], id: \.self) { Text($0).foregroundStyle(.secondary) } }
+            GridRow { ForEach(["photo", "raw"] + (curved ? ["response"] : []) + ["exposure s", "signal", "rate", "±", "weight"], id: \.self) { Text($0).foregroundStyle(.secondary) } }
             ForEach(group.frames, id: \.input) { f in
                 GridRow {
                     Text("#\(f.input)" + (f.state == "usable" ? "" : " \(f.state)")).gridColumnAlignment(.leading)
                     Text(f.interpolated ? "moved" : number(f.raw))
+                    if curved { Text(number(f.response ?? 1, 4)) }
                     Text(number(f.exposure, 4))
                     Text(number(f.fraction, 4))
                     Text(number(f.rate, 5))
