@@ -14,6 +14,12 @@ what is not done.
    only behind the blocker cannot be measured from the open bracket, and still leaves faint
    colour there (veranda set). Needs a new capture.
 
+3. **Know more colour charts.** The colour check has values for two, the ColorChecker Classic
+   (November 2014 and newer) and the SpyderCheckr 24; any other needs a file of measured
+   patches. Candidates: ColorChecker Classic before November 2014, ColorChecker Digital SG,
+   SpyderCheckr 48. Add one only where the maker, or a source that measured several charts,
+   publishes the values and their light, and offer it in the Mac app too.
+
 ## Known bugs
 
 - **Two-frame brackets blend moving objects** without a flag; motion rejection needs three
