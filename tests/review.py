@@ -766,6 +766,29 @@ class ReviewTests(ReviewBase):
             self.assertTrue(all(line.startswith("rawfuse: warning:") for line in result.stderr.splitlines()),
                             result.stderr)
 
+    @unittest.skipUnless(sys.platform == "darwin", "makes a disk image with hdiutil")
+    def test_output_on_a_drive_without_hard_links(self):
+        image, drive = self.folder / "drive.dmg", self.folder / "drive"
+        subprocess.run(["hdiutil", "create", "-quiet", "-size", "16m", "-fs", "ExFAT",
+                        "-volname", "RAWFUSE", str(image)], check=True)
+        subprocess.run(["hdiutil", "attach", "-quiet", "-nobrowse", "-mountpoint", str(drive), str(image)], check=True)
+        self.addCleanup(subprocess.run, ["hdiutil", "detach", "-quiet", "-force", str(drive)])
+        with self.assertRaises(OSError):  # Otherwise this tests nothing
+            (drive / "a").write_text("a")
+            os.link(drive / "a", drive / "b")
+        for value, extra in ((0.2, []), (0.4, ["--force"])):
+            frame = self.folder / "frame.dng"
+            dng(frame, (1, 10), lambda y, x, c: value)
+            _, rgb = self.fuse("drive/out", frame, "--write-cfa", drive / "cfa.exr", *extra)
+            close(rgb["G"][1000], value)
+            refused = subprocess.run([EXE, str(frame), "-o", str(drive / "out.exr")], capture_output=True, text=True)
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("output already exists", refused.stderr)
+            close(read_exr(drive / "out.exr")[1]["G"][1000], value)
+        self.assertEqual(sorted(f.name for f in drive.iterdir() if not f.name.startswith(".")),
+                         ["a", "cfa.exr", "out.exr", "out.json"])
+        self.assertEqual(list(drive.glob(".rawfuse-*")), [])
+
     def test_measured_exposure_ratio_replaces_rounded_exif(self):
         # The long frame's real exposure is 0.1 EV longer than its EXIF label.
         long, short = self.folder / "long.dng", self.folder / "short.dng"

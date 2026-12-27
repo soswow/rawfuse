@@ -195,7 +195,7 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 
 - Signed linear output is preserved. `--floor F` applies a positive minimum to every channel after the flat field, colour and normalization, and counts affected pixels.
 - The EXR is float32 (half overflows for bright light sources), ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
-- Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published atomically with hard links.
+- Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published atomically with hard links, or by renaming on file systems without them.
 
 ## Outputs
 

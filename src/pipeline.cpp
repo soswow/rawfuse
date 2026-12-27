@@ -4,8 +4,10 @@
 #include <OpenImageIO/imageio.h>
 #include <nlohmann/json.hpp>
 
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -97,27 +99,40 @@ public:
 
     fs::path path() const { return directory / "output"; }
 
+    // Hard links publish atomically. exFAT and some network drives have none; there
+    // the file is moved instead.
     void publish(bool force) {
         const auto status = fs::symlink_status(target);
+        std::error_code error;
         if (force && fs::is_regular_file(status)) {
-            fs::create_hard_link(target, directory / "previous");
+            fs::create_hard_link(target, directory / "previous", error);
+            if (error) fs::rename(target, directory / "previous");
+            state = State::replaced; // Before the rename, so that a failure restores the previous file.
             fs::rename(path(), target);
-            replaced = true;
-        } else {
-            fs::create_hard_link(path(), target); // Atomically refuses a concurrent writer's file.
+            return;
         }
-        published = true;
+        fs::create_hard_link(path(), target, error); // Refuses a concurrent writer's file.
+        if (!error) {
+            state = State::linked;
+            return;
+        }
+        std::FILE* reserved = std::fopen(target.c_str(), "wx"); // So does "x".
+        if (!reserved)
+            throw fs::filesystem_error("could not create the output", target, {errno, std::generic_category()});
+        std::fclose(reserved);
+        state = State::moved;
+        fs::rename(path(), target);
     }
 
     void rollback() {
-        if (!published) return;
-        if (replaced) fs::rename(directory / "previous", target);
-        else if (sameFile(path(), target)) fs::remove(target);
+        if (state == State::replaced) fs::rename(directory / "previous", target);
+        else if (state == State::moved || (state == State::linked && sameFile(path(), target))) fs::remove(target);
     }
 
 private:
+    enum class State { staged, linked, moved, replaced };
     fs::path target, directory;
-    bool published = false, replaced = false;
+    State state = State::staged;
 };
 
 // run() configures library-wide thread pools; restore the caller's settings.
@@ -796,6 +811,7 @@ void fuse(const Options& o, Warnings& warnings) {
         reportFile.publish(o.force);
         imageFile.publish(o.force);
     } catch (...) {
+        imageFile.rollback();
         reportFile.rollback();
         if (cfaFile) cfaFile->rollback();
         throw;

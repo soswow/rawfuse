@@ -3,7 +3,9 @@
 #include <OpenImageIO/paramlist.h>
 #include <rawtoaces/image_converter.h>
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -243,7 +245,12 @@ Colour configureColour(const std::vector<RawFrame>& plain, size_t reference,
             configured = converter.configure(ref.path.string(), hints);
             lines = capture.lines();
         }
+        // rawtoaces looks in several default places and warns about each missing one.
+        const auto& databases = converter.settings.database_directories;
+        const bool found = std::any_of(databases.begin(), databases.end(),
+                                       [](const auto& path) { return std::filesystem::is_directory(path); });
         for (const auto& line : lines) {
+            if (found && line.rfind("Warning: Database location ", 0) == 0) continue;
             const auto fallback = afterPrefix(line, "Info: Falling back to metadata matrix method");
             if (!fallback.empty() || line == "Info: Falling back to metadata matrix method") {
                 const auto start = fallback.find_first_not_of(". ");
