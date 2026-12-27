@@ -50,7 +50,9 @@ enum Demosaic: String, CaseIterable { case bilinear, mhc, splat }
 
 /// Everything the Fuse panel sets, and the rawfuse command it stands for.
 struct FuseSetup: Equatable {
-    var brackets = [Bracket(name: "main")]
+    var brackets = [Bracket(name: "main")] {
+        didSet { if brackets.map(\.photos) != oldValue.map(\.photos) { nameResult() } }
+    }
     var output: URL?
     var outputChosen = false      // By the user, so adding photos no longer moves it
     var align = Align.off
@@ -88,9 +90,27 @@ struct FuseSetup: Equatable {
         let index = brackets.firstIndex { $0.id == id } ?? 0
         let known = Set(brackets[index].photos)
         brackets[index].photos += photos.filter { !known.contains($0) }
-        if !outputChosen, let first = brackets.flatMap(\.photos).first {
-            output = first.deletingLastPathComponent().appending(path: "fused.exr")
-        }
+    }
+
+    /// Names the result after its photos, beside the first of them, unless the user chose a
+    /// place. A name in use gets a number, so that no earlier result is replaced.
+    mutating func nameResult() {
+        guard !outputChosen else { return }
+        guard let first = brackets.flatMap(\.photos).first else { output = nil; return }
+        let folder = first.deletingLastPathComponent(), name = Self.resultName(for: brackets.flatMap(\.photos))
+        output = (1...).lazy.map { folder.appending(path: name + ($0 == 1 ? "" : "-\($0)") + ".exr") }
+            .first { url in !Self.written(to: url).contains { FileManager.default.fileExists(atPath: $0.path) } }
+    }
+
+    /// "0A1A6803-6809" for 0A1A6803.CR3 to 0A1A6809.CR3.
+    static func resultName(for photos: [URL]) -> String {
+        let names = photos.map { $0.deletingPathExtension().lastPathComponent }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        guard let first = names.first, let last = names.last else { return "fused" }
+        if first == last { return first + "-fused" }  // Not the photo's own name, which other programs use
+        let number = last.reversed().prefix { $0.isASCII && $0.isNumber }.count
+        let start = last.dropLast(number)
+        let same = number > 0 && first.hasPrefix(start) && first.dropFirst(start.count).allSatisfy { $0.isASCII && $0.isNumber } && first.count > start.count
+        return first + "-" + (same ? String(last.suffix(number)) : last)
     }
 
     mutating func addBracket() {
@@ -238,7 +258,6 @@ struct FuseSetup: Equatable {
         brackets = new
         let name = url.lastPathComponent, ending = ".groups.json"
         if name.hasSuffix(ending) { (output, outputChosen) = (folder.appending(path: name.dropLast(ending.count) + ".exr"), true) }
-        else if !outputChosen { output = new[0].photos.first?.deletingLastPathComponent().appending(path: "fused.exr") }
     }
 
     /// Where to save a painted mask: its own file, unless that serves another purpose
@@ -254,11 +273,14 @@ struct FuseSetup: Equatable {
 
     func manifestURL(for output: URL) -> URL { output.deletingPathExtension().appendingPathExtension("groups.json") }
 
+    private static func written(to output: URL) -> [URL] {
+        ["exr", "json", "groups.json"].map { output.deletingPathExtension().appendingPathExtension($0) }
+    }
+
     /// Files the fuse would replace.
     var existing: [URL] {
         guard let output else { return [] }
-        let written = [output, output.deletingPathExtension().appendingPathExtension("json")] + (manifest == nil ? [] : [manifestURL(for: output)])
-        return written.filter { FileManager.default.fileExists(atPath: $0.path) }
+        return ([output] + Self.written(to: output).dropFirst().prefix(manifest == nil ? 1 : 2)).filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Arguments for rawfuse. Options come first and every path is absolute, so no file

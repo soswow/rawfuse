@@ -101,9 +101,18 @@ struct ColourResult: Decodable {
     struct Summary: Decodable {
         struct Row: Decodable { let mean, median, max: Double }
         let asRendered, withGreysMadeNeutral: Row
+        let andGlareRemoved: Row?
+    }
+    /// A chart or order of the corners that fits the image far better.
+    struct Suggestion: Decodable {
+        let chart: String
+        let corners: [[Double]]  // Row, column
     }
     let reference: String
     let patches: [Patch]
     let summary: Summary
     let luminanceConstant: Double?
+    let whiteBalance, glare: [Double]?
+    let warning: String?
+    let suggestion: Suggestion?
 }

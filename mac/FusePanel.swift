@@ -37,6 +37,7 @@ struct FusePanel: View {
                 } header: { Text("The same on the command line") }
             }
             .formStyle(.grouped)
+            .onAppear { if model.fuse.white == .custom { showSettings = true } }  // Shows what the colour check set
             Divider()
             FuseBar(model: model).padding(14)
         }

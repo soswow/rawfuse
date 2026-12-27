@@ -75,7 +75,7 @@ open build-mac/Rawfuse.app
 ```
 
 1. **Drop the raw photos of one bracket** (or their folder) on the window. They are read where they are; nothing is copied.
-2. Check where the result is saved. It starts as `fused.exr` beside the photos.
+2. Check where the result is saved. It starts beside the photos and is named after them, such as `0A1A6803-6809.exr` with its report `0A1A6803-6809.json`. Fusing the same photos again adds `-2`, so no earlier result is replaced.
 3. Press **Fuse**. The finished EXR opens in *Inspect*.
 
 For a hand-held bracket, set *Camera* to *Hand-held*. *The same on the command line* shows the command the app runs; the results are identical because the app carries the `rawfuse` program and starts it.
@@ -90,7 +90,7 @@ After the fuse, *Inspect* shows how strong each filter was and warns when one nu
 
 - **Inspect** shows the image at any exposure, and highlights above white on an HDR display. Click a pixel for its values, noise and flags; *Explain This Pixel* repeats the fuse and lists every step, so the raw files must still be where they were. Tick a flag to tint its pixels.
 - **Masks** paints bracket masks at the sensor's size and saves them as PNG beside the result.
-- **Colour check** compares a photographed ColorChecker with its reference after you click its four corner patches. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
+- **Colour check** compares a photographed ColorChecker Classic or SpyderCheckr 24 with its reference after you click its four corner patches. *Use in Fuse* takes over the white balance it finds for that light. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
 
 The app uses the libraries installed on the Mac that built it, so a copy does not run on another Mac.
 

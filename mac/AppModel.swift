@@ -24,14 +24,32 @@ struct Brush: Equatable {
 
 struct ColourSetup {
     enum Light: String, CaseIterable { case image, named, file }
+    enum Chart: String, CaseIterable {
+        case classic, spydercheckr24, file
+        var name: String {
+            switch self {
+            case .classic: "ColorChecker Classic"
+            case .spydercheckr24: "SpyderCheckr 24"
+            case .file: "My measured patches"
+            }
+        }
+        /// The corner patches to click, in order.
+        var corners: [String] {
+            switch self {
+            case .classic: ["brown patch (top left)", "blue-green patch (top right)", "black patch (bottom right)", "white patch (bottom left)"]
+            case .spydercheckr24: ["white patch (top left)", "blue-green patch (top right, by the logo)", "brown patch (bottom right)", "black patch (bottom left)"]
+            case .file: ["top left patch", "top right patch", "bottom right patch", "bottom left patch"]
+            }
+        }
+    }
     var corners: [CGPoint] = []  // Image x, y: top left, top right, bottom right, bottom left
-    var chart: URL?              // Measured reflectances; nil for the published ColorChecker Classic
+    var kind = Chart.classic
+    var chart: URL?              // Measured reflectances, for Chart.file
     var light = Light.image
     var lightName = "", lightRow = "1", lux = ""
     var lightFile: URL?
     var result: ColourResult?
     var measuring = false
-    static let cornerNames = ["top left", "top right", "bottom right", "bottom left"]
 }
 
 /// A running or finished fuse.
@@ -225,6 +243,7 @@ struct ColourSetup {
     var canFuse: Bool { fuse.problem == nil && job?.isActive != true }
 
     func startFuse() {
+        fuse.nameResult()  // Another program may have taken the name since
         guard canFuse, let output = fuse.output else { return }
         let existing = fuse.existing, asked = replaceAllowed == output
         if !existing.isEmpty && !asked {
@@ -260,6 +279,7 @@ struct ColourSetup {
                 job.lines.append(error.localizedDescription)
                 job.state = .failed
             }
+            if !job.isPreview { fuse.nameResult() }  // Where the next result goes
             if job.state == .done { open(job.output) } else if job.state == .failed && job.isPreview { error = job.lines.last }
             if !job.isPreview && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
@@ -351,7 +371,7 @@ struct ColourSetup {
         try? FileManager.default.removeItem(at: result)
         var arguments = [script.path, image.url.path, "--json", result.path, "--corners"] + colour.corners.map { "\($0.y),\($0.x)" }
         func add(_ name: String, _ value: String) { if !value.isEmpty { arguments.append("--\(name)=\(value)") } }
-        if let chart = colour.chart {
+        if colour.kind != .file { add("chart", colour.kind.rawValue) } else if let chart = colour.chart {
             add("chart", chart.path)
             if colour.light == .named { add("light", colour.lightName.trimmingCharacters(in: .whitespaces)) }
             if colour.light == .file, let file = colour.lightFile { add("light", file.path); add("light-row", colour.lightRow) }

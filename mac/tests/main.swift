@@ -19,7 +19,28 @@ func testCommand() throws {
     setup.add(photos)
     setup.add(photos)
     equal(setup.photoCount, 3)
-    equal(setup.output, folder.appending(path: "bracket/fused.exr"))
+    equal(setup.output, folder.appending(path: "bracket/a1-10.exr"))
+    // A name in use, by any of the files a fuse writes, gets a number.
+    for (taken, next) in [("a1-10.json", "a1-10-2.exr"), ("a1-10-2.exr", "a1-10-3.exr")] {
+        try Data().write(to: folder.appending(path: "bracket/\(taken)"))
+        setup.nameResult()
+        equal(setup.output, folder.appending(path: "bracket/\(next)"))
+        equal(setup.existing, [])
+    }
+    for taken in ["a1-10.json", "a1-10-2.exr"] { try FileManager.default.removeItem(at: folder.appending(path: "bracket/\(taken)")) }
+    setup.nameResult()
+    func name(_ files: String...) -> String { FuseSetup.resultName(for: files.map { URL(filePath: "/p/\($0)") }) }
+    equal(name("0A1A6809.CR3", "0A1A6803.CR3", "0A1A6805.CR3"), "0A1A6803-6809")
+    equal(name("IMG_9998.CR3", "IMG_0002.CR3"), "IMG_0002-9998")
+    equal(name("0A1A6803.CR3"), "0A1A6803-fused")
+    var fewer = setup
+    fewer.brackets[0].photos.removeLast()
+    equal(fewer.output?.lastPathComponent, "a1-2.exr")
+    fewer.outputChosen = true
+    fewer.brackets[0].photos.removeLast()
+    equal(fewer.output?.lastPathComponent, "a1-2.exr")
+    equal(name("short.dng", "long.dng"), "long-short")
+    equal(name("a_1.dng", "b_2.dng"), "a_1-b_2")
     equal(setup.problem, nil)
     let out = URL(filePath: "/x/o.exr")
     equal(setup.arguments(output: out, force: false), ["-o", "/x/o.exr", "--aux"] + photos.map(\.path))
