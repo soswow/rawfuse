@@ -14,7 +14,7 @@ what is not done.
    the R6 and the Gear 360 under a light whose spectrum and lux are measured, and record the
    luminance constant of each camera.
 
-2. **Try two blocked brackets with the blocker moved in between.** A streak of glare that lies
+3. **Try two blocked brackets with the blocker moved in between.** A streak of glare that lies
    only behind the blocker cannot be measured from the open bracket, and still leaves faint
    colour there (veranda set). Needs a new capture.
 
