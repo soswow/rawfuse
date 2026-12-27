@@ -265,7 +265,7 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
         std::ifstream file(path);
         if (!file) throw std::runtime_error("could not open manifest");
         const auto root = Json::parse(file);
-        validateKeys(root, {"groups"});
+        validateKeys(root, {"groups", "chart", "settings", "result"});  // The Mac app keeps all but the groups for itself
         const auto& entries = root.at("groups");
         if (!entries.is_array() || entries.empty() || entries.size() >= mixedSource)
             throw std::runtime_error("groups must be a nonempty array of up to 65534 input groups");
@@ -488,6 +488,82 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             groupResult.match = match;
         }
 
+        // The group's site at the composite's level: attenuation undone, offset removed.
+        auto matched = [&](int y, int x, size_t channel, float& uncorrected, bool& uncertain) {
+            auto site = contribution.sites[layout.index(y, x) * channels + channel];
+            const int rank = quality(site);
+            const int colour = colourOf(y, x, channel);
+            if (attenuated) {
+                const double factor = gain[colour];
+                site.signal = float(site.signal * factor);
+                site.variance = float(site.variance * factor * factor);
+                if (!std::isfinite(site.signal) || !std::isfinite(site.variance))
+                    throw std::runtime_error(group.name + ": attenuation correction overflows float32");
+                site.flags |= fromND;
+            }
+            uncorrected = site.signal;
+            if (field && rank > 1) {
+                // The group's mean of each colour here: the pixel itself, or in the
+                // mosaic the 3 × 3 sites around it.
+                RGB local{}, count{};
+                const int reach = channels == 1 ? 1 : 0;
+                for (int yy = std::max(0, y - reach); yy <= std::min(layout.height - 1, y + reach); ++yy)
+                    for (int xx = std::max(0, x - reach); xx <= std::min(layout.width - 1, x + reach); ++xx)
+                        for (size_t k = 0; k < channels; ++k) {
+                            const auto& near = contribution.sites[layout.index(yy, xx) * channels + k];
+                            if (quality(near) < 2) continue;
+                            const int c = colourOf(yy, xx, k);
+                            local[c] += near.signal * (attenuated ? gain[c] : 1);
+                            ++count[c];
+                        }
+                for (int c = 0; c < 3; ++c) if (count[c] > 0) local[c] /= count[c];
+                site.signal = float(field->unchange(
+                    field->correct(site.signal, y, x, colour, local, uncertain), y, x, colour));
+            } else if (field) {
+                // A clipping bound only says "at least this": subtract, down to zero.
+                const double offset = field->grid.at(field->value[colour], y, x);
+                site.signal = float(offset > 0 ? std::max(0.0, site.signal - offset) : site.signal - offset);
+            }
+            return site;
+        };
+        // A measurement well below an earlier clipping bound contradicts it: the scene,
+        // glare, masks or attenuation differ.
+        auto contradicts = [](const Site& site, const Site& bound) { return site.signal < 0.9f * bound.signal; };
+
+        // A filling group and the earlier ones may disagree about a clipped spot, and by
+        // colour: green is brighter than red there, so it clips first and is confirmed or
+        // contradicted on its own. Decided site by site, the colours would come from
+        // different groups, and a cloud that has moved on would turn green or pink. The
+        // clipped sites around a site decide for all of them instead: if the group
+        // confirms any, it supplies them all; if it only contradicts, all stay as they are.
+        enum : uint8_t { undecided, keeps, supplies };
+        Mask verdict;
+        if (g) {
+            verdict.assign(layout.size(), undecided);
+            parallelRows(layout.height, o.threads, [&](int y) {
+                for (int x = 0; x < layout.width; ++x) {
+                    const size_t i = layout.index(y, x);
+                    if ((!selection.empty() && !selection[i]) || replacesAt(i)) continue;
+                    for (size_t channel = 0; channel < channels; ++channel) {
+                        const size_t j = i * channels + channel;
+                        if (quality(result.mosaic.sites[j]) != 1 || quality(contribution.sites[j]) < 1) continue;
+                        float uncorrected = 0;
+                        bool uncertain = false;
+                        const auto site = matched(y, x, channel, uncorrected, uncertain);
+                        verdict[i] = std::max<uint8_t>(verdict[i], contradicts(site, result.mosaic.sites[j]) ? keeps : supplies);
+                    }
+                }
+            });
+        }
+        const int around = std::max(1, o.clipDilate);  // At least 3 × 3 sites, which hold every colour
+        auto verdictAt = [&](int y, int x) {
+            uint8_t result = undecided;
+            for (int v = std::max(0, y - around); v <= std::min(layout.height - 1, y + around); ++v)
+                for (int u = std::max(0, x - around); u <= std::min(layout.width - 1, x + around); ++u)
+                    result = std::max<uint8_t>(result, verdict[layout.index(v, u)]);
+            return result;
+        };
+
         struct RowMatch {
             size_t corrected = 0, unresolved = 0, uncertain = 0;
             std::array<std::vector<float>, 3> offset, share;
@@ -510,47 +586,20 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                     current = site;
                     continue;
                 }
+                if (held == 2 && !replaces && verdictAt(y, x) == keeps) {
+                    current.flags |= inconsistent;
+                    continue;
+                }
                 const int colour = colourOf(y, x, channel);
-                if (attenuated) {
-                    const double factor = gain[colour];
-                    site.signal = float(site.signal * factor);
-                    site.variance = float(site.variance * factor * factor);
-                    if (!std::isfinite(site.signal) || !std::isfinite(site.variance))
-                        throw std::runtime_error(group.name + ": attenuation correction overflows float32");
-                    site.flags |= fromND;
-                }
-                const float uncorrected = site.signal;
                 bool uncertain = false;
-                if (field && rank > 1) {
-                    // The group's mean of each colour here: the pixel itself, or in the
-                    // mosaic the 3 × 3 sites around it.
-                    RGB local{}, count{};
-                    const int reach = channels == 1 ? 1 : 0;
-                    for (int yy = std::max(0, y - reach); yy <= std::min(layout.height - 1, y + reach); ++yy)
-                        for (int xx = std::max(0, x - reach); xx <= std::min(layout.width - 1, x + reach); ++xx)
-                            for (size_t k = 0; k < channels; ++k) {
-                                const auto& near = contribution.sites[layout.index(yy, xx) * channels + k];
-                                if (quality(near) < 2) continue;
-                                const int c = colourOf(yy, xx, k);
-                                local[c] += near.signal * (attenuated ? gain[c] : 1);
-                                ++count[c];
-                            }
-                    for (int c = 0; c < 3; ++c) if (count[c] > 0) local[c] /= count[c];
-                    site.signal = float(field->unchange(
-                        field->correct(site.signal, y, x, colour, local, uncertain), y, x, colour));
-                } else if (field) {
-                    // A clipping bound only says "at least this": subtract, down to zero.
-                    const double offset = field->grid.at(field->value[colour], y, x);
-                    site.signal = float(offset > 0 ? std::max(0.0, site.signal - offset) : site.signal - offset);
-                }
+                float uncorrected = 0;
+                site = matched(y, x, channel, uncorrected, uncertain);
                 const double offset = double(uncorrected) - site.signal;
                 // Between two clipping bounds, keep the more informative (higher) one.
                 if (rank == 1 && held == 1 && site.signal <= current.signal) continue;
-                // A measurement well below an earlier clipping bound contradicts it: the
-                // scene, glare, masks or attenuation differ. A contribution mask asks for
-                // this group regardless; a filling group keeps the bound.
-                if (rank > 1 && held == 1 && site.signal < 0.9f * current.signal) {
-                    if (!replaces) {
+                // A contribution mask asks for this group even where it contradicts a bound.
+                if (rank > 1 && held == 1 && contradicts(site, current)) {
+                    if (!replaces && verdictAt(y, x) == keeps) {
                         current.flags |= inconsistent;
                         continue;
                     }

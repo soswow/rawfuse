@@ -417,6 +417,10 @@ class ReviewTests(ReviewBase):
         manifest.write_text(json.dumps({"groups": [
             {"name": "base", "frames": [base.name]}, {"name": "nd", "frames": [nd.name], "ev": 2}]}))
         report, rgb = self.fuse("fill", "--groups", manifest, "--aux")
+        # What the Mac app keeps there changes nothing.
+        kept = json.loads(manifest.read_text()) | {"settings": {"white": "custom:9,1,9"}, "chart": {"type": "classic"}, "result": {"file": "x.exr"}}
+        (self.folder / "app.groups.json").write_text(json.dumps(kept))
+        self.assertEqual(self.fuse("kept", "--groups", self.folder / "app.groups.json", "--aux")[1]["R"], rgb["R"])
         row = 40 * SIZE
         close(rgb["G"][row + 20], 1.2)  # The clipped base is filled from the filtered group.
         close(rgb["G"][row + 100], 0.2)  # Clean base sites are kept.
@@ -429,6 +433,57 @@ class ReviewTests(ReviewBase):
         self.assertEqual(rgb["flags"][row + 20] & (1 | 32), 1 | 32)
         self.assertEqual(rgb["source"][row + 20], 1)
         self.assertGreater(report["merge"]["inconsistent_fraction"], 0.4)
+
+    def test_a_contradicted_clip_keeps_the_readings_beside_it(self):
+        # A white cloud clips green only; red and blue beside the clipped sites are
+        # readings of the same cloud. By the filtered bracket it has moved on. Green
+        # keeps its bound, so red and blue must stay too: mixed, they give a green spot.
+        base, nd = self.folder / "base.dng", self.folder / "nd.dng"
+        cloud = (0.5, 1, 0.7)
+        dng(base, (1, 10), lambda y, x, c: cloud[c] if x < 64 else 0.2)
+        manifest = self.folder / "groups.json"
+        manifest.write_text(json.dumps({"groups": [
+            {"name": "base", "frames": [base.name]},
+            {"name": "nd", "frames": [nd.name], "ev": 2, "match": "none"}]}))
+        i = 40 * SIZE + 20
+        for demosaic in ("bilinear", "splat"):
+            with self.subTest(demosaic=demosaic):
+                dng(nd, (1, 10), lambda y, x, c: 0.05 * cloud[c])
+                _, rgb = self.fuse("moved-" + demosaic, "--groups", manifest, "--aux", "--force", "--wb", "custom:1,1,1",
+                                   "--highlights", "bound", "--clip-dilate", "1", "--demosaic", demosaic)
+                close(rgb["R"][i], 0.5, 0.01)
+                close(rgb["B"][i], 0.7, 0.01)
+                self.assertEqual(rgb["source"][i], 1)
+                self.assertEqual(rgb["flags"][i] & (2 | 32), 32)
+
+                # Where the filtered bracket confirms the clipping, it supplies all three.
+                dng(nd, (1, 10), lambda y, x, c: 0.3 * cloud[c])
+                _, rgb = self.fuse("still-" + demosaic, "--groups", manifest, "--aux", "--force", "--wb", "custom:1,1,1",
+                                   "--highlights", "bound", "--clip-dilate", "1", "--demosaic", demosaic)
+                for c, value in zip("RGB", cloud):
+                    close(rgb[c][i], 1.2 * value, 0.01)
+                self.assertEqual(rgb["source"][i], 2)
+
+    def test_a_group_that_confirms_one_clipped_colour_supplies_all(self):
+        # All colours clip, but the filtered bracket reaches the bound in green only.
+        # Keeping red's and blue's bounds beside green's measurement gives a pink spot.
+        base, nd = self.folder / "base.dng", self.folder / "nd.dng"
+        dng(base, (1, 10), lambda y, x, c: 1 if x < 64 else 0.2)
+        light = (0.1, 0.3, 0.12)
+        dng(nd, (1, 10), lambda y, x, c: light[c])
+        manifest = self.folder / "groups.json"
+        manifest.write_text(json.dumps({"groups": [
+            {"name": "base", "frames": [base.name]},
+            {"name": "nd", "frames": [nd.name], "ev": 2, "match": "none"}]}))
+        i = 40 * SIZE + 20
+        for demosaic in ("bilinear", "splat"):
+            with self.subTest(demosaic=demosaic):
+                _, rgb = self.fuse("partly-" + demosaic, "--groups", manifest, "--aux", "--force",
+                                   "--wb", "custom:1,1,1", "--demosaic", demosaic)
+                for c, value in zip("RGB", light):
+                    close(rgb[c][i], 4 * value, 0.01)
+                self.assertEqual(rgb["source"][i], 2)
+                self.assertEqual(rgb["flags"][i] & (1 | 2 | 32), 2 | 32)  # Contradicts red's and blue's bounds
 
     def stick_brackets(self):
         # A blocked bracket whose blocker (a stick, columns 56-71) is excluded, and an
