@@ -92,7 +92,7 @@ func testCommand() throws {
     try Data("{}".utf8).write(to: file)
     do { try again.load(file); check(false, "a report is no manifest") } catch { equal(again.brackets.count, 2) }
 
-    // Brackets shot in a row repeat their exposures.
+    // The exposures start over in each bracket shot in a row.
     let six = (0..<6).map { URL(filePath: "/p/\($0).dng") }
     func parts(_ times: [Double?]) -> [Int] { FuseSetup.brackets(in: six, times.map { $0.map { Exposure(time: $0, aperture: 2.2, iso: 100) } }).map(\.count) }
     equal(parts([1, 2, 4, 1, 2, 4]), [3, 3])
@@ -100,6 +100,9 @@ func testCommand() throws {
     equal(parts([1, 2, 3, 4, 5, 6]), [6])
     equal(parts([1, 1, 2, 2, 4, 4]), [6])
     equal(parts([1, 2, 4, 1, nil, 4]), [6])
+    equal(parts([1, 3, 9, 2, 6, 12]), [3, 3])  // Other times in each
+    equal(parts([8, 4, 2, 9, 5, 3]), [3, 3])
+    equal(parts([2, 1, 4, 2, 1, 4]), [3, 3])   // 0 − +
     var shot = FuseSetup()
     shot.add(six)
     shot.split(shot.brackets[0].id, into: [Array(six[0..<3]), Array(six[3...])])
@@ -218,6 +221,51 @@ func testStopping() async throws {
     check(status != 0 && Date.now.timeIntervalSince(start) < 5, "a program can be stopped")
 }
 
+/// Fuses of several windows run one after another, and one that is stopped gives up its place.
+@MainActor func testTurns() async {
+    let turns = Turns(), tools = (0..<4).map { _ in Tool() }
+    var running = 0, log: [Int] = []
+    let tasks = tools.enumerated().map { index, tool in
+        Task { @MainActor in
+            let result: Int? = await turns.run(tool) {
+                running += 1
+                equal(running, 1)
+                try? await Task.sleep(for: .milliseconds(30))
+                running -= 1
+                log.append(index)
+                return index
+            }
+            equal(result, index == 2 ? nil : index)
+        }
+    }
+    try? await Task.sleep(for: .milliseconds(10))
+    turns.leave(tools[2])
+    for task in tasks { await task.value }
+    equal(log, [0, 1, 3])
+    let again: Bool? = await turns.run(Tool()) { true }
+    equal(again, true)
+    let stopped = Tool()
+    stopped.stop()
+    let status = try? await stopped.run(URL(filePath: "/usr/bin/true"), []) { _ in }
+    check(status != nil && status != 0, "a program stopped before it starts does not run")
+}
+
+/// What several windows must not mix up.
+func testStacks() throws {
+    let loose = [URL(filePath: "/a/1.cr3"), URL(filePath: "/a/2.CR3")], other = [URL(filePath: "/b"), URL(filePath: "/c/x.exr")]
+    equal(FuseSetup.stacks(in: [other[0]] + loose + [other[1]]), [loose, [other[0]], [other[1]]])
+    equal(FuseSetup.stacks(in: []), [])
+    var first = FuseSetup(), second = FuseSetup()
+    first.add(photos)
+    FuseSetup.reserved.insert(first.output!.path)
+    second.add(photos)
+    equal(second.output, folder.appending(path: "bracket/a1-10-2.exr"))
+    equal(first.recipe, second.recipe)
+    FuseSetup.reserved = []
+    second.align = .apply
+    check(first.recipe != second.recipe, "other settings make another image")
+}
+
 /// What reaches the screen must be the file's colours, through the published matrices.
 func testRendering(_ image: LoadedImage) throws {
     let renderer = try Renderer()
@@ -271,7 +319,9 @@ func testRendering(_ image: LoadedImage) throws {
 do {
     try testCommand()
     try testMask()
+    try testStacks()
     try await testStopping()
+    await testTurns()
     try testRendering(await testFuseAndExplain())
 } catch { failures += 1; print("error: \(error.localizedDescription)") }
 print(failures == 0 ? "all passed" : "\(failures) failed")

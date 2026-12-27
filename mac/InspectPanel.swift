@@ -38,7 +38,7 @@ struct InspectPanel: View {
             HStack {
                 Button("Explain This Pixel") { model.explain() }.disabled(model.explaining)
                 if model.explaining { ProgressView().controlSize(.small) }
-                Text(model.explaining ? "Repeating the fuse…" : "Repeats the fuse, a few seconds").foregroundStyle(.secondary)
+                Text(model.explaining ? "Repeating the fuse, after any other…" : "Repeats the fuse, a few seconds").foregroundStyle(.secondary)
             }
         } else { Text("Pixels can be explained when the report of the fuse lies beside the image.").foregroundStyle(.secondary) }
     }

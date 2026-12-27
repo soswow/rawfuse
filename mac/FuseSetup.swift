@@ -28,6 +28,8 @@ enum MaskRole: String, CaseIterable, Identifiable {
 /// What tells the photos of one bracket apart.
 struct Exposure: Hashable {
     var time: Double, aperture: Double?, iso: Double?
+    /// How bright the photo gets.
+    var amount: Double { time * (iso ?? 100) / pow(aperture ?? 1, 2) }
 }
 
 struct Bracket: Identifiable, Equatable {
@@ -92,6 +94,9 @@ struct FuseSetup: Equatable {
         brackets[index].photos += photos.filter { !known.contains($0) }
     }
 
+    /// Results that started fuses have yet to write, in any window.
+    static var reserved = Set<String>()
+
     /// Names the result after its photos, beside the first of them, unless the user chose a
     /// place. A name in use gets a number, so that no earlier result is replaced.
     mutating func nameResult() {
@@ -99,7 +104,7 @@ struct FuseSetup: Equatable {
         guard let first = brackets.flatMap(\.photos).first else { output = nil; return }
         let folder = first.deletingLastPathComponent(), name = Self.resultName(for: brackets.flatMap(\.photos))
         output = (1...).lazy.map { folder.appending(path: name + ($0 == 1 ? "" : "-\($0)") + ".exr") }
-            .first { url in !Self.written(to: url).contains { FileManager.default.fileExists(atPath: $0.path) } }
+            .first { url in !Self.reserved.contains(url.path) && !Self.written(to: url).contains { FileManager.default.fileExists(atPath: $0.path) } }
     }
 
     /// "0A1A6803-6809" for 0A1A6803.CR3 to 0A1A6809.CR3.
@@ -141,9 +146,20 @@ struct FuseSetup: Equatable {
         brackets.swapAt(i, i - 1)
     }
 
-    /// Several brackets shot in a row repeat their exposures. Returns the brackets that
-    /// photos in shooting order seem to hold, or one when there is no such pattern.
+    /// Returns the brackets that photos in shooting order seem to hold, or one when there
+    /// is no such pattern. Brackets shot in a row run from dark to bright, or back, again
+    /// and again. In another order, such as 0 − +, they repeat their exposures.
     static func brackets(in photos: [URL], _ exposures: [Exposure?]) -> [[URL]] {
+        let amounts = exposures.compactMap { $0?.amount }
+        guard amounts.count == photos.count else { return [photos] }
+        for direction in [1.0, -1] {
+            var runs: [[URL]] = []
+            for i in photos.indices {
+                if i == 0 || (amounts[i] - amounts[i - 1]) * direction <= 0 { runs.append([]) }
+                runs[runs.count - 1].append(photos[i])
+            }
+            if runs.allSatisfy({ $0.count > 2 }) { return runs }
+        }
         var parts: [[URL]] = [], seen = Set<Exposure>()
         for (photo, exposure) in zip(photos, exposures) {
             guard let exposure else { return [photos] }
@@ -291,6 +307,12 @@ struct FuseSetup: Equatable {
         return groups + ["-o", output.path] + (force ? ["--force"] : []) + options + source
     }
 
+    /// Changes when the same photos would be fused in another way, whatever the result is called.
+    var recipe: [String] {
+        let nowhere = URL(filePath: "/")
+        return arguments(output: nowhere, force: false) + [manifest.map { String(decoding: $0, as: UTF8.self) } ?? ""]
+    }
+
     var commandLine: String {
         guard photoCount > 0, let output else { return "" }
         return (["rawfuse"] + arguments(output: output, force: false)).map(Self.quoted).joined(separator: " ")
@@ -298,6 +320,13 @@ struct FuseSetup: Equatable {
 
     static func quoted(_ word: String) -> String {
         word.wholeMatch(of: #/[\w./:,=+\-]+/#) != nil ? word : "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// Files opened together, one list for each window: loose photos are one stack, each
+    /// folder is another, and so is every other file.
+    static func stacks(in urls: [URL]) -> [[URL]] {
+        let loose = urls.filter(isRaw)
+        return (loose.isEmpty ? [] : [loose]) + urls.filter { !isRaw($0) }.map { [$0] }
     }
 
     /// The raw files among dropped or chosen files and folders, by name.

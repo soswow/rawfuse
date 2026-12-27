@@ -23,7 +23,7 @@ if(CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 string(REGEX MATCH "^[0-9]+" RAWFUSE_MACOS "${RAWFUSE_MACOS}")
 
-add_executable(Rawfuse MACOSX_BUNDLE ${core} App.swift AppModel.swift Canvas.swift ContentView.swift
+add_executable(Rawfuse MACOSX_BUNDLE ${core} App.swift Stacks.swift AppModel.swift Canvas.swift ContentView.swift
     FusePanel.swift InspectPanel.swift MaskPanel.swift ColourPanel.swift)
 target_compile_options(Rawfuse PRIVATE -parse-as-library)
 rawfuse_swift(Rawfuse)

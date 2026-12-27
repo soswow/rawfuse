@@ -54,20 +54,23 @@ struct ColourSetup {
 
 /// A running or finished fuse.
 @Observable final class Job {
-    enum State: Equatable { case running, stopping, cancelled, failed, done }
+    enum State: Equatable { case waiting, running, stopping, cancelled, failed, done }
     let output: URL
     let isPreview: Bool
-    var state = State.running
+    var state: State
     var lines: [String] = []
     @ObservationIgnored let tool = Tool()
 
     init(output: URL, isPreview: Bool) {
         self.output = output
         self.isPreview = isPreview
+        state = isPreview ? .running : .waiting
     }
-    var isActive: Bool { state == .running || state == .stopping }
+    var isActive: Bool { [.waiting, .running, .stopping].contains(state) }
+    var canStop: Bool { state == .waiting || state == .running }
 }
 
+/// One window: a stack of photos, the image shown and what is done with it.
 @MainActor @Observable final class AppModel {
     var panel = Panel.fuse
     var fuse = FuseSetup()
@@ -86,14 +89,19 @@ struct ColourSetup {
     var brush = Brush()
     var colour = ColourSetup()
 
+    @ObservationIgnored weak var window: NSWindow?
+    @ObservationIgnored var closeGuard: CloseGuard?  // A window does not keep its delegate
     @ObservationIgnored weak var canvas: CanvasView?
     @ObservationIgnored let renderer = Result { try Renderer() }
     @ObservationIgnored private var replaceAllowed: URL?  // Confirmed in the save dialog
     @ObservationIgnored private var previews = 0
     var lookedAt: Bracket.ID?  // The bracket of the photo last looked at, likely the one to mask
     @ObservationIgnored private var waiting: URL?  // To open once the current image is open
+    private var fused: [String]?  // The recipe of the last finished fuse
+    @ObservationIgnored private var helpers: [Tool] = []  // Other running programs
+    @ObservationIgnored private var isClosed = false
     @ObservationIgnored let scratch: URL = {
-        let url = FileManager.default.temporaryDirectory.appending(path: "rawfuse-app-\(ProcessInfo.processInfo.processIdentifier)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "rawfuse-app-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
@@ -101,6 +109,25 @@ struct ColourSetup {
     /// Shows the error of a failed action.
     func attempt(_ action: () throws -> Void) {
         do { try action() } catch { self.error = error.localizedDescription }
+    }
+
+    /// Nothing was put into this window yet.
+    var isEmpty: Bool { image == nil && opening == nil && fuse.photoCount == 0 && job?.isActive != true }
+
+    private var showsPreview: Bool { image?.url.path.hasPrefix(scratch.path) == true }
+
+    var title: String {
+        if let job, job.isActive, !job.isPreview {
+            return (job.state == .waiting ? "Waiting: " : "Fusing ") + job.output.deletingPathExtension().lastPathComponent
+        }
+        if let image, !showsPreview { return image.url.lastPathComponent }
+        return fuse.photoCount == 0 ? "Rawfuse" : fuse.output?.deletingPathExtension().lastPathComponent ?? "Rawfuse"
+    }
+
+    var subtitle: String {
+        guard let image else { return "" }
+        let name = showsPreview ? image.url.deletingPathExtension().lastPathComponent.split(separator: " ").dropLast().joined(separator: " ") + ", " : ""
+        return name + "\(image.width) × \(image.height)"
     }
 
     // MARK: Files
@@ -177,6 +204,7 @@ struct ColourSetup {
     private func types(_ extensions: [String]) -> [UTType] { extensions.compactMap { UTType(filenameExtension: $0) } }
 
     func confirm(_ question: String, _ detail: String, _ action: String) -> Bool {
+        window?.makeKeyAndOrderFront(nil)  // The question is about this window
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText = detail
@@ -189,6 +217,7 @@ struct ColourSetup {
     // MARK: Image
 
     func open(_ url: URL, then next: Panel? = .inspect) {
+        guard !isClosed else { return }
         guard opening == nil else { waiting = url; return }
         opening = url.lastPathComponent
         Task {
@@ -199,6 +228,7 @@ struct ColourSetup {
             do {
                 let renderer = try renderer.get()
                 let loaded = try await Task.detached(priority: .userInitiated) { try LoadedImage(url: url) }.value
+                guard !isClosed else { return }
                 let sameSize = loaded.width == image?.width && loaded.height == image?.height
                 if let mask, !sameSize {
                     if !mask.isSaved && !confirm("Discard the unsaved mask?", "\(url.lastPathComponent) has another size, so the mask does not fit it.", "Discard") { return }
@@ -229,22 +259,34 @@ struct ColourSetup {
     func explain() {
         guard let image, let pixel, !explaining else { return }
         explaining = true
+        let tool = helper()
         Task {
-            defer { explaining = false }
+            defer { explaining = false; helpers.removeAll { $0 === tool } }
             do {
-                let result = try await Explanation.run(image, row: pixel.row, col: pixel.col, scratch: scratch)
+                guard let result = try await Turns.shared.run(tool, { try await Explanation.run(image, row: pixel.row, col: pixel.col, scratch: scratch, tool: tool) }) else { return }
                 if self.pixel == pixel && self.image === image { explanation = result }
             } catch { self.error = error.localizedDescription }
         }
     }
 
+    private func helper() -> Tool {
+        helpers.append(Tool())
+        return helpers[helpers.count - 1]
+    }
+
     // MARK: Fusing
 
     var canFuse: Bool { fuse.problem == nil && job?.isActive != true }
+    /// The photos and settings are not the ones last fused.
+    var needsFuse: Bool { canFuse && fused != fuse.recipe }
 
     func startFuse() {
         fuse.nameResult()  // Another program may have taken the name since
         guard canFuse, let output = fuse.output else { return }
+        guard !FuseSetup.reserved.contains(output.path) else {
+            error = "Another window is making \(output.lastPathComponent). Choose another name, or wait until it is done."
+            return
+        }
         let existing = fuse.existing, asked = replaceAllowed == output
         if !existing.isEmpty && !asked {
             let names = existing.map(\.lastPathComponent).formatted(.list(type: .and))
@@ -253,42 +295,54 @@ struct ColourSetup {
         replaceAllowed = nil
         attempt {
             if let manifest = fuse.manifest { try manifest.write(to: fuse.manifestURL(for: output), options: .atomic) }
-            start(fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output, isPreview: false))
+            FuseSetup.reserved.insert(output.path)
+            start(fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output, isPreview: false), recipe: fuse.recipe)
         }
     }
 
     /// A raw photo is shown through a quick fuse of that one frame.
     func preview(_ photo: URL) {
         lookedAt = fuse.brackets.first { $0.photos.contains(photo) }?.id
-        guard job?.isActive != true else { error = "Wait for the running fuse to finish."; return }
+        guard job?.isActive != true else { error = "Wait for this window’s fuse to finish."; return }
         previews += 1
         let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr")
         start(["-o", output.path, "--aux", photo.path], Job(output: output, isPreview: true))
     }
 
-    private func start(_ arguments: [String], _ job: Job) {
+    private func start(_ arguments: [String], _ job: Job, recipe: [String]? = nil) {
         self.job = job
+        func run() async throws -> Int32 {
+            if job.state == .waiting { job.state = .running }
+            return try await job.tool.run(Tool.rawfuse, arguments, in: job.output.deletingLastPathComponent()) { line in
+                let text = line.hasPrefix("rawfuse: ") ? String(line.dropFirst(9)) : line
+                Task { @MainActor in job.lines.append(text) }
+            }
+        }
         Task {
             do {
-                let status = try await job.tool.run(Tool.rawfuse, arguments, in: job.output.deletingLastPathComponent()) { line in
-                    let text = line.hasPrefix("rawfuse: ") ? String(line.dropFirst(9)) : line
-                    Task { @MainActor in job.lines.append(text) }
-                }
+                // One photo is quick, so looking at it does not wait for other windows.
+                let status = job.isPreview ? try await run() : try await Turns.shared.run(job.tool, run)
                 job.state = status == 0 ? .done : job.state == .stopping ? .cancelled : .failed
             } catch {
                 job.lines.append(error.localizedDescription)
                 job.state = .failed
             }
-            if !job.isPreview { fuse.nameResult() }  // Where the next result goes
+            if !job.isPreview {
+                FuseSetup.reserved.remove(job.output.path)
+                if job.state == .done { fused = recipe }
+                fuse.nameResult()  // Where the next result goes
+            }
+            guard !isClosed else { return }
             if job.state == .done { open(job.output) } else if job.state == .failed && job.isPreview { error = job.lines.last }
             if !job.isPreview && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
     }
 
     func cancel() {
-        guard let job, job.state == .running else { return }
+        guard let job, job.canStop else { return }
         job.state = .stopping
         job.tool.stop()
+        Turns.shared.leave(job.tool)
     }
 
     // MARK: Masks
@@ -378,10 +432,11 @@ struct ColourSetup {
         }
         add("lux", colour.lux.trimmingCharacters(in: .whitespaces))
         colour.measuring = true
+        let tool = helper()
         Task {
-            defer { colour.measuring = false }
+            defer { colour.measuring = false; helpers.removeAll { $0 === tool } }
             do {
-                let log = Lines(), status = try await Tool().run(python, arguments) { log.add($0) }
+                let log = Lines(), status = try await tool.run(python, arguments) { log.add($0) }
                 guard status == 0 else { throw Failure(log.all.last { !$0.isEmpty } ?? "The colour check failed.") }
                 let measured = try Report.decoder.decode(ColourResult.self, from: Data(contentsOf: result))
                 if self.image === image { colour.result = measured }
@@ -389,15 +444,20 @@ struct ColourSetup {
         }
     }
 
-    // MARK: Quitting
+    // MARK: Closing
 
-    var mayQuit: Bool {
-        if job?.isActive == true && job?.isPreview == false && !confirm("Stop the running fuse?", "Nothing is saved until it finishes.", "Stop and Quit") { return false }
-        return mask?.isSaved ?? true || confirm("Quit without saving the mask?", "Its changes will be lost.", "Quit")
-    }
+    /// A fuse for the user is running or waiting.
+    var isFusing: Bool { job?.isActive == true && job?.isPreview == false }
+    var hasUnsavedMask: Bool { mask?.isSaved == false }
 
-    func cleanUp() {
-        job?.tool.stop()
+    /// Ends what the closed window still does and lets go of its memory.
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        cancel()
+        for tool in helpers { tool.stop(); Turns.shared.leave(tool) }
+        (image, mask, explanation) = (nil, nil, nil)
+        if case .success(let renderer) = renderer { try? renderer.setImage(nil) }
         try? FileManager.default.removeItem(at: scratch)
     }
 }

@@ -79,9 +79,11 @@ open build-mac/Rawfuse.app
 2. Check where the result is saved. It starts beside the photos and is named after them, such as `0A1A6803-6809.exr` with its report `0A1A6803-6809.json`. Fusing the same photos again adds `-2`, so no earlier result is replaced.
 3. Press **Fuse**. The finished EXR opens in *Inspect*.
 
+**Several stacks at once.** Each window holds one stack, and windows can be tabs: *File > New Window* (⌘N) and *New Tab* (⌘T). Folders dropped on the app's Dock icon open in a window each. If one folder holds several brackets of different views, *Open as … Tabs* gives each its own tab. *Fuse > Fuse All Windows* (⌥⌘R) starts every stack that is not fused yet. Fuses take turns, because one alone uses the whole processor and about 2 GB; the tab titles show which is running. Each open image takes about 1 GB.
+
 For a hand-held bracket, set *Camera* to *Hand-held*. *The same on the command line* shows the command the app runs; the results are identical because the app carries the `rawfuse` program and starts it.
 
-For photos through a dark filter, or with the sun blocked, drop all the brackets together and press *Split into Brackets*, or press *Add Another Bracket* and drop them in its box. Then:
+For photos through a dark filter, or with the sun blocked, drop all the brackets together and press *Split into … Brackets*, or press *Add Another Bracket* and drop them in its box. Then:
 
 1. Put the bracket that should supply most of the image first (the arrow moves one up). With the sun blocked in one bracket, that is the one.
 2. Set the filtered bracket's *Difference* to *Dark filter, measure it*. With several unfiltered brackets, *Compare with* the one that also sees the sun.

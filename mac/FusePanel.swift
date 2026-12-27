@@ -54,6 +54,7 @@ private struct FuseBar: View {
             if let job = model.job {
                 HStack {
                     switch job.state {
+                    case .waiting: ProgressView().controlSize(.small); Text("Waiting for another fuse to finish…")
                     case .running: ProgressView().controlSize(.small); Text(job.isPreview ? "Preparing the photo…" : "Fusing…")
                     case .stopping: ProgressView().controlSize(.small); Text("Stopping…")
                     case .cancelled: Label("Stopped", systemImage: "stop.circle")
@@ -78,7 +79,7 @@ private struct FuseBar: View {
                     Text(count == 0 ? "Fuse" : "Fuse \(count) Photo\(count == 1 ? "" : "s")").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canFuse)
-                if model.job?.isActive == true { Button("Stop") { model.cancel() }.controlSize(.large).disabled(model.job?.state != .running) }
+                if model.job?.isActive == true { Button("Stop") { model.cancel() }.controlSize(.large).disabled(model.job?.canStop != true) }
             }
             if model.job?.isActive != true, let problem = model.fuse.problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
         }
@@ -117,8 +118,17 @@ private struct BracketBox: View {
             }
             if parts.count > 1 && Set(parts.joined()) == Set(bracket.photos) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label("The exposures repeat, so these look like \(parts.count) brackets. Fused as one, whatever changed between them is lost.", systemImage: "square.stack.3d.up").font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Button("Split into \(parts.count) Brackets") { model.fuse.split(bracket.id, into: parts) }
+                    Label("The exposures start over, so these look like \(parts.count) brackets. Fused as one, whatever changed between them is lost.", systemImage: "square.stack.3d.up").font(.callout).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Split into \(parts.count) Brackets") { model.fuse.split(bracket.id, into: parts) }
+                            .help("For brackets of the same view, through a dark filter or with the sun blocked. They are fused into one image.")
+                        if !several {
+                            Button("Open as \(parts.count) Tabs") {
+                                bracket.photos = parts[0]
+                                Stacks.shared.open(Array(parts.dropFirst()), besides: model)
+                            }.help("For different views. Each bracket gets its own tab and its own image.")
+                        }
+                    }
                 }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.15), in: .rect(cornerRadius: 8))
             }
             if bracket.photos.isEmpty {

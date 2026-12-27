@@ -47,8 +47,8 @@ struct ContentView: View {
                 Button("Open Image…", systemImage: "folder") { model.chooseImage() }.help("Open a fused EXR, or look at one raw photo")
             }
         }
-        .navigationTitle(model.image?.url.lastPathComponent ?? "Rawfuse")
-        .navigationSubtitle(model.image.map { image in String("\(image.width) × \(image.height)") } ?? String())
+        .navigationTitle(model.title)
+        .navigationSubtitle(model.subtitle)
         .alert("Something went wrong", isPresented: Binding { model.error != nil } set: { if !$0 { model.error = nil } }) {} message: { Text(model.error ?? "") }
         .onChange(of: model.panel) { model.canvas?.redraw() }
     }

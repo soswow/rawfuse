@@ -16,6 +16,7 @@ struct Canvas: NSViewRepresentable {
         _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.result?.patches.count, model.brush)
         view.redraw()
         view.window?.invalidateCursorRects(for: view)
+        view.window?.isDocumentEdited = model.hasUnsavedMask
     }
 }
 
@@ -59,6 +60,11 @@ struct Canvas: NSViewRepresentable {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { Stacks.shared.attach(model, to: window) }
+    }
 
     // MARK: Drawing
 
