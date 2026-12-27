@@ -288,17 +288,18 @@ def white_balance(report, measured, reference, neutral):
     try:
         matrix = np.array(report["matrix"]["values"], float).reshape(3, 3)
         used = np.array(report["white_balance"]["multipliers"], float).reshape(3)
-        camera = measured[neutral] @ np.linalg.inv(matrix).T / used
+        inverse = np.linalg.inv(matrix).T
+        camera = measured[neutral] @ inverse / used
+        wanted = reference[neutral] @ np.linalg.inv(AP0_TO_XYZ).T @ inverse  # The greys are not exactly neutral
     except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
         return None
-    wanted = reference[neutral] @ np.linalg.inv(AP0_TO_XYZ).T
     result = (wanted / camera).mean(0)
     return result / result[1] if np.all(np.isfinite(result)) and np.all(result > 0) else None
 
 
 def better_match(image, corners, chart, mean):
-    """Describes a published chart, or another order of the corners, that fits the image far
-    better than what was asked for, if there is one."""
+    """A published chart, or another order of the corners, that fits the image far better than
+    what was asked for: its key, the corners and a description. None if there is none."""
     best = None
     for key, (name, _, grid) in CHARTS.items():
         reference = published(key)
@@ -317,7 +318,7 @@ def better_match(image, corners, chart, mean):
     if best is None or not best[0] < 0.5 * mean:
         return None
     _, key, name, order = best
-    return (f"this looks like a {name}" + ("" if order == list(corners) else " with its corners marked in another order") +
+    return (key, order, f"this looks like a {name}" + ("" if order == list(corners) else " with its corners marked in another order") +
             f": try --chart {key} --corners " + " ".join(f"{y:g},{x:g}" for y, x in order))
 
 
@@ -423,7 +424,7 @@ def main():
     # Published colours only: a chart measured by its owner is known to be the right one.
     hint = args.chart in CHARTS and better_match(image, args.corners, args.chart, result["balanced_delta"].mean()) or None
     if hint:
-        print(f"\nwarning: {hint}")
+        print(f"\nwarning: {hint[2]}")
 
     constant = None
     if args.lux is not None:
@@ -435,7 +436,8 @@ def main():
         constant = args.lux / math.pi * scale * result["gain"] / f_number ** 2
         print(f"\nluminance: pass --luminance-constant {constant:.4f} for this camera and lens (nominal 1.2)")
     if args.json:
-        args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary, "warning": hint,
+        args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary, "warning": hint and hint[2],
+                                         "suggestion": hint and {"chart": hint[0], "corners": hint[1]},
                                          "grey_cast": result["cast"].tolist(),
                                          "white_balance": None if multipliers is None else multipliers.tolist(),
                                          "glare": None if result["glare"] is None else result["glare"].tolist(), "luminance_constant": constant}, indent=2) + "\n")

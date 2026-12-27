@@ -105,7 +105,8 @@ class ColorCheckerTests(unittest.TestCase):
         self.assertIn("SpyderCheckr 24", wrong["warning"])
         turned = self.check(image, "--corners", *corners[2:], *corners[:2], "--chart", "spydercheckr24")
         self.assertIn("another order", turned["warning"])
-        fixed = turned["warning"].split("--corners ")[1].split()
+        self.assertEqual(turned["suggestion"]["chart"], "spydercheckr24")
+        fixed = [f"{y},{x}" for y, x in turned["suggestion"]["corners"]]
         self.assertLess(self.check(image, "--corners", *fixed, "--chart", "spydercheckr24")["summary"]
                         ["as_rendered"]["max"], 0.05)
 
@@ -126,7 +127,7 @@ class ColorCheckerTests(unittest.TestCase):
                                     cast=(1.1, 1, 1))
         result = self.check(image, "--corners", *corners)
         for value in result["grey_cast"]:
-            self.assertAlmostEqual(value, 1, delta=0.005)
+            self.assertAlmostEqual(value, 1, delta=0.002)
 
     def test_cast_is_separated_from_the_matrix(self):
         reference = cc.lab_to_xyz(np.array([p[1:] for p in cc.CLASSIC]), cc.D50) @ \
