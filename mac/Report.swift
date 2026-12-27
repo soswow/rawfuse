@@ -23,6 +23,26 @@ struct Report: Decodable {
     struct WhiteBalance: Decodable { let method: String; let multipliers: [Double] }
     struct Matrix: Decodable { let method: String; let resolved, illuminant: String?; let values: [[Double]]? }
 
+    /// How far each lens put red and blue from green. Not in reports of older versions.
+    struct Fringes: Decodable {
+        struct Curve: Decodable { let applied: Bool; let edgeSites: Double }
+        let method: String
+        struct Lens: Decodable {
+            let colours: [String: Curve]
+            var moved: String? {
+                let parts = ["R", "B"].compactMap { c in colours[c].flatMap { $0.applied ? String(format: "\(c) %+.2f px", $0.edgeSites) : nil } }
+                return parts.isEmpty ? nil : parts.joined(separator: ", ")
+            }
+        }
+        let lenses: [Lens]
+        var text: String {
+            if method == "off" { return "Not looked for" }
+            if lenses.allSatisfy({ $0.moved == nil }) { return "None that a lens curve fits" }
+            if lenses.count == 1, let moved = lenses[0].moved { return "Removed, \(moved) at the edge" }
+            return "Removed at the edge of " + lenses.enumerated().map { "lens \($0 + 1): \($1.moved ?? "nothing")" }.joined(separator: "; ")
+        }
+    }
+
     let rawfuseVersion: String
     let command: [String]?
     let workingDirectory: String?
@@ -33,6 +53,7 @@ struct Report: Decodable {
     let whiteBalance: WhiteBalance?
     let matrix: Matrix?
     let normalize, demosaic: String?
+    let chromaticAberration: Fringes?
     let whiteLuminance: Double?
     let warnings: [String]?
     let explain: [Trace]?
@@ -73,13 +94,15 @@ struct Trace: Decodable {
     let siteColour: String
     let groups: [Group]
     let composite, repaired: Site
+    let aligned: Site?  // After the lens's colour fringes were removed
+    let chromaticShift: [Double]?  // Rows, columns
     let flatFieldGain, scale: Double
     let neighbours: [Double?]?  // 3 x 3, nil when every colour was merged at the pixel
     let cameraRgb, outputRgb: [Double]
     let flags: [String]
 
     enum CodingKeys: String, CodingKey {
-        case row, col, siteColour, groups, composite, repaired, flatFieldGain, scale, cameraRgb, outputRgb, flags
+        case row, col, siteColour, groups, composite, repaired, aligned, chromaticShift, flatFieldGain, scale, cameraRgb, outputRgb, flags
         case neighbours = "neighbours3X3"  // As the decoder rewrites neighbours_3x3
     }
 }

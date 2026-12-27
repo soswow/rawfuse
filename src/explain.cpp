@@ -106,6 +106,10 @@ void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainConte
     if (t.repaired.signal != float(t.composite.signal * t.flatGain) || t.repaired.flags != t.composite.flags)
         out << "   Repair and highlights: now " << num(t.repaired.signal) << ", flags " << flagText(t.repaired.flags) << '\n';
 
+    if (t.fringe[0] != 0 || t.fringe[1] != 0)
+        out << "   Chromatic aberration: the lens puts this point's " << own << ' ' << num(t.fringe[0], 3) << " rows, "
+            << num(t.fringe[1], 3) << " cols away; corrected: " << num(t.aligned.signal) << '\n';
+
     if (t.planes) out << "\n4. Every colour was merged at this pixel (--demosaic splat), no demosaic\n";
     else {
         out << "\n4. Demosaic (" << c.options.demosaic << (t.edge ? ", steep-edge estimate" : "")
@@ -165,7 +169,8 @@ Json explanationReport(const PixelTrace& t, const ExplainContext& c) {
     return {{"row", t.at.row}, {"col", t.at.col},
             {"site_colour", std::string(1, "RGB"[c.reference.layout.colour(t.at.row, t.at.col)])},
             {"groups", std::move(groups)}, {"composite", siteReport(t.composite)}, {"flat_field_gain", t.flatGain},
-            {"repaired", siteReport(t.repaired)}, {"neighbours_3x3", t.planes ? Json(nullptr) : neighbours},
+            {"repaired", siteReport(t.repaired)}, {"chromatic_shift", t.fringe},
+            {"aligned", siteReport(t.aligned)}, {"neighbours_3x3", t.planes ? Json(nullptr) : neighbours},
             {"camera_rgb", t.camera}, {"scale", c.scale}, {"output_rgb", t.output}, {"flags", flagNames(t.flags)}};
 }
 }

@@ -230,6 +230,29 @@ Json responseReport(const std::vector<ResponseFit>& fits) {
     return result;
 }
 
+double edgeShift(const LateralCurve& curve) { return curve.at({0, curve.reach})[1] - curve.offset[1]; }
+
+// `edge_sites`: how far beyond green the colour lies at the farthest radius measured.
+Json lateralReport(const LateralFit& fit, const Options& o) {
+    Json lenses = Json::array();
+    for (const auto& lens : fit.lenses) {
+        Json colours = Json::object();
+        for (size_t c : {size_t(0), size_t(2)}) {
+            const auto& curve = lens.curves[c];
+            colours[std::string(1, "RGB"[c])] = {
+                {"applied", curve.applied}, {"radial", curve.radial}, {"offset", curve.offset}, {"reach", curve.reach},
+                {"edge_sites", edgeShift(curve)}, {"tiles", curve.tiles}, {"median_before", curve.before},
+                {"median_after", curve.after}, {"uncertainty", curve.uncertainty},
+                {"smear", {{"applied", curve.smeared}, {"sites", curve.smearSites}, {"misfit_before", curve.smearBefore},
+                           {"misfit_after", curve.smearAfter}, {"along", LateralCurve::along}, {"rings", LateralCurve::rings},
+                           {"shares", curve.smear}}}};
+        }
+        lenses.push_back({{"top", lens.top}, {"left", lens.left}, {"height", lens.height}, {"width", lens.width},
+                          {"colours", std::move(colours)}});
+    }
+    return {{"method", o.lateral}, {"applied", fit.applied()}, {"lenses", std::move(lenses)}};
+}
+
 Json noiseFitsReport(const std::vector<NoiseFit>& fits) {
     Json result = Json::array();
     for (const auto& fit : fits)
@@ -290,7 +313,7 @@ Json matchReport(const std::optional<OffsetMatch>& match, double scale) {
             {"median_offset", rgbReport(median)}, {"median_share", rgbReport(match->share)}};
 }
 
-Json mergeReport(const MergeResult& merge, const Output& output) {
+Json mergeCounts(const MergeResult& merge) {
     std::array<size_t, 7> counts{};
     size_t unsupported = 0, adjacent = 0, outside = 0, rebuilt = 0;
     for (const auto& site : merge.sites) {
@@ -306,8 +329,7 @@ Json mergeReport(const MergeResult& merge, const Output& output) {
             {"missing_fraction", counts[4] / size}, {"inconsistent_fraction", counts[5] / size},
             {"shadow_fraction", merge.shadow / size}, {"unsupported_fraction", unsupported / size},
             {"adjacent_clip_fallback_fraction", adjacent / size},
-            {"uncovered_fraction", outside / size}, {"reconstructed_fraction", rebuilt / size},
-            {"floored_fraction", output.flooredPixels / double(output.rgb.size() / 3)}};
+            {"uncovered_fraction", outside / size}, {"reconstructed_fraction", rebuilt / size}};
 }
 
 std::string grouped(size_t n) {
@@ -536,6 +558,41 @@ void reportAlignment(const Status& status, const Alignment& alignment, const Fra
                            " shifted by more than 0.5 px; --align apply compensates it in the merge");
 }
 
+void reportLateral(const Status& status, const LateralFit& fit, const Options& o) {
+    if (!fit.applied()) {
+        if (o.lateral == "auto") status.detail("no chromatic aberration found that a lens curve describes; colours stay as they are");
+        return;
+    }
+    for (size_t n = 0; n < fit.lenses.size(); ++n) {
+        const auto& lens = fit.lenses[n];
+        std::ostringstream line;
+        line << "chromatic aberration";
+        if (fit.lenses.size() > 1) line << ", lens " << n + 1 << " of " << fit.lenses.size();
+        if (!lens.applied()) {
+            status(line.str() + ": no lens curve describes it; its colours stay as they are");
+            continue;
+        }
+        line << ": the lens puts";
+        const char* join = " ";
+        double reach = 0;
+        std::string smeared;
+        for (size_t c : {size_t(0), size_t(2)}) {
+            const auto& curve = lens.curves[c];
+            if (!curve.applied) continue;
+            const double shift = edgeShift(curve);
+            const std::string name = c ? "blue" : "red";
+            line << join << name << ' ' << fixed(std::abs(shift), 2) << " px too far " << (shift < 0 ? "in" : "out");
+            join = " and ";
+            reach = std::max(reach, curve.reach);
+            if (curve.smeared) smeared += (smeared.empty() ? "" : " and ") + name;
+        }
+        line << " at " << fixed(reach * std::hypot(lens.height, lens.width) / 2, 0) << " px from its centre"
+             << (smeared.empty() ? "" : " and smears " + smeared) << "; corrected"
+             << (o.lateral == "auto" ? "" : " as measured in " + o.lateral);
+        status(line.str());
+    }
+}
+
 void reportComposition(const Status& status, const std::vector<GroupResult>& results, double scale,
                        const Options& o) {
     for (size_t g = 0; g < results.size(); ++g) {
@@ -712,12 +769,25 @@ void fuse(const Options& o, Warnings& warnings) {
         time.mark("write_cfa");
     }
     repairSites(merge.sites, ref.layout, colour.wb, o, sources);
+    const auto counts = mergeCounts(merge);  // Before red and blue sites pass flags on
+    time.mark("repair");
+    const auto lateral = o.lateral == "off" ? LateralFit{} : o.lateral == "auto" ?
+        measureLateral(merge.sites, ref.layout, o) : readLateral(ref, o);
+    reportLateral(status, lateral, o);
+    const auto siteAt = [&](Point p) {
+        const size_t i = ref.layout.index(p.row, p.col);
+        return merge.sites[splat ? i * 3 + size_t(ref.layout.colour(p.row, p.col)) : i];
+    };
+    for (auto& t : traces) t.repaired = siteAt(t.at);
+    correctLateral(merge.sites, ref.layout, lateral, o, sources);
+    time.mark("chromatic_aberration");
     for (auto& t : traces) {
         const auto& layout = ref.layout;
         const size_t i = layout.index(t.at.row, t.at.col);
         t.planes = splat;
         t.flatGain = gains->empty() ? 1 : (*gains)[i];
-        t.repaired = merge.sites[splat ? i * 3 + size_t(layout.colour(t.at.row, t.at.col)) : i];
+        t.aligned = siteAt(t.at);
+        t.fringe = lateral.at(layout.colour(t.at.row, t.at.col), t.at.row, t.at.col);
         for (int k = 0; k < 9; ++k) {
             const int y = t.at.row + k / 3 - 1, x = t.at.col + k % 3 - 1;
             const bool inside = !splat && y >= 0 && x >= 0 && y < layout.height && x < layout.width;
@@ -735,12 +805,13 @@ void fuse(const Options& o, Warnings& warnings) {
         t.camera = probe.camera;
         t.edge = probe.edge;
         for (size_t c = 0; c < 3; ++c) t.output[c] = output.rgb[i * 3 + c];
-        t.flags = o.aux ? output.flags[i] : t.repaired.flags | (t.edge ? edgeRatio : 0);
+        t.flags = o.aux ? output.flags[i] : t.aligned.flags | (t.edge ? edgeRatio : 0);
         printExplanation(std::cout, t, context);
         explained.push_back(explanationReport(t, context));
     }
 
-    const auto stats = mergeReport(merge, output);
+    auto stats = counts;
+    stats["floored_fraction"] = output.flooredPixels / double(output.rgb.size() / 3);
     std::vector<Site>().swap(merge.sites);
     StagedFile imageFile(o.output), reportFile(o.report);
     writeImage(imageFile.path(), ref.layout, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
@@ -787,6 +858,7 @@ void fuse(const Options& o, Warnings& warnings) {
         {"white_luminance", whiteLuminance ? Json(*whiteLuminance) : Json(nullptr)}, {"reference_f_number", referenceAperture},
         {"exposures", o.exposures},
         {"response", {{"method", o.response}, {"fits", responseReport(preparation.exposures.responses)}}},
+        {"chromatic_aberration", lateralReport(lateral, o)},
         {"noise_profile", noiseReport(ref)}, {"noise_fits", noiseFitsReport(preparation.noiseFits)},
         {"output_floor", o.outputFloor > 0 ? Json(o.outputFloor) : Json(nullptr)},
         {"dark_model", o.darkModel.empty() ? Json(nullptr) : Json(o.darkModel.string())},

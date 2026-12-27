@@ -2,7 +2,7 @@
 
 This document describes what `rawfuse` does to its inputs, what it writes, and where its limits are. The [README](../README.md) covers building and the command line.
 
-`rawfuse` reads unprocessed Bayer mosaics and exposure metadata. It merges the frames in camera space at each sensor site, applies the sensor gains once, demosaics the float mosaic once, and optionally converts to linear ACES AP0 with rawtoaces. The same sensor site must view the same scene point in every frame. The pipeline contains no camera-model table, filename pattern or lens geometry. Alignment, geometry, flare removal and tonemapping belong to the caller.
+`rawfuse` reads unprocessed Bayer mosaics and exposure metadata. It merges the frames in camera space at each sensor site, applies the sensor gains once, demosaics the float mosaic once, and optionally converts to linear ACES AP0 with rawtoaces. The same sensor site must view the same scene point in every frame. The pipeline contains no camera-model table, filename pattern or lens profile; the colour fringes of a lens are measured in the image (step 9). Geometry, flare removal and tonemapping belong to the caller.
 
 ## Inputs
 
@@ -137,6 +137,33 @@ These run after the flat field so colour comparisons use flat-fielded values.
 
 Repairs keep `MISSING` as a record of absent measurements and inherit quality flags and group source IDs from the donors actually used. Sites excluded by every contribution mask remain `MISSING | UNCOVERED` and provide no interpolation taps to their neighbours.
 
+#### Colour fringes of the lens (`--ca`)
+
+A lens images red and blue at slightly another size than green (lateral chromatic aberration), so an edge between leaves and sky turns magenta on one side and green on the other, more so towards the border. This is a displacement, and it is undone on the mosaic before the demosaic, because the demosaic takes one colour's detail from another. The merged mosaic suits this best: hardly anything in it is clipped, and its shadows are clean.
+
+*Measurement* (`auto`, the default). In each tile of 128 × 128 sites, every colour is blurred alike (Gaussian, σ 1.2 sites) and its logarithm taken. Robust least squares then finds the shift, gain and level that map green onto red, and onto blue. A tile counts if it has detail well above the noise: an error of the shift below 0.12 sites and a correlation above 0.9. One curve per colour is fitted to the tiles, robustly. Nothing in it is specific to a camera or lens:
+
+`d(q) = (k₀ + k₁r² + k₂r⁴)·q + t`
+
+`q` is the position from the centre of the lens's image in half diagonals, `r` its length, and `t` a constant shift, the share of a slightly decentred lens element. Beyond the farthest radius measured the radial part keeps its size. The curve is used only if
+
+- at least 60 tiles stand behind it,
+- the median displacement is above 0.04 sites,
+- the curves of two halves of the tiles agree within 0.06 sites, and
+- it leaves less than 70% of the tiles' displacement unexplained.
+
+*Two lenses.* An image at least 1.8 times as long as it is wide can hold two lenses side by side, as from a dual-fisheye camera. It is then also measured as two halves, each with its own centre, curves and tests, and the halves are used if they leave less of the displacement than one lens does. A half without a usable curve keeps its colours. Two lenses that do not each fill one half are not recognised.
+
+*Smear.* A colour channel sees a range of wavelengths, each displaced a little differently, so its image is also smeared along the radius. Blue's is the most, and it leaves a purple halo beside bright edges even when the displacement is right. The smear is measured as the weighted mean of green's light around a point that gives the colour's: at 11 places along the radius, up to 4.5 sites one way and 9 the other, and on two rings, with weights that change with the radius. It comes from up to 80 000 sites at least three times darker than their surroundings, where stray light shows, by robust least squares without negative weights. The colour's ratio to green comes from sums over cells of 96 sites, which bright parts decide. The smear is used only if it lowers the median misfit by a tenth or more in the half of the image it was not fitted to.
+
+*Correction.* The red or blue of the point that green sees at `p` lies at `p + d`, between sites two apart. Straight interpolation there would lose the detail that green has kept, and gain nothing: the edges would trade one false colour for another. What is interpolated instead is the logarithm of the colour's ratio to the green that saw the same point, which is smooth where the hue is, however steep the edge. The ratio times the green at `p` is the new value, limited to 1.5× beyond the sites it came from. With a smear, the ratio is taken to green smeared alike and multiplied by the sharp green, which takes the halo away. A colour need not follow green, so both steps are checked in each 3 × 3 sites of the colour: the smear counts only as far as it makes the ratio smoother, and green guides only as far as the ratio is smoother than the colour itself. Where a site or its greens are less than 8σ above the noise, the straight interpolation is used, because logarithms of noisy values are biased. Flags, frame counts and source IDs come from the sites read, the variance from their weights; green's own noise is left out.
+
+`--ca REPORT.json` takes the curves from another image's report, for a scene without enough detail through the same camera, lens, focus and aperture. `off` changes nothing. The report's `chromatic_aberration` block has, for each lens, its part of the image, both curves, the tiles behind them, the median displacement before and after, and the smear.
+
+Measured on a Canon EOS R6 with a manual 8 mm fisheye: at 2000 px from the centre red lies 0.5–0.9 and blue 0.3–1.1 sites too far out over nine scenes; it differs between shots, which is why each image is measured. In foliage against the sky, displacements left in the result are 0.04 (red) and 0.08 sites (blue), from 0.45 and 0.68, and pixels with twice as much red and blue as green fell from 11.8% to 3.0% by undoing the displacement and to 0.6% with the smear, or 0.1% with `--demosaic mhc`. In a Gear 360 image the displacement fell from 0.78 and 0.72 (red, two lenses) to 0.14 and 0.12 sites, and from 0.43 to 0.21 and 0.16 (blue). The colour chart results below change by at most 0.03 ΔE00.
+
+What stays: a smear is only undone where green shows the edge, so a halo wider than about 9 sites, or beside light that green did not measure, remains, and green's own blur is untouched.
+
 ### 10. Demosaic, once
 
 Demosaicing runs on the float mosaic, which can span more than 20 EV and is never converted to integers. `bilinear` (default) takes each missing colour as the mean of its nearest same-colour neighbours. It is linear, so it commutes with exposure scaling. `mhc` uses Malvar–He–Cutler 5 × 5 gradient-corrected filters. These add detail of one colour to another, which assumes balanced channels, so each tap is weighted by `wb_tap / wb_target`: the result equals MHC on the white-balanced mosaic. It falls back to bilinear where the correction exceeds half the bilinear value or any site in the window is a lower bound, uncovered or an unfilled hole. Uncovered and unfilled taps are omitted. Image borders are mirrored.
@@ -231,11 +258,11 @@ OpenImageIO normalizes integer channels to [0, 1] when asked for floats, so read
 
 ### JSON report
 
-The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the reference frame; the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings. `command` and `working_directory` record how the program was called, so that a result can be repeated.
+The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the curves of the lens's colour fringes; the reference frame; the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings. `command` and `working_directory` record how the program was called, so that a result can be repeated.
 
 ### One pixel's path (`--explain ROW,COL`)
 
-Prints, for a zero-based active-area pixel, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
+Prints, for a zero-based active-area pixel, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the correction of colour fringes; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
 
 ### Colour accuracy (`tools/colorchecker.py`)
 
@@ -282,6 +309,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 | `align` | motion estimation between frames; `raw_frame` reads frames through it |
 | `nd` | attenuation calibration and scene drift |
 | `groups` | manifest, group masks and composition |
+| `chromatic` | colour fringes of the lens: measurement and correction |
 | `finish` | flat field, highlights, repair and demosaic, on mosaic or full-colour sites |
 | `colour` | white balance and matrix through rawtoaces |
 | `writer` | EXR and JSON output |
@@ -296,6 +324,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 - The sensor's response is measured only from a bracket that shows it clearly, and a power law common to all colours stays unknown. A single frame is taken as linear unless `--response` gives a report.
 - A measured noise model assumes a mostly static bracket at one ISO; at least a tenth of the shot-noise tiles must be free of motion and texture.
 - One flat field, the reference frame's, is applied to every frame (relative to the pixel read when frames are interpolated, then to the merged result). Captures whose physical vignetting changes between frames need a deliberate per-frame calibration, not an average of maps.
+- Colour fringes are corrected only where a smooth curve about the centre of the image, or of each half for two lenses, describes them. Red and blue sites of a corrected image are interpolated; `--write-cfa` writes them as measured.
 - `blocks_flagged` are diagnostic and do not change the composition.
 - Offset matching assumes earlier groups see the same scene; it only corrects smooth additive differences and reaches into a replaced area from its border. Its own error is not part of the variance.
 - Automatic attenuation needs enough overlap between the reference and attenuated exposures. Without it, supply a measured `ev`.

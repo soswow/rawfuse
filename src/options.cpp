@@ -79,6 +79,9 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --low F --high F                    Signal range (0.0083, 0.88)
   --clip-margin F --clip-dilate N      Saturation margin and radius (0.001, 1)
   --vignette dng|none|FILE             DNG gain maps or float flat-field EXR
+  --ca auto|off|REPORT.json           Colour fringes of the lens (lateral chromatic aberration): remove
+                                      them as the image shows them, leave them, or use what another
+                                      image's report measured (auto)
   --highlights reconstruct|neutral|bound
                                       Clipped-site estimate (reconstruct)
   --demosaic bilinear|mhc|splat       Merge then demosaic, or merge every colour at each pixel (bilinear)
@@ -119,7 +122,7 @@ Options parseOptions(int argc, char** argv) {
         {"--highlights", &Options::highlights}, {"--demosaic", &Options::demosaic},
         {"--edges", &Options::edges}, {"--align", &Options::align}, {"--consistency", &Options::consistency},
         {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation},
-        {"--response", &Options::response}};
+        {"--response", &Options::response}, {"--ca", &Options::lateral}};
     const std::unordered_map<std::string, fs::path Options::*> paths{
         {"-o", &Options::output}, {"--output", &Options::output}, {"--report", &Options::report},
         {"--write-cfa", &Options::writeCfa}, {"--dark-model", &Options::darkModel},
@@ -206,6 +209,7 @@ Options parseOptions(int argc, char** argv) {
     oneOf("--consistency", o.consistency, {"auto", "on", "off"});
     oneOf("--exposures", o.exposures, {"measured", "exif"});
     if (fs::path(o.response).extension() != ".json") oneOf("--response", o.response, {"auto", "linear", "REPORT.json"});
+    if (fs::path(o.lateral).extension() != ".json") oneOf("--ca", o.lateral, {"auto", "off", "REPORT.json"});
     if (o.saturation != "auto" && o.saturation != "metadata") number(o.saturation);
     if (o.matrix.rfind("custom:", 0) == 0) {
         const auto path = o.matrix.substr(7);

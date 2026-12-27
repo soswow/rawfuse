@@ -49,7 +49,8 @@ func testCommand() throws {
     setup.whiteText = " D55 "
     setup.align = .apply
     setup.other = "--noise '3e-5,2e-8' --threads 2"
-    equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--align", "apply", "--aux", "--noise", "3e-5,2e-8", "--threads", "2"])
+    setup.removeFringes = false
+    equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--ca", "off", "--align", "apply", "--aux", "--noise", "3e-5,2e-8", "--threads", "2"])
 
     setup.addBracket()
     equal(setup.problem, "“bracket 2” has no photos.")
@@ -195,6 +196,16 @@ func testFuseAndExplain() async throws -> LoadedImage {
     check(explained.matchesImage, "the explanation gives the image's value")
     equal(explained.trace.groups.first?.frames.count, 3)
     equal(explained.trace.neighbours?.count, 9)
+    equal(explained.trace.chromaticShift, [0, 0])
+    equal(explained.report.chromaticAberration?.text, "None that a lens curve fits")
+    let colours = #""colours": {"R": {"applied": true, "edge_sites": 0.79}, "B": {"applied": false, "edge_sites": 0}}"#
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    for (lenses, text) in [("{\(colours)}", "Removed, R +0.79 px at the edge"),
+                           ("{\(colours)}, {\(colours)}", "Removed at the edge of lens 1: R +0.79 px; lens 2: R +0.79 px")] {
+        let json = #"{"method": "auto", "lenses": ["# + lenses + "]}"
+        equal(try decoder.decode(Report.Fringes.self, from: Data(json.utf8)).text, text)
+    }
     do { _ = try image.read(row: 9, col: 5000); check(false, "outside must fail") } catch {}
 
     // Two brackets through a manifest.

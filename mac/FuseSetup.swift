@@ -65,6 +65,7 @@ struct FuseSetup: Equatable {
     var brightness = Brightness.geomean
     var luminanceConstant = "", fNumber = ""
     var demosaic = Demosaic.bilinear
+    var removeFringes = true
     var aux = true
     var other = ""
 
@@ -209,6 +210,7 @@ struct FuseSetup: Equatable {
             add("--f-number", fNumber.trimmingCharacters(in: .whitespaces), unless: "")
         }
         add("--demosaic", demosaic.rawValue, unless: "bilinear")
+        if !removeFringes { args += ["--ca", "off"] }
         add("--align", align.rawValue, unless: "off")
         if aux { args.append("--aux") }
         return args + Self.words(other)

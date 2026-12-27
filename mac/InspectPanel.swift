@@ -54,6 +54,7 @@ private struct About: View {
             if report.groups.count > 1 { ForEach(Array(report.groups.enumerated()), id: \.offset) { BracketResult(group: $0.element, total: report.width * report.height) } }
             if let wb = report.whiteBalance { LabeledContent("White balance", value: wb.method) }
             if let matrix = report.matrix { LabeledContent("Matrix", value: [matrix.resolved ?? matrix.method, matrix.illuminant].compactMap { $0 }.joined(separator: ", ")) }
+            if let fringes = report.chromaticAberration { LabeledContent("Colour fringes", value: fringes.text) }
             if let scale = report.normalize { LabeledContent("Scale", value: scale) }
         }
     }
@@ -135,7 +136,12 @@ private struct TraceView: View {
                 Text(summary(group))
             }
         }
-        Step(2, "Flat field") { Text("\(number(t.composite.value)) × \(number(t.flatFieldGain)) = \(number((t.composite.value ?? .nan) * t.flatFieldGain))") }
+        Step(2, "Flat field") {
+            Text("\(number(t.composite.value)) × \(number(t.flatFieldGain)) = \(number((t.composite.value ?? .nan) * t.flatFieldGain))")
+            if let shift = t.chromaticShift, shift.contains(where: { $0 != 0 }), let aligned = t.aligned {
+                Text("Colour fringes: the lens puts this point’s \(site) \(number(shift[0], 3)) rows, \(number(shift[1], 3)) columns away. Corrected: \(number(aligned.value))")
+            }
+        }
         Step(3, t.neighbours == nil ? "All three colours merged here" : "Demosaic (\(report.demosaic ?? "?"))", t.neighbours == nil ? nil : "The other two colours come from the neighbours.") { Text(rgb(t.cameraRgb)) }
         if report.space == "aces-ap0", let wb = report.whiteBalance?.multipliers, let matrix = report.matrix, let m = matrix.values {
             let balanced = zip(t.cameraRgb, wb).map(*)

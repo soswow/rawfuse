@@ -289,6 +289,8 @@ private struct Settings: View {
             Text("Sharper (mhc)").tag(Demosaic.mhc)
             Text("Merge each colour (splat)").tag(Demosaic.splat)
         }
+        Toggle("Remove the lens’s colour fringes", isOn: $model.fuse.removeFringes)
+            .help("Chromatic aberration: magenta and green edges that grow towards the border, and purple around bright ones. It is measured in the image, for each lens of a dual fisheye, and left alone where no lens curve fits it.")
         Toggle("Save noise, flags and sources too", isOn: $model.fuse.aux)
         TextField("Other options", text: $model.fuse.other, prompt: Text("--noise 3e-5,2e-8"))
     }

@@ -45,6 +45,7 @@ struct Options {
     std::string space = "aces", wb = "median", matrix = "auto";
     std::string normalize = "geomean", badPixels = "dng", noise = "auto";
     std::string exposures = "measured", saturation = "auto", response = "auto";
+    std::string lateral = "auto";  // --ca
     std::optional<Matrix> customMatrix;  // Parsed --matrix custom:FILE
     std::string vignette = "dng", highlights = "reconstruct", demosaic = "bilinear";
     std::string edges = "ratio", align = "off", consistency = "auto";
@@ -343,6 +344,8 @@ struct PixelTrace {
     Point at{};
     std::vector<GroupTrace> groups;
     Site composite, repaired;
+    Site aligned;                     // After the correction of chromatic aberration
+    std::array<double, 2> fringe{};   // Where this site's colour sees the point green sees here
     double flatGain = 1;
     std::array<double, 9> neighbours{};  // Repaired mosaic around the pixel; NaN outside
     bool planes = false, edge = false;
@@ -466,6 +469,49 @@ void applyFlatField(std::vector<Site>&, const Layout&, const std::vector<float>&
                     const Options&);
 void repairSites(std::vector<Site>&, const Layout&, const RGB&, const Options&,
                  std::vector<uint32_t>& sources);
+
+// Lateral chromatic aberration (chromatic.cpp): how far from green's image the lens
+// puts red's and blue's, and how it smears them. Positions are from the centre of
+// the lens's image, in half diagonals of its area.
+struct LateralCurve {
+    std::array<double, 3> radial{};  // Sites: (radial[0] + radial[1] r² + radial[2] r⁴) times the position
+    std::array<double, 2> offset{};  // Sites (rows, columns), the same everywhere
+    double reach = 1;                // Farthest radius measured; the radial part is constant beyond it
+    size_t tiles = 0;                // Image tiles behind it
+    double before = 0, after = 0;    // Median displacement of the tiles, and what the curve leaves of it
+    double uncertainty = 0;          // From two halves of the tiles, in sites
+    bool applied = false;
+    std::array<double, 2> at(std::array<double, 2> position) const;
+
+    // The colour's light at a point as a weighted mean of sharp light around it: on
+    // the line through the centre, `along` sites outward, and on two rings.
+    static constexpr std::array<double, 11> along{-4.5, -3, -2, -1, 0, 1, 2, 3, 4.5, 6.5, 9};
+    static constexpr std::array<double, 2> rings{1, 2.5};
+    static constexpr size_t shares = along.size() + rings.size(), knots = 4;
+    using Shares = std::array<double, shares>;
+    std::array<Shares, knots> smear{};  // At even steps of the radius from 0 to `reach`; each sums to 1
+    size_t smearSites = 0;              // Sites behind it
+    double smearBefore = 0, smearAfter = 0;  // Median relative misfit of sites it was not fitted to, without and with it
+    bool smeared = false;               // Whether it is used
+    Shares smearAt(double radius) const;
+};
+struct Lens {
+    int top = 0, left = 0, height = 0, width = 0;  // Its part of the image
+    std::array<LateralCurve, 3> curves;            // Green's stays empty
+    std::array<double, 2> position(double row, double col) const;
+    bool applied() const { return curves[0].applied || curves[2].applied; }
+};
+struct LateralFit {
+    std::vector<Lens> lenses;  // One, or two side by side; none when not looked for
+    bool applied() const { return std::any_of(lenses.begin(), lenses.end(), [](const Lens& l) { return l.applied(); }); }
+    const Lens& lensAt(int row, int col) const;
+    std::array<double, 2> at(int colour, int row, int col) const;
+};
+// From the merged sites, or from the report at --ca.
+LateralFit measureLateral(const std::vector<Site>&, const Layout&, const Options&);
+LateralFit readLateral(const RawFrame&, const Options&);
+void correctLateral(std::vector<Site>&, const Layout&, const LateralFit&, const Options&,
+                    std::vector<uint32_t>& sources);
 
 struct Colour {
     RGB wb = unitWB;

@@ -913,6 +913,109 @@ class ReviewTests(ReviewBase):
         saved.write_text("{}")
         self.fuse("empty", frame, "--response", saved, error="--response")
 
+    LENS = 1024  # 8 x 8 tiles, enough to measure a lens curve
+
+    def fringed(self, name, red, blue, lenses=1, tail=()):
+        """A frame whose red and blue images are larger than green's, by `red` and
+        `blue` sites half the frame from its centre; with two `lenses` side by side,
+        larger in the first and smaller in the second. `tail` smears blue along the
+        radius: pairs of sites outward at half the frame, and the share of the light.
+        Such a scene has more contrast, because the smear shows beside bright light."""
+        half, width = self.LENS / 2, self.LENS * lenses
+        waves = lambda v, a, b, phase: (math.sin(v / a), math.sin(v / b + phase))
+
+        def scene(y, x, c, seen_by=1):
+            total = 0
+            for along, share in (tail if seen_by == 2 and tail else ((0, 1),)):
+                lens = int(x // self.LENS) if lenses > 1 else 0
+                middle, sign = half + lens * self.LENS, 1 - 2 * lens
+                size = 1 + sign * ((red, 0, blue)[seen_by] + along) / half
+                a = waves(half + (y - half) / size, 2.6, 4.1, 1)
+                b = waves(middle + (x - middle) / size, 2.9, 3.7, 2)
+                wave = a[0] * b[0] + a[1] * b[1]
+                total += share * (math.exp(1.4 * wave) / 6 if tail else 1 + 0.45 * wave)
+            return (0.6, 1, 0.8)[c] * 0.3 * total
+        path = self.folder / (name + ".dng")
+        dng(path, (1, 1), lambda y, x, c: scene(y, x, c, c), width=width, height=self.LENS, noise=(1e-6, 1e-10))
+        return path, scene
+
+    def colour_error(self, name, frame, scene, *args, columns=(31, LENS - 20)):
+        """RMS error of red and blue over green in ln, on pixels across the frame."""
+        points = [(y, x) for y in range(29, self.LENS - 20, 67) for x in range(*columns, 71)]
+        output = self.folder / (name + ".exr")
+        explain = [a for p in points for a in ("--explain", "%d,%d" % p)]
+        subprocess.run([EXE, "--threads", "3", "--space", "camera", "-o", str(output), *map(str, args), *explain,
+                        str(frame)], check=True, capture_output=True)
+        report = json.loads(output.with_suffix(".json").read_text())
+        squares = [0, 0, 0]
+        for (y, x), trace in zip(points, report["explain"]):
+            rgb = trace["camera_rgb"]
+            for c in (0, 2):
+                squares[c] += (math.log(rgb[c] / rgb[1]) - math.log(scene(y, x, c) / scene(y, x, 1))) ** 2
+        return report, [math.sqrt(s / len(points)) for s in squares]
+
+    def test_colour_fringes_of_the_lens_are_measured_and_removed(self):
+        frame, scene = self.fringed("lens", 0.7, -0.9)
+        _, before = self.colour_error("before", frame, scene, "--ca", "off")
+        report, after = self.colour_error("after", frame, scene)
+        for c, size in (("R", 0.7), ("B", -0.9)):
+            lens, = report["chromatic_aberration"]["lenses"]
+            curve = lens["colours"][c]
+            self.assertTrue(curve["applied"])
+            close(curve["edge_sites"], size * curve["reach"] * math.sqrt(2), 0.015)
+        # The demosaic has an error of its own, with a perfect lens too.
+        clean, scene = self.fringed("clean", 0, 0)
+        report_clean, floor = self.colour_error("floor", clean, scene)
+        self.assertFalse(report_clean["chromatic_aberration"]["applied"])
+        for trace in report_clean["explain"]:
+            self.assertEqual(trace["aligned"], trace["repaired"])
+        for c in (0, 2):
+            added, left = (math.sqrt(max(0, e[c] ** 2 - floor[c] ** 2)) for e in (before, after))
+            self.assertLess(left, added / 5, (before, after, floor))
+
+    def test_colour_fringes_as_another_image_measured_them(self):
+        frame, scene = self.fringed("lens", 0.7, -0.9)
+        report, _ = self.colour_error("after", frame, scene)
+        # Another image from this lens can use the measurement, but not another camera's.
+        saved = self.folder / "after.json"
+        again, _ = self.colour_error("again", frame, scene, "--ca", saved)
+        self.assertEqual([t["camera_rgb"] for t in again["explain"]], [t["camera_rgb"] for t in report["explain"]])
+        small = self.folder / "small.dng"
+        dng(small, (1, 1), lambda y, x, c: 0.3)
+        self.fuse("size", small, "--ca", saved, error="another size")
+        saved.write_text(json.dumps({**report, "model": "Another"}))
+        self.fuse("camera", small, "--ca", saved, error="from another camera")
+
+    def test_each_of_two_lenses_in_one_image_has_its_own_curve(self):
+        frame, scene = self.fringed("two-lenses", 0.8, 0.8, lenses=2)
+        for lens, sign in ((0, 1), (1, -1)):
+            columns = 31 + lens * self.LENS, (lens + 1) * self.LENS - 20
+            _, before = self.colour_error("before%d" % lens, frame, scene, "--ca", "off", columns=columns)
+            report, after = self.colour_error("after%d" % lens, frame, scene, columns=columns)
+            fit = report["chromatic_aberration"]["lenses"]
+            self.assertEqual([(l["left"], l["width"]) for l in fit], [(0, self.LENS), (self.LENS, self.LENS)])
+            for c in "RB":
+                curve = fit[lens]["colours"][c]
+                self.assertTrue(curve["applied"])
+                close(curve["edge_sites"], sign * 0.8 * curve["reach"] * math.sqrt(2), 0.03)
+            for c in (0, 2):
+                self.assertLess(after[c], before[c] / 2, (before, after))
+
+    def test_smeared_blue_is_measured_and_undone(self):
+        tail = ((-0.5, 0.55), (2, 0.3), (4.5, 0.15))
+        frame, scene = self.fringed("smeared", 0.6, 0.6, tail=tail)
+        report, after = self.colour_error("smeared-after", frame, scene)
+        lens, = report["chromatic_aberration"]["lenses"]
+        self.assertFalse(lens["colours"]["R"]["smear"]["applied"])
+        smear = lens["colours"]["B"]["smear"]
+        self.assertTrue(smear["applied"], smear)
+        # The same curves without the smear.
+        saved = self.folder / "moved.json"
+        smear["applied"] = False
+        saved.write_text(json.dumps(report))
+        _, moved = self.colour_error("smeared-moved", frame, scene, "--ca", saved)
+        self.assertLess(after[2], moved[2] / 3, (moved, after))
+
     def test_motion_does_not_bias_measured_exposure(self):
         # The long frame moved by two sites over texture that clips in part of it:
         # sites bright in the long frame drop out, those dark in it stay.
