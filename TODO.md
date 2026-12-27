@@ -5,10 +5,14 @@ what is not done.
 
 ## Next
 
-1. **Measure real colour.** Photograph a ColorChecker with the R6 and the Gear 360 under a
-   light whose spectrum and lux are measured, and run `tools/colorchecker.py` (README, "Check
-   the colour with a ColorChecker"). Record ΔE00 for `--matrix spectral` and `metadata`, and
-   the luminance constant of each camera.
+1. **Correct the sensor's response near the top of its range.** The R6 reads about 2% high there
+   ([Known limits](docs/ALGORITHM.md#known-limits)). The frames of a bracket show it, as they
+   show the shutter's error, so it can be measured the same way for any camera.
+
+2. **Measure colour under a known light.** The R6 is checked under unmeasured light
+   ([results](docs/ALGORITHM.md#colour-accuracy-toolscolorcheckerpy)). Photograph the chart with
+   the R6 and the Gear 360 under a light whose spectrum and lux are measured, and record the
+   luminance constant of each camera.
 
 ## Known bugs
 

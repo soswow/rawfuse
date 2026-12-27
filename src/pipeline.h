@@ -113,6 +113,9 @@ struct RawFrame {
     // or lower. Values stay scaled by the white level.
     std::array<float, 3> ceiling{};
     double effective = 0, exifEffective = 0;  // Measured (or EXIF) and EXIF-derived exposure
+    // Exposure of each row relative to `effective`, where the shutter opens the
+    // rows for unequal times (bracket.cpp); null when even.
+    std::shared_ptr<const std::vector<float>> shutter;
     double opticalBlackSigma = 0;  // Robust DN spread of masked pixels; 0 when unavailable
     std::array<Noise, 3> noise{};
     std::string noiseSource;
@@ -142,6 +145,7 @@ struct RawFrame {
     // apply or --demosaic splat): sampleAt scales each site by its own gain.
     std::shared_ptr<const std::vector<float>> gains;
 
+    double exposureAt(int row) const { return shutter ? effective * (*shutter)[size_t(row)] : effective; }
     float meanBlack() const {
         return std::accumulate(blackPattern.begin(), blackPattern.end(), 0.0f) / float(blackPattern.size());
     }
@@ -195,6 +199,23 @@ struct ExposureStep {
     bool applied = false;      // measuredRatio is used
     std::string borrowedFrom;  // Group whose measurement for the same settings is used
 };
+// How long a row is open beyond the middle one, the same in every frame of a
+// group: seconds = c[0] y + c[1] y² + c[2] y³, with y from -1 (first row) to 1.
+struct ShutterCurve {
+    std::array<double, 3> c{};
+    double first = -1, last = 1;  // Measured range of y; constant beyond it
+    size_t bands = 0;             // Row bands behind it
+    bool applied = false;
+    std::string borrowedFrom;     // Group whose curve is used
+    double at(double y) const {
+        y = std::clamp(y, first, last);
+        return y * (c[0] + y * (c[1] + y * c[2]));
+    }
+};
+struct ExposureFit {
+    std::vector<std::vector<ExposureStep>> steps;  // Per group
+    std::vector<ShutterCurve> shutter;             // Per group
+};
 // Noise fitted from temporal differences between neighbouring frames, per ISO.
 struct NoiseFit {
     double iso = 0, shot = 0, read = 0;
@@ -203,16 +224,16 @@ struct NoiseFit {
 };
 struct Preparation {
     std::vector<DarkFit> darkFits;
-    std::vector<std::vector<ExposureStep>> exposureSteps;  // Per group
+    ExposureFit exposures;
     std::vector<NoiseFit> noiseFits;
 };
 // Sets each frame's `ceiling` from the frames themselves (--saturation auto).
 void findSaturation(const FrameGroups&, const Options&, Warnings&);
 Preparation prepareFrames(const FrameGroups&, const Sidecars&, const Options&, Warnings&);
-// bracket.cpp. Both need clipping and defect masks. measureExposures rescales
-// `effective` of exposure-sorted groups; assignNoise uses those exposures for
+// bracket.cpp. Both need clipping and defect masks. measureExposures sets
+// `effective` and `shutter` of exposure-sorted groups; assignNoise uses those exposures for
 // its temporal differences.
-std::vector<std::vector<ExposureStep>> measureExposures(const FrameGroups&, const Options&, Warnings&);
+ExposureFit measureExposures(const FrameGroups&, const Options&, Warnings&);
 std::vector<NoiseFit> assignNoise(const FrameGroups&, const Options&, Warnings&);
 
 constexpr uint32_t lowerBound = 1u << 0, fromND = 1u << 1, moving = 1u << 2,

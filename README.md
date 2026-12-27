@@ -54,7 +54,7 @@ rawfuse --space camera --normalize none --aux --write-cfa mosaic.exr shot-*.dng 
 ```
 
 - Use a fixed camera and matching Bayer layouts and active areas. Each frame is fused against its own black and white levels: LibRaw measures some cameras' black level per frame (Canon CR3 varies by 1 DN), and larger differences are reported as a warning. DNG carries the richest metadata. Its exact `ActiveArea` defines the output and mask dimensions, including odd margins; `DefaultCrop` and orientation do not crop or rotate the sensor grid. Other LibRaw Bayer formats use the active area, levels and exposure metadata exposed by LibRaw.
-- Relative exposures are measured from the frames themselves. Cameras record rounded shutter labels (a "1/125" exposure may really be 1/131 s), which can leave visible steps where the merge moves from one frame to the next. Each pair of neighbouring frames is compared on sites well exposed in both, and the bracket keeps the EXIF geometric mean as its absolute scale. A step with too little overlap borrows the correction measured for the same shutter settings in another group, or uses EXIF. Corrections beyond 0.25 EV are not trusted and are reported. `--exposures exif` uses the metadata as recorded.
+- Relative exposures are measured from the frames themselves. Cameras record rounded shutter labels (a "1/125" exposure may really be 1/131 s), which can leave visible steps where the merge moves from one frame to the next. Each pair of neighbouring frames is compared on sites well exposed in both, and the bracket keeps the EXIF geometric mean as its absolute scale. A step with too little overlap borrows the correction measured for the same shutter settings in another group, or uses EXIF. Corrections beyond what a shutter can be off (0.25 EV, more at very short times) are not trusted and are reported. Fast frames are also corrected for a shutter that exposes one edge of the image longer than the other, common with an electronic first curtain. `--exposures exif` uses the metadata as recorded.
 - The noise model comes from the DNG `NoiseProfile`. Without one (CR3, NEF, ARW and most other formats), rawfuse measures it: read noise from the sensor's masked optical-black pixels where LibRaw exposes them, and shot noise from temporal differences between neighbouring frames. A single frame without a profile gets a generic profile and a warning. `--noise S,O` overrides both.
 - Progress goes to stderr: what was read, how each bracket's exposures and noise were measured, each group's attenuation and contribution, the merge result and the files written. `-q` prints only warnings and errors.
 - Positional frames can arrive in any order and form one unattenuated bracket. `--reference N` and `--wb frame:N` use the one-based order of those arguments, or of the first group's frames. Auto reference selects the frame with the widest usable Bayer-quad coverage for motion handling. White balance defaults to the first bracket's median. Use `--wb reference` for the reference frame, `--wb illuminant:D55` (or `3200K`) to name the light that should look white, or `--wb custom:R,G,B` for caller-specified multipliers.
@@ -71,7 +71,9 @@ rawfuse shot-*.CR3 -o fused.exr --explain 1800,2700
 
 prints the pixel's path from the raw numbers of every frame through the merge weights, white balance and matrix to the ACES value.
 
-### Check the colour with a ColorChecker
+### Check the colour with a colour chart
+
+The tool knows two charts: the X-Rite or Calibrite ColorChecker Classic, and the Datacolor SpyderCheckr 24 (`--chart spydercheckr24`; hold it upright, logo top right and white top left).
 
 1. Light the chart evenly with one light, 45° from the side. Keep the chart flat to the camera, in the middle half of the frame and out of focus falloff, and keep coloured surfaces away from it.
 2. Shoot a raw bracket in which the white patch is unclipped and the black patch is well above noise. Do not move anything.
@@ -86,7 +88,7 @@ tools/colorchecker.py chart.exr --corners 812,640 830,2210 1890,2190 1870,655 \
 
 The corners go top left, top right, bottom right, bottom left as the chart is printed. Look at the overlay first: every box must sit inside its patch. For a chart whose reflectances you measured, and a measured light, add `--chart patches.csv --light light.csv --light-row 2`. The patch file has one row per patch with `patch_name`, `chart_row`, `chart_col` (from 0) and one column per wavelength in nm, in percent or 0–1; the light file has wavelength columns and one row per measurement. `--lux` prints the `--luminance-constant` that makes `--normalize luminance` correct for this camera and lens.
 
-As a guide, a mean ΔE00 near 1–2 is as good as a 3 × 3 matrix gets; above 4, look for a second light, glare on the chart or the wrong illuminant.
+As a guide, a mean ΔE00 near 1–2 is as good as a 3 × 3 matrix gets; above 4, look for a second light, glare on the chart or the wrong illuminant. The tool estimates the glare and prints the white balance to fuse with for this light.
 
 ### Several brackets: ND filters, occluders and masks
 

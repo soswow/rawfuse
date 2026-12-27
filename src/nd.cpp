@@ -118,7 +118,7 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
                                 const auto s = sample(frame, y, x, i, o);
                                 if (s.state != SampleState::usable || s.fraction <= 0) continue;
                                 const double expected = predicted ?
-                                    frame.effective * measurement.signal * std::exp2(-(*predicted)[colour]) : s.fraction;
+                                    frame.exposureAt(y) * measurement.signal * std::exp2(-(*predicted)[colour]) : s.fraction;
                                 if (expected < o.low || expected > 0.8 * o.high * frame.saturation(colour, frame.black(y, x)) ||
                                     relativeVariance(frame, colour, expected, s.extra) >= sampleVariance)
                                     continue;
@@ -130,7 +130,7 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
                                     if (block.sites[colour] == maxBlockSites) continue;
                                     ++block.sites[colour];
                                 }
-                                block.ev[colour].push_back(float(std::log2(frame.effective * measurement.signal / s.fraction)));
+                                block.ev[colour].push_back(float(std::log2(frame.exposureAt(y) * measurement.signal / s.fraction)));
                                 sites.push_back(uint32_t(i));
                             }
                         }
@@ -146,7 +146,7 @@ NDResult calibrateND(const MergeResult& merged, const std::vector<RawFrame>& ref
                                 if (fraction < o.low || fraction > o.high * frame.saturation(colour, black) ||
                                     relativeVariance(frame, colour, fraction, 0) >= driftVariance)
                                     continue;
-                                block.drift.push_back(float(std::log2(fraction / (frame.effective * measurement.signal))));
+                                block.drift.push_back(float(std::log2(fraction / (frame.exposureAt(y) * measurement.signal))));
                             }
                         }
                     }

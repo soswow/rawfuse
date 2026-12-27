@@ -7,6 +7,10 @@
 left, top right, bottom right, bottom left of the chart as printed. --overlay writes
 a picture with the measured boxes, to check that they sit on the patches.
 
+--chart names the chart: they look alike, but their colours and order differ. The
+X-Rite/Calibrite ColorChecker Classic has the greys along its long bottom edge. Hold
+the Datacolor SpyderCheckr 24 upright, with its logo top right and white top left.
+
 The reference is what each patch looks like under the photographed light, adapted to
 the ACES white. One exposure factor is fitted on the grey patches, so the numbers
 compare colour and not exposure. Needs numpy and OpenImageIO.
@@ -32,6 +36,21 @@ CLASSIC = (
     ("yellow", 81.80, 2.67, 80.41), ("magenta", 50.63, 51.28, -14.12), ("cyan", 49.57, -29.71, -28.32),
     ("white", 95.19, -1.03, 2.93), ("neutral 8", 81.29, -0.57, 0.44), ("neutral 6.5", 66.89, -0.75, -0.06),
     ("neutral 5", 50.76, -0.13, 0.14), ("neutral 3.5", 35.63, -0.46, -0.48), ("black", 20.64, 0.07, -0.46))
+
+# Datacolor's D50 Lab values of the SpyderCheckr 24, columns E to H of its colour data sheet V2, by
+# row of the upright card.
+SPYDER24 = (
+    ("card white", 96.04, 2.16, 2.60), ("primary cyan", 47.12, -32.52, -28.75), ("primary orange", 60.94, 38.21, 61.31),
+    ("aqua", 70.19, -31.85, 1.98), ("20% grey", 80.44, 1.17, 2.05), ("primary magenta", 50.49, 53.45, -13.55),
+    ("blueprint", 37.80, 7.30, -43.04), ("lavender", 54.38, 8.84, -25.71), ("40% grey", 65.52, 0.69, 1.86),
+    ("primary yellow", 83.61, 3.36, 87.02), ("pink", 49.81, 48.50, 15.76), ("evergreen", 42.03, -15.78, 22.93),
+    ("60% grey", 49.62, 0.58, 1.56), ("primary red", 41.05, 60.75, 31.17), ("violet", 28.88, 19.36, -24.48),
+    ("steel blue", 48.82, -5.11, -23.08), ("80% grey", 33.55, 0.35, 1.40), ("primary green", 54.14, -40.76, 34.75),
+    ("apple green", 72.45, -23.57, 60.47), ("classic light skin", 65.10, 18.14, 18.68), ("card black", 16.91, 1.43, -0.81),
+    ("primary blue", 24.75, 13.78, -49.48), ("sunflower", 71.65, 23.74, 72.28), ("classic dark skin", 36.13, 14.15, 15.78))
+
+# Charts with published colours: name, patches, and rows and columns.
+CHARTS = {"classic": ("ColorChecker Classic", CLASSIC, (4, 6)), "spydercheckr24": ("SpyderCheckr 24", SPYDER24, (6, 4))}
 
 # CIE daylight components S0, S1, S2, 380 to 780 nm in steps of 10.
 DAYLIGHT = np.array((
@@ -157,14 +176,18 @@ def observer(folder):
     raise SystemExit("spectral references need cmf/cmf_1931.json from the rawtoaces database; pass --database")
 
 
+def published(chart):
+    """XYZ of a published chart under the ACES white. Only colours under D50 are
+    published, so a different light is approximated by adapting them."""
+    return lab_to_xyz(np.array([p[1:] for p in CHARTS[chart][1]]), D50) @ adaptation(D50, ACES_WHITE, BRADFORD).T
+
+
 def references(args, illuminant):
     """Patch names, their grid (rows, columns) in reading order, and XYZ under the
     ACES white, relative to a perfect white diffuser."""
-    if args.chart == "classic":
-        # Only colours under D50 are published, so a different light is approximated
-        # by adapting them.
-        xyz = lab_to_xyz(np.array([p[1:] for p in CLASSIC]), D50)
-        return [p[0] for p in CLASSIC], (4, 6), xyz @ adaptation(D50, ACES_WHITE, BRADFORD).T, "published D50 colours"
+    if args.chart in CHARTS:
+        name, patches, grid = CHARTS[args.chart]
+        return [p[0] for p in patches], grid, published(args.chart), f"published D50 colours of the {name}"
     rows, nm, values = spectra(args.chart)
     try:
         cells = [(int(r["chart_row"]), int(r["chart_col"])) for r in rows]
@@ -213,7 +236,7 @@ def patch_centres(corners, grid):
     return boxes
 
 
-def measure(image, chart, grid, corners, gain_from=None):
+def measure(image, grid, corners):
     """Mean AP0 of every patch, its relative spread, and its box."""
     height, width = image.shape[:2]
     result = []
@@ -244,8 +267,58 @@ def evaluate(measured, reference):
     # What is left when the greys are made neutral: the matrix and lens, not the white balance.
     cast = (reference[neutral] @ np.linalg.inv(AP0_TO_XYZ).T / measured[neutral]).mean(0)
     balanced = lab(measured * cast @ AP0_TO_XYZ.T, ACES_WHITE)
+    # Light mirrored by the chart's surface adds the same amount to every patch, which shows most on
+    # the dark ones: fit the greys, now with the black one, as gain * reference + offset.
+    greys = np.hypot(target[:, 1], target[:, 2]) < 5
+    wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
+    glare, clean = None, np.full(len(measured), np.nan)
+    if greys.sum() >= 3 and reference[greys, 1].min() < 0.1:
+        fit = np.array([np.linalg.lstsq(np.stack((wanted[greys, k], np.ones(greys.sum())), 1) / wanted[greys, k][:, None],
+                                        measured[greys, k] / wanted[greys, k], rcond=None)[0] for k in range(3)])
+        if np.all(fit[:, 0] > 0):
+            glare = fit[:, 1] / fit[:, 0]
+            clean = delta_e_2000(target, lab((measured - fit[:, 1]) / fit[:, 0] @ AP0_TO_XYZ.T, ACES_WHITE))
     return {"gain": gain, "neutral": neutral, "target": target, "lab": scaled, "delta": delta_e_2000(target, scaled),
-            "balanced_delta": delta_e_2000(target, balanced), "cast": cast / cast[1]}
+            "balanced_delta": delta_e_2000(target, balanced), "cast": cast / cast[1],
+            "glare": glare, "clean_delta": clean}
+
+
+def white_balance(report, measured, reference, neutral):
+    """Camera multipliers that make the greys neutral, from the ones the image was fused with."""
+    try:
+        matrix = np.array(report["matrix"]["values"], float).reshape(3, 3)
+        used = np.array(report["white_balance"]["multipliers"], float).reshape(3)
+        camera = measured[neutral] @ np.linalg.inv(matrix).T / used
+    except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+        return None
+    wanted = reference[neutral] @ np.linalg.inv(AP0_TO_XYZ).T
+    result = (wanted / camera).mean(0)
+    return result / result[1] if np.all(np.isfinite(result)) and np.all(result > 0) else None
+
+
+def better_match(image, corners, chart, mean):
+    """Describes a published chart, or another order of the corners, that fits the image far
+    better than what was asked for, if there is one."""
+    best = None
+    for key, (name, _, grid) in CHARTS.items():
+        reference = published(key)
+        for clockwise in (True, False):
+            for first in range(4):
+                order = [corners[(first + (k if clockwise else -k)) % 4] for k in range(4)]
+                if (key, clockwise, first) == (chart, True, 0):
+                    continue
+                try:
+                    found = evaluate(np.array([p[0] for p in measure(image, grid, order)]), reference)
+                except SystemExit:
+                    continue
+                error = float(found["balanced_delta"].mean())
+                if best is None or error < best[0]:
+                    best = error, key, name, order
+    if best is None or not best[0] < 0.5 * mean:
+        return None
+    _, key, name, order = best
+    return (f"this looks like a {name}" + ("" if order == list(corners) else " with its corners marked in another order") +
+            f": try --chart {key} --corners " + " ".join(f"{y:g},{x:g}" for y, x in order))
 
 
 def to_srgb(xyz):
@@ -281,8 +354,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("image", type=Path, help="ACES EXR written by rawfuse")
     parser.add_argument("--corners", type=point, nargs=4, required=True, metavar="ROW,COL")
-    parser.add_argument("--chart", default="classic", metavar="classic|CSV",
-                        help="published ColorChecker Classic colours, or a CSV of measured patch reflectances with "
+    parser.add_argument("--chart", default="classic", metavar="classic|spydercheckr24|CSV",
+                        help="published ColorChecker Classic or SpyderCheckr 24 colours, or a CSV of measured patch reflectances with "
                              "chart_row, chart_col and wavelength columns (default: classic)")
     parser.add_argument("--light", metavar="D55|3200K|CSV",
                         help="the light on the chart, for measured spectra (default: the image's illuminant, or D50)")
@@ -311,7 +384,7 @@ def main():
         raise SystemExit("the image is in camera colours; fuse it with --space aces")
 
     names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
-    patches = measure(image, args.chart, grid, args.corners)
+    patches = measure(image, grid, args.corners)
     result = evaluate(np.array([p[0] for p in patches]), reference)
 
     print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
@@ -331,11 +404,26 @@ def main():
         print(f"{name:18}{numbers[0]}{numbers[1]}{result['delta'][i]:7.2f}{result['balanced_delta'][i]:16.2f}  {', '.join(notes)}")
     summary = {}
     print()
-    for key, label in (("delta", "as rendered"), ("balanced_delta", "with greys made neutral")):
+    for key, label in (("delta", "as rendered"), ("balanced_delta", "with greys made neutral"),
+                       ("clean_delta", "and glare removed")):
         d = result[key]
+        if np.isnan(d).any():
+            continue
         summary[label.replace(" ", "_")] = {"mean": float(d.mean()), "median": float(np.median(d)), "max": float(d.max())}
         print(f"dE00 {label:24} mean {d.mean():.2f}  median {np.median(d):.2f}  max {d.max():.2f} ({names[int(d.argmax())]})")
     print("remaining cast on greys: R x {:.4f}, B x {:.4f} would make them neutral".format(*result["cast"][[0, 2]]))
+    multipliers = white_balance(report, np.array([p[0] for p in patches]), reference, result["neutral"])
+    if multipliers is not None:
+        print("for this light, fuse with --wb custom:" + ",".join(f"{v:.4f}" for v in multipliers))
+    if result["glare"] is not None:
+        share = 100 * float(result["glare"][1])
+        print(f"glare on the chart: {share:.1f}% of a white surface" +
+              (" (much: the chart mirrors a bright surface, so trust only the last dE00 line)" if share > 2 else ""))
+
+    # Published colours only: a chart measured by its owner is known to be the right one.
+    hint = args.chart in CHARTS and better_match(image, args.corners, args.chart, result["balanced_delta"].mean()) or None
+    if hint:
+        print(f"\nwarning: {hint}")
 
     constant = None
     if args.lux is not None:
@@ -347,8 +435,10 @@ def main():
         constant = args.lux / math.pi * scale * result["gain"] / f_number ** 2
         print(f"\nluminance: pass --luminance-constant {constant:.4f} for this camera and lens (nominal 1.2)")
     if args.json:
-        args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary,
-                                         "grey_cast": result["cast"].tolist(), "luminance_constant": constant}, indent=2) + "\n")
+        args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary, "warning": hint,
+                                         "grey_cast": result["cast"].tolist(),
+                                         "white_balance": None if multipliers is None else multipliers.tolist(),
+                                         "glare": None if result["glare"] is None else result["glare"].tolist(), "luminance_constant": constant}, indent=2) + "\n")
     if args.overlay:
         overlay(args.overlay, image, [p[2] for p in patches], result["gain"])
 

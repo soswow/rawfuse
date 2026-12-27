@@ -795,6 +795,42 @@ class ReviewTests(ReviewBase):
         self.assertFalse(report["groups"][0]["exposure_steps"][0]["applied"])
         self.assertTrue(any("differs from EXIF by 0.50 EV" in w for w in report["warnings"]))
 
+    def test_uneven_shutter_is_measured_and_corrected(self):
+        # Rows are open for up to 0.3 ms less or 0.4 ms more than their label, as with an electronic
+        # first curtain: 0.9 EV at 1/2000 s and nothing at 1/8 s.
+        size = 192
+        delay = lambda y: 3.5e-4 * (2 * y / (size - 1) - 1) + 5e-5 * (2 * y / (size - 1) - 1) ** 2
+        scene = lambda x: 0.05 * 2 ** (15 * x / size)
+        frames = []
+        for k, label in enumerate((2000, 500, 125, 32, 8)):
+            frames.append(self.folder / f"{k}.dng")
+            dng(frames[-1], (1, label), lambda y, x, c: min(1, scene(x) * (1 / label + delay(y))),
+                width=size, height=size)
+        report, rgb = self.fuse("even", *frames, "--normalize", "none")
+        shutter = report["groups"][0]["shutter"]
+        self.assertTrue(shutter["applied"])
+        close(shutter["first_row_seconds"], -3e-4, 0.1)
+        close(shutter["last_row_seconds"], 4e-4, 0.1)
+        # The brightest columns are measured by the shortest frame alone.
+        x = size - 14
+        first, last = (rgb["G"][y * size + x] for y in (8, size - 9))
+        close(last / first, 1, 0.04)
+        _, exif = self.fuse("exif", *frames, "--normalize", "none", "--exposures", "exif")
+        self.assertGreater(exif["G"][(size - 9) * size + x] / exif["G"][8 * size + x], 1.8)
+
+    def test_brighter_sky_is_not_taken_for_an_uneven_shutter(self):
+        # The top of the scene brightens by 10% between two slow frames.
+        size = 192
+        frames = []
+        for k, label in enumerate((60, 15, 4)):
+            frames.append(self.folder / f"{k}.dng")
+            dng(frames[-1], (1, label), lambda y, x, c: min(1, 0.4 * 2 ** (5 * x / size) / label *
+                                                           (1.1 if k == 1 and y < size / 3 else 1)),
+                width=size, height=size)
+        report, _ = self.fuse("sky", *frames)
+        shutter = report["groups"][0]["shutter"]
+        self.assertFalse(shutter and shutter["applied"])
+
     def test_motion_does_not_bias_measured_exposure(self):
         # The long frame moved by two sites over texture that clips in part of it:
         # sites bright in the long frame drop out, those dark in it stay.

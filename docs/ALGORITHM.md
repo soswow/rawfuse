@@ -46,11 +46,19 @@ LibRaw opens each frame and supplies the unprocessed mosaic. LibRaw's own proces
 
 ### 3. Measured exposures
 
-Shutter times in EXIF are rounded labels, often by 0.05–0.1 EV per frame, and the error repeats at each setting. For each pair of neighbouring frames in a group, sites usable in both, without a dark-model correction and at least `max(0.03, low)` in the shorter frame give `x_long / x_short`. The median of at least 2,000 such ratios replaces the EXIF ratio of that step, unless it differs by more than 0.25 EV or most comparable sites disagree with it (both reported as warnings).
+Shutter times in EXIF are rounded labels, often by 0.05–0.1 EV per frame, and the error repeats at each setting. For each pair of neighbouring frames in a group, sites usable in both, without a dark-model correction and at least `max(0.03, low)` in the shorter frame give `x_long / x_short`. The median of at least 2,000 such ratios replaces the EXIF ratio of that step, unless it differs by more than 0.25 EV (plus what a delay of 0.1 ms does to the shorter time) or most comparable sites disagree with it (both reported as warnings).
 
 Which sites enter must not depend on which frame happened to see them brighter. Once anything moves, a site bright in the long frame clips and drops out while one dark in it stays, and a plain median reads low (0.12–0.19 EV for a two-site shift). So with `d = ln(x_long / x_short)` and `q = ln(x_long · x_short) / 2`, the range limits allow `d` only up to `D = 2·min(q − ln low, ln high − q)`; sites are kept where `|d − ratio| ≤ D − ratio`, which cuts both sides at the same distance, and dropped where the short frame's own neighbourhood would clip in the long one. The ratio is found by iterating from the EXIF value.
 
-Large frames are sampled on an odd-stride grid, retried at full resolution when that leaves too few ratios. A step without a usable measurement takes the correction (measured / EXIF ratio) of a measured step with the same two exposure times and EXIF ratio in another group, typically the plain bracket for an ND bracket whose short frames are nearly black; otherwise it keeps the EXIF ratio. The chained ratios are scaled so the group's geometric-mean exposure equals the EXIF one, so absolute levels still follow the metadata. `--exposures exif` skips this step. The report lists each step's EXIF, measured and used ratio and each frame's correction.
+Large frames are sampled on an odd-stride grid, retried at full resolution, then with sites down to 0.004, when that leaves too few ratios. A step without a usable measurement takes the correction (measured / EXIF ratio) of a measured step with the same two exposure times and EXIF ratio in another group, typically the plain bracket for an ND bracket whose short frames are nearly black; otherwise it keeps the EXIF ratio. The chained ratios are scaled so the group's geometric-mean exposure equals the EXIF one, so absolute levels still follow the metadata. `--exposures exif` skips this step and the next. The report lists each step's EXIF, measured and used ratio and each frame's correction.
+
+**Rows of one frame need not have equal exposures.** With an electronic first curtain the sensor starts row by row and a mechanical curtain ends the exposure. The two do not travel alike, and the lens sees the mechanical one at an angle, so one edge of the image is exposed longer than the other. The error is a time, the same at every shutter speed: nothing at 1/20 s, most of the light at 1/5000 s. It is measured as one curve per group,
+
+`t(y) = t + c₁y + c₂y² + c₃y³`, with `y` from −1 (first row) to 1 (last),
+
+from the ratios of neighbouring frames in 24 bands of rows, down to a signal of 0.004. A robust least-squares fit takes the curve and each step's own ratio together. The scene changes a ratio by the same factor at any speed, whereas this error grows as the time shrinks; that tells them apart. The curve is used only if it explains the bands clearly better than equal rows, was seen over at least 60% of the height, stays under 2 ms and changes the shortest frame by more than about 0.01 EV. A group that cannot show it (a nearly black ND bracket) borrows another's. Every later step then uses each row's own exposure, never less than a tenth of the frame's. The report has it per group as `shutter`.
+
+On a Canon EOS R6 with an electronic first curtain, four brackets of different scenes gave −0.19 ms for the first row and +0.35 ms for the last, that is −2.7 and +1.3 EV at 1/5000 s. Two fast frames fused alone then differed from the slow ones by 0.02 EV or less in every band of rows, against up to 0.5 EV before. With the mechanical shutter the curve is about ±0.05 ms.
 
 ### 4. Noise model
 
@@ -219,11 +227,24 @@ Prints, for a zero-based active-area pixel, every number between the files and t
 
 ### Colour accuracy (`tools/colorchecker.py`)
 
-Compares a fused photograph of a 24-patch chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports two figures: as rendered, and with the remaining grey cast removed. A large first and small second figure means the white balance is off; a large second figure means the matrix, the lens or the lighting is.
+Compares a fused photograph of a 24-patch chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports three figures: as rendered, with the remaining grey cast removed, and with glare removed too. A large first and small second figure means the white balance is off, and the tool prints the `--wb custom:` that corrects it. A large second and small third means the chart mirrors a bright surface: glare adds the same light to every patch, so it is the offset of a line through the greys. A large third figure means the matrix or the light is.
 
 - `--chart classic` uses the published D50 colours of the ColorChecker Classic. Under any other light these are only adapted, which adds an error of its own.
+- `--chart spydercheckr24` uses Datacolor's published D50 colours of the SpyderCheckr 24. When another published chart, or another order of the corners, fits much better than what was asked for, the tool says so.
 - `--chart FILE.csv --light FILE.csv` uses the chart's measured reflectances and the light's measured spectrum. This is the reference to trust. The reference XYZ is adapted to the ACES white with CAT02, as rawtoaces' spectral solver does.
 - `--lux` with the illuminance measured at the chart prints the `--luminance-constant`. It assumes matte patches lit evenly.
+
+Measured on a SpyderCheckr 24 with a Canon EOS R6 and a fisheye lens, mean ΔE00 with the greys balanced and glare removed (the light was not measured, so the reference is only adapted from D50):
+
+| Light | Glare on the chart | `--matrix spectral` | `metadata` |
+|---|---|---|---|
+| Direct sun | 0.5% | 1.6 | 2.2 |
+| Open shade | 0.7% | 1.8 | 2.6 |
+| Room, window light | 1.0% | 1.6 | 2.5 |
+| Covered veranda | 1.7% | 2.6 | 3.7 |
+| Amber lamp, about 1700 K | 2.6% | 5.7 | 6.1 |
+
+Datacolor's sheet and ArgyllCMS's own measurement of this chart differ by 1.4, and the best matrix fitted to the chart itself scores no better than `spectral` in sun and shade. `spectral` was the better of the two in every light. Three single photos without clipped patches, developed with rawtoaces, agree with `rawfuse` within 0.04 ΔE00 on every patch.
 
 ## Errors and warnings
 
@@ -259,6 +280,7 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 
 - Variance covers the sensor noise model and interpolation weights. It excludes uncertainty in measured exposures, attenuation, colour transforms and flat-field fits. Repaired sites share donors, so their covariance is not fully modelled. The steep-edge estimate is nonlinear: its variance is the linear kernel's, rescaled to the estimate, not propagated through the sites beyond that kernel. Lower bounds count as values in the edge window, as they do in the linear kernels, and their flag reaches the output. Interpret lower bounds and repairs through the flags.
 - Measured exposure ratios include any change of the light between neighbouring frames. A steady change during a bracket is absorbed into the exposures; a large one is rejected by the 0.25 EV limit.
+- The sensor response is taken as linear. The Canon EOS R6 reads about 2% high near the top of its range (0.8% at 4,500 DN, 1.4% at 7,500, 2.3% at 10,500, against below 3,000), the same in every scene. Colours whose channels come from different parts of the range shift by up to about 1 ΔE00.
 - A measured noise model assumes a mostly static bracket at one ISO; at least a tenth of the shot-noise tiles must be free of motion and texture.
 - One flat field, the reference frame's, is applied to every frame (relative to the pixel read when frames are interpolated, then to the merged result). Captures whose physical vignetting changes between frames need a deliberate per-frame calibration, not an average of maps.
 - `blocks_flagged` are diagnostic and do not change the composition.

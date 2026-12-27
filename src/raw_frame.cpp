@@ -571,7 +571,6 @@ Preparation prepareFrames(const FrameGroups& groups, const Sidecars& sidecars,
     size_t undated = 0;
     Preparation result;
     result.darkFits.resize(groups.size());
-    result.exposureSteps.resize(groups.size());
     for (size_t g = 0; g < groups.size(); ++g) {
         const Mask empty;
         const auto& validity = sidecars.valid.empty() ? empty : sidecars.valid[g];
@@ -586,7 +585,7 @@ Preparation prepareFrames(const FrameGroups& groups, const Sidecars& sidecars,
     }
     // Exposure ratios first: the noise fit compares frames at their true ratios.
     auto byExposure = [](const RawFrame& a, const RawFrame& b) { return a.effective < b.effective; };
-    result.exposureSteps = measureExposures(groups, o, warnings);
+    result.exposures = measureExposures(groups, o, warnings);
     for (auto* group : groups) std::stable_sort(group->begin(), group->end(), byExposure);
     result.noiseFits = assignNoise(groups, o, warnings);
     for (size_t g = 0; g < groups.size(); ++g) {
