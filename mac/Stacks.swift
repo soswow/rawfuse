@@ -8,19 +8,21 @@ import Observation
     private(set) var models: [AppModel] = []
     /// Asks SwiftUI for a new window, which then calls `add`.
     @ObservationIgnored var newWindow: (() -> Void)?
-    /// What the next windows will show, and the window they become tabs of.
-    @ObservationIgnored private var pending: [(urls: [URL], host: AppModel?)] = []
+    /// A window to open: what it will show, whose tab it becomes (the latest window's if nil),
+    /// and whether it comes to the front.
+    private struct Next { let urls: [URL], host: AppModel?, isSelected: Bool }
+    @ObservationIgnored private var pending: [Next] = []
     @ObservationIgnored private var isOpening = false  // A new window was asked for
-    @ObservationIgnored private var hosts: [ObjectIdentifier: AppModel] = [:]
+    @ObservationIgnored private var hosts: [ObjectIdentifier: (model: AppModel, isSelected: Bool)] = [:]
 
     /// The model of a new window.
     func add() -> AppModel {
         isOpening = false
-        let model = AppModel()
+        let model = AppModel(), latest = models.last
         models.append(model)
         if !pending.isEmpty {
             let next = pending.removeFirst()
-            if let host = next.host { hosts[ObjectIdentifier(model)] = host }
+            if let host = next.host ?? latest { hosts[ObjectIdentifier(model)] = (host, next.isSelected) }
             if !next.urls.isEmpty { model.receive(next.urls) }
             DispatchQueue.main.async { self.openNext() }  // Windows open one by one, to keep their order
         }
@@ -33,17 +35,19 @@ import Observation
         newWindow()
     }
 
-    /// Opens a window for each list of files, as tabs of `host` if one is given.
-    func open(_ stacks: [[URL]], besides host: AppModel? = nil) {
-        pending += stacks.map { ($0, host) }
+    /// Opens a tab for each list of files, in the window of `host`. `selecting` brings the
+    /// first of them to the front.
+    func open(_ stacks: [[URL]], besides host: AppModel?, selecting: Bool = false) {
+        pending += stacks.enumerated().map { Next(urls: $1, host: host, isSelected: selecting && $0 == 0) }
         openNext()
     }
 
     /// Files opened from the Finder or dropped on the Dock icon.
     func receive(_ urls: [URL]) {
         var stacks = FuseSetup.stacks(in: urls)
-        if let front = (models.first { $0.window?.isKeyWindow == true } ?? models.last), front.isEmpty, !stacks.isEmpty { front.receive(stacks.removeFirst()) }
-        open(stacks)
+        let front = models.first { $0.window?.isKeyWindow == true } ?? models.last, isFree = front?.isEmpty != false
+        if let front, isFree, !stacks.isEmpty { front.receive(stacks.removeFirst()) }
+        open(stacks, besides: front, selecting: !isFree)
     }
 
     /// Called once the window of a model exists.
@@ -59,11 +63,11 @@ import Observation
                 self?.models.removeAll { $0 === model }
             }
         }
-        guard let host = hosts.removeValue(forKey: ObjectIdentifier(model))?.window else { return }
+        guard let (hostModel, isSelected) = hosts.removeValue(forKey: ObjectIdentifier(model)), let host = hostModel.window else { return }
         DispatchQueue.main.async {  // Not while SwiftUI is still setting the window up
+            let shown = host.tabGroup?.selectedWindow ?? host
             (host.tabGroup?.windows.last ?? host).addTabbedWindow(window, ordered: .above)
-            // A new empty tab is there to be used; tabs of split brackets follow the one in front.
-            (model.isEmpty ? window : host).makeKeyAndOrderFront(nil)
+            (isSelected ? window : shown).makeKeyAndOrderFront(nil)
         }
     }
 

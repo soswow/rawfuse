@@ -50,7 +50,7 @@ private struct Menus: Commands {
         let _ = Stacks.shared.newWindow = { [openWindow] in openWindow(id: "stack") }  // The menus exist before any window
         CommandGroup(replacing: .newItem) {
             Button("New Window") { openWindow(id: "stack") }.keyboardShortcut("n")
-            Button("New Tab") { Stacks.shared.open([[]], besides: model) }.keyboardShortcut("t").disabled(model == nil)
+            Button("New Tab") { Stacks.shared.open([[]], besides: model, selecting: true) }.keyboardShortcut("t").disabled(model == nil)
             Divider()
             Group {
                 Button("Open Image…") { model?.chooseImage() }.keyboardShortcut("o")
