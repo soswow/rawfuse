@@ -33,10 +33,15 @@ what is not done.
 
 ## rawtoaces
 
-Worth fixing upstream; rawfuse works around both ([Colour](docs/ALGORITHM.md#11-colour)).
+rawfuse works around both ([Colour](docs/ALGORITHM.md#11-colour)). Once they are fixed in a
+release, the workarounds can go.
 
-- `D65_to_ACES` maps D65 to XYZ (0.9484, 1.0000, 1.0093) instead of the ACES white (0.9526, 1, 1.0088).
-- The scale of the DNG matrix follows the white balance multipliers' scale.
+- `D65_to_ACES` maps D65 to XYZ (0.9484, 1.0000, 1.0093) instead of the ACES white
+  (0.9526, 1, 1.0088). The cause is a typo in rawtoaces' D65 white, 0.9547 for 0.95047.
+  Fixed in the open
+  [rawtoaces#379](https://github.com/AcademySoftwareFoundation/rawtoaces/pull/379).
+- The scale of the DNG matrix follows the white balance multipliers' scale. Fixed in the draft
+  [rawtoaces#377](https://github.com/AcademySoftwareFoundation/rawtoaces/pull/377), no. 4.
 
 ## Later
 
