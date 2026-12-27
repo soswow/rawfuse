@@ -55,13 +55,16 @@ func testCommand() throws {
     setup.addBracket()
     equal(setup.problem, "“bracket 2” has no photos.")
     setup.add([photos[0]], to: setup.brackets[1].id)
-    setup.brackets[1].filter = .known
+    setup.brackets[1].isFiltered = true
+    equal(setup.brackets[1].filter, .measured)
+    setup.brackets[1].measuresFilter = false
     check(setup.problem != nil, "a known filter needs its strength")
     setup.brackets[1].stops = "9.5, 10,10.5"
     setup.brackets[1].masks[.contribution] = URL(filePath: "/x/m.png")
     equal(setup.problem, nil)
     equal(setup.arguments(output: out, force: false).prefix(2), ["--groups", "/x/o.groups.json"])
-    let json = try JSONSerialization.jsonObject(with: setup.manifest!) as! [String: [[String: Any]]]
+    let root = try JSONSerialization.jsonObject(with: setup.manifest!) as! [String: Any], json = ["groups": root["groups"] as! [[String: Any]]]
+    equal((root["settings"] as! [String: Any])["white"] as? String, "illuminant:D55")
     equal(json["groups"]![1]["ev"] as! [Double], [9.5, 10, 10.5])
     equal(json["groups"]![1]["contribution_mask"] as! String, "/x/m.png")
     check(json["groups"]![0]["ev"] == nil, "the main bracket has no filter")
@@ -83,6 +86,9 @@ func testCommand() throws {
     try again.load(file)
     equal(again.output, folder.appending(path: "set.exr"))
     equal(again.manifest, setup.manifest)
+    equal(again.recipe, setup.recipe)
+    equal([again.whiteText, again.other], ["D55", setup.other])
+    check(again.white == .illuminant && again.align == .apply && !again.removeFringes, "the settings come back")
     check(String(decoding: again.manifest!, as: UTF8.self).components(separatedBy: "drift_mask").count == 2, "only the filtered bracket has a drift mask")
     equal(again.brackets.map(\.photos.count), [3, 1, 1])
     try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"], "valid_mask": "m.png"}, {"name": "b", "frames": ["q.dng"], "ev": "auto"}]}"#.utf8).write(to: file)
@@ -90,6 +96,14 @@ func testCommand() throws {
     equal(again.brackets.map { $0.photos[0].path }, [folder.path + "/p.dng", folder.path + "/q.dng"])
     equal(again.brackets[0].masks[.valid]?.path, folder.path + "/m.png")
     equal(again.brackets[1].filter, .measured)
+    equal(again.white, .illuminant)  // A file without settings leaves them
+    try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"]}], "settings": {"white": "custom:2,1,1.5", "brightness": "luminance", "f_number": "8"}}"#.utf8).write(to: file)
+    try again.load(file)
+    equal([again.whiteText, again.fNumber, again.other], ["2,1,1.5", "8", ""])
+    check(again.white == .custom && again.align == .off && again.removeFringes, "what the settings leave out is the default")
+    try Data(#"{"groups": [{"name": "a", "frames": ["x.dng"]}], "settings": {"white": "purple"}}"#.utf8).write(to: file)
+    do { try again.load(file); check(false, "an unknown setting") } catch { equal([again.whiteText, again.brackets[0].photos[0].lastPathComponent], ["2,1,1.5", "p.dng"]) }
+    again.addBracket()
     try Data("{}".utf8).write(to: file)
     do { try again.load(file); check(false, "a report is no manifest") } catch { equal(again.brackets.count, 2) }
 
@@ -104,6 +118,10 @@ func testCommand() throws {
     equal(parts([1, 3, 9, 2, 6, 12]), [3, 3])  // Other times in each
     equal(parts([8, 4, 2, 9, 5, 3]), [3, 3])
     equal(parts([2, 1, 4, 2, 1, 4]), [3, 3])   // 0 − +
+    equal(Exposure(time: 1 / 800, aperture: nil, iso: 100).stops(above: Exposure(time: 1 / 100, aperture: nil, iso: 100)), -3)
+    equal(Exposure(time: 1, aperture: 4, iso: 400).stops(above: Exposure(time: 1, aperture: 2, iso: 100)), 0)
+    equal(Bracket(name: "a", photos: six).middlePhoto, six[3])
+    equal(Bracket(name: "a").middlePhoto, nil)
     var shot = FuseSetup()
     shot.add(six)
     shot.split(shot.brackets[0].id, into: [Array(six[0..<3]), Array(six[3...])])
@@ -170,6 +188,18 @@ func testMask() throws {
     equal(setup.maskURL(for: setup.brackets[0], .contribution, of: again)?.lastPathComponent, "o-a-b-contribution-mask.png")
     equal(setup.maskURL(for: setup.brackets[0], .valid, of: mask)?.lastPathComponent, "mask.png")
     equal(setup.maskURL(for: setup.brackets[0], .valid, of: try Mask(url: file))?.lastPathComponent, "o-a-b-valid-mask-2.png")
+    // An edited mask keeps its file, to save to it again.
+    let edited = try Mask(url: first)
+    edited.begin(); edited.fillAll { 255 - $0 }; edited.end("Invert", nil)
+    check(!edited.isSaved && edited.saveURL == first, "\(String(describing: edited.saveURL))")
+    try edited.write(to: edited.saveURL!)
+    equal(try Mask(url: first).selected, edited.selected)
+    equal(setup.uses(of: first), 1)
+    setup.brackets[0].masks[.contribution] = first
+    equal([setup.uses(of: first), setup.uses(of: file), setup.uses(of: nil)], [2, 0, 0])
+    edited.url = folder.appending(path: "m.tif")
+    equal(edited.saveURL, nil)
+    equal(Mask(width: 2, height: 2).saveURL, nil)
     do { _ = try Mask(url: folder.appending(path: "none.png")); check(false, "a missing file must fail") } catch { check(error.localizedDescription.contains("none.png"), "\(error)") }
 }
 
@@ -231,6 +261,7 @@ func testFuseAndExplain() async throws -> LoadedImage {
     let image = try LoadedImage(url: output)
     equal(image.space, .aces)
     equal(image.report?.inputs.count, 3)
+    equal(image.sources, photos.map { $0.standardizedFileURL.path })
     check(image.report?.whiteBalance?.multipliers.count == 3 && image.report?.matrix?.values?.count == 3, "colour in the report")
     check(image.flags != nil && image.median > 0 && image.bright >= image.median, "levels and flags")
     let pixel = try image.read(row: 9, col: 13), shown = image.rgb(row: 9, col: 13)
@@ -260,9 +291,11 @@ func testFuseAndExplain() async throws -> LoadedImage {
     mask.fillAll { _ in 255 }
     try mask.write(to: folder.appending(path: "valid.png"))
     setup.brackets[1].masks[.valid] = folder.appending(path: "valid.png")
+    setup.chart = .init(photos: photos.map { $0.standardizedFileURL.path }, width: 96, height: 64, kind: "classic", corners: Array(repeating: CGPoint(x: 1, y: 2), count: 4))
     let grouped = folder.appending(path: "grouped.exr")
     try await fuse(setup, grouped)
     equal(try LoadedImage(url: grouped).report?.groups.map(\.name), ["main", "bracket 2"])
+    equal(ChartMemory.mark(in: folder.appending(path: "grouped.groups.json"))?.corners.count, 4)
 
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["-o", folder.appending(path: "x.exr").path, "/none.dng"]) { log.add($0) }
     check(status != 0 && log.all.last?.contains("none.dng") == true, "a failure is reported: \(log.all)")
@@ -303,6 +336,122 @@ func testStopping() async throws {
     stopped.stop()
     let status = try? await stopped.run(URL(filePath: "/usr/bin/true"), []) { _ in }
     check(status != nil && status != 0, "a program stopped before it starts does not run")
+}
+
+/// A chart stays marked when its photos are fused again, in part or as an image of the same size.
+func testChartMemory() throws {
+    let corners = [CGPoint(x: 1.5, y: 2), CGPoint(x: 9, y: 2), CGPoint(x: 9, y: 7), CGPoint(x: 1, y: 7)]
+    var memory = ChartMemory()
+    memory.remember(.init(photos: ["/a", "/b"], width: 96, height: 64, kind: "spydercheckr24", corners: corners))
+    memory.remember(.init(photos: ["/c"], width: 96, height: 64, kind: "classic", corners: corners.reversed()))
+    memory = try JSONDecoder().decode(ChartMemory.self, from: JSONEncoder().encode(memory))
+    equal(memory.mark(in: ["/b", "/x"], 96, 64)?.corners, corners)
+    equal(memory.mark(in: ["/b"], 96, 64)?.kind, "spydercheckr24")
+    equal(memory.mark(in: ["/b"], 64, 96), nil)  // Turned
+    equal(memory.mark(in: ["/x"], 96, 64), nil)
+    memory.remember(.init(photos: ["/b", "/x"], width: 96, height: 64, kind: "classic", corners: corners))
+    equal(memory.marks.count, 2)
+    memory.forget(["/x"], 96, 64)
+    // In a project.
+    let file = folder.appending(path: "chart.groups.json")
+    try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"], "valid_mask": "m.png"}]}"#.utf8).write(to: file)
+    equal(ChartMemory.mark(in: file), nil)
+    var opened = FuseSetup()
+    try opened.load(file)
+    let chart = ChartMemory.Mark(photos: [folder.path + "/p.dng"], width: 96, height: 64, kind: "spydercheckr24", corners: corners)
+    opened.chart = .init(photos: ["/other.dng"], width: 96, height: 64, kind: "classic", corners: corners)
+    check(!opened.isEdited, "the chart of other photos is not kept")
+    opened.chart = .init(photos: chart.photos, width: 96, height: 64, kind: "classic", corners: corners.map { CGPoint(x: $0.x + 3956.2646, y: $0.y) })
+    check(opened.isEdited, "marking the chart is a change")
+    equal(ChartMemory.mark(in: file), nil)  // Not saved by itself
+    try opened.save(to: file)
+    equal(opened.isEdited, false)
+    check(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("3957.76"), "saved with short numbers")
+    opened.chart = chart
+    try opened.save(to: file)
+    equal(ChartMemory.mark(in: file), chart)
+    opened = FuseSetup()
+    try opened.load(file)
+    equal(opened.chart, chart)
+    equal(opened.brackets[0].masks[.valid]?.path, folder.path + "/m.png")
+    let marked = try JSONSerialization.jsonObject(with: opened.manifest!) as! [String: Any]
+    equal((marked["chart"] as! [String: Any])["corners"] as! [[Double]], [[2, 1.5], [2, 9], [7, 9], [7, 1]])  // Row, column
+    let recipe = opened.recipe
+    opened.chart = nil
+    equal(opened.recipe, recipe)  // The result stays the same
+    try opened.save(to: file)
+    check(!String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("chart"), "removed")
+
+    var setup = FuseSetup()
+    setup.add(photos)
+    // One bracket gets a file for its chart, but is fused as before.
+    setup.chart = .init(photos: [photos[0].standardizedFileURL.path], width: 96, height: 64, kind: "classic", corners: corners)
+    check(setup.manifest != nil && !setup.arguments(output: file, force: false).contains("--groups"), "\(setup.arguments(output: file, force: false))")
+    setup.brackets[0].photos.removeFirst()
+    equal(setup.manifest, nil)  // The chart of other photos
+    setup.white = .reference
+    check(setup.manifest != nil && !setup.arguments(output: file, force: false).contains("--groups"), "a file for the settings of one bracket")
+    setup = FuseSetup()
+    setup.add(photos)
+    let paths = photos.map { $0.standardizedFileURL.path }
+    equal(setup.sameView(as: [paths[1]]), [paths[1], paths[0], paths[2]])
+    equal(setup.sameView(as: ["/x"]), ["/x"])
+    setup.align = .apply  // Each photo of a hand-held bracket shows another view
+    equal(setup.sameView(as: [paths[1]]), [paths[1]])
+    equal(memory.marks.map(\.photos), [["/c"]])
+}
+
+/// A project opens with the image made from it, and knows whether it still fits.
+func testProject() async throws {
+    var setup = FuseSetup()
+    setup.add(photos)
+    check(!setup.isEdited, "photos that were only added are no loss")
+    setup.demosaic = .mhc
+    check(setup.isEdited, "settings are")
+    let output = folder.appending(path: "project.exr"), file = setup.manifestURL(for: output)
+    setup.output = output
+    try setup.save(to: file)
+    check(!setup.isEdited && setup.file == file && setup.outputChosen, "saved")
+    var opened = FuseSetup()
+    try opened.load(file)
+    equal(opened.result, nil)  // Not fused yet
+    equal(opened.existing, [])  // Its own project is no file to replace
+    try await fuse(setup, output)
+    // Made by hand or an earlier version: the image beside it, if its report fits.
+    try opened.load(file)
+    equal(opened.result?.url.path, output.path)
+    check(opened.isResultCurrent && !opened.isEdited, "found beside the project")
+    try setup.finish(FusedResult(url: output, digest: setup.digest))
+    let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+    equal((root["result"] as! [String: String])["file"], "project.exr")
+    try opened.load(file)
+    equal(opened, { var same = setup; same.brackets = opened.brackets; return same }())
+    check(opened.isResultCurrent, "up to date")
+    let mask = Mask(width: 96, height: 64), url = folder.appending(path: "project-mask.png")
+    mask.fillAll { _ in 255 }
+    try mask.write(to: url)
+    opened.brackets[0].masks[.valid] = url
+    check(!opened.isResultCurrent && opened.isEdited, "another mask")
+    opened.result = FusedResult(url: output, digest: opened.digest)
+    check(!opened.isResultCurrent, "a mask painted after the fuse")
+    opened.brackets[0].masks = [:]
+    opened.white = .reference
+    try opened.save(to: file)
+    var again = FuseSetup()
+    try again.load(file)
+    equal(again.result?.url.path, output.path)
+    check(!again.isResultCurrent && !again.isEdited, "saved since, but not fused")
+    // rawfuse reads the project as it is.
+    let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["--groups", file.path, "-o", folder.appending(path: "again.exr").path]) { log.add($0) }
+    check(status == 0, "\(log.all)")
+    // Another place for the result.
+    try again.finish(FusedResult(url: folder.appending(path: "elsewhere.exr"), digest: "x"))
+    equal(again.result?.url.path, output.path)
+    // The kind of name that others give such a file says nothing about the result.
+    let plain = folder.appending(path: "bracket/groups.json")
+    try Data(#"{"groups": [{"name": "a", "frames": ["a1.dng"]}]}"#.utf8).write(to: plain)
+    try again.load(plain)
+    check(again.projectURL == plain && !again.outputChosen && again.result == nil && again.output != output, "\(String(describing: again.output))")
 }
 
 /// What several windows must not mix up.
@@ -375,6 +524,8 @@ do {
     try testCommand()
     try testMask()
     try testStacks()
+    try testChartMemory()
+    try await testProject()
     try await testStopping()
     await testTurns()
     try await testOrientation()

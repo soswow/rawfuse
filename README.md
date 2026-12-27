@@ -78,7 +78,7 @@ open build-mac/Rawfuse.app
 ```
 
 1. **Drop the raw photos of one bracket** (or their folder) on the window. They are read where they are; nothing is copied.
-2. Check where the result is saved. It starts beside the photos and is named after them, such as `0A1A6803-6809.exr` with its report `0A1A6803-6809.json`. Fusing the same photos again adds `-2`, so no earlier result is replaced.
+2. Check where the result is saved. It starts beside the photos and is named after them, such as `0A1A6803-6809.exr` with its report `0A1A6803-6809.json`. Fusing the same photos again adds `-2`, so no earlier result is replaced; a project, described below, keeps its name and asks before it replaces its image.
 3. Press **Fuse**. The finished EXR opens in *Inspect*.
 
 **Several stacks at once.** Each window holds one stack, and windows can be tabs: *File > New Window* (⌘N) and *New Tab* (⌘T). Folders dropped on the app's Dock icon open as tabs of the front window, one each; drag a tab out to give it its own window. If one folder holds several brackets of different views, *Open as … Tabs* gives each its own tab. *Fuse > Fuse All Windows* (⌥⌘R) starts every stack that is not fused yet. Fuses take turns, because one alone uses the whole processor and about 2 GB; the tab titles show which is running. Each open image takes about 1 GB.
@@ -88,16 +88,16 @@ For a hand-held bracket, set *Camera* to *Hand-held*. *The same on the command l
 For photos through a dark filter, or with the sun blocked, drop all the brackets together and press *Split into … Brackets*, or press *Add Another Bracket* and drop them in its box. Then:
 
 1. Put the bracket that should supply most of the image first (the arrow moves one up). With the sun blocked in one bracket, that is the one.
-2. Set the filtered bracket's *Difference* to *Dark filter, measure it*. With several unfiltered brackets, *Compare with* the one that also sees the sun.
-3. Click a thumbnail to look at a photo, paint in *Masks* and press *Use in Fuse*. Whatever blocks the sun must be outside the first bracket's *Usable area* (paint it, then *Invert*). If the filter covers only part of the view, that part is its *Usable area*.
+2. Turn on *Dark filter (ND)* for the filtered bracket. Its strength is measured; turn off *Measure its strength* to type it instead. With several unfiltered brackets, *Compare with* the one that also sees the sun.
+3. Press *View* to see a bracket, or click one of its photos for a darker or brighter one. They are shown as dark or bright as they were shot, at one display exposure per bracket (*Auto* evens it out). That only changes what you look at; the fuse uses them all. The one in view is highlighted. *Masks* opens the mask that bracket already has; paint, then press *Save* (⌘S), or *Use in Fuse* for a new mask. Whatever blocks the sun must be outside the first bracket's *Usable area* (paint it, then *Invert*). If the filter covers only part of the view, that part is its *Usable area*.
 
 The lens's colour fringes are removed unless you switch that off in *Settings*; *Inspect* shows how large they were.
 
-After the fuse, *Inspect* shows how strong each filter was and warns when one number does not describe it. The brackets are saved beside the result as `….groups.json`, which the app opens again and `rawfuse --groups` reads.
+After the fuse, *Inspect* shows how strong each filter was and warns when one number does not describe it. The photos, masks, chart and settings are a project, saved beside the result as `….groups.json` with each fuse, or without one by *Save* (⌘S). *File > Open Project…* opens it with its finished image and says whether anything changed since that was made. A single bracket gets a project once its settings are not the defaults, its chart is marked or you save it. `rawfuse --groups` reads only the brackets from it; give it the settings as options, as listed in the app under *The same on the command line*.
 
 - **Inspect** shows the image at any exposure, and highlights above white on an HDR display. Click a pixel for its values, noise and flags; *Explain This Pixel* repeats the fuse and lists every step, so the raw files must still be where they were. Tick a flag to tint its pixels.
-- **Masks** paints bracket masks on the upright image and saves them as PNG beside the result.
-- **Colour check** compares a photographed ColorChecker Classic or SpyderCheckr 24 with its reference after you click its four corner patches. *Use in Fuse* takes over the white balance it finds for that light. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
+- **Masks** paints bracket masks on the upright image and saves them as PNG beside the result. *Save* writes an edited mask back to its own file.
+- **Colour check** compares a photographed ColorChecker Classic or SpyderCheckr 24 with its reference after you click its four corner patches. The marks are remembered for all photos of a tripod setup and for its fused results, and kept in the project when you save it, as `chart`: the type, the image size and the four corners as row and column. *Use in Fuse* takes over the white balance it finds for that light. It runs `tools/colorchecker.py` with Homebrew's Python and needs numpy and OpenImageIO's Python module.
 
 The app uses the libraries installed on the Mac that built it, so a copy does not run on another Mac.
 
@@ -111,7 +111,7 @@ prints the pixel's path from the raw numbers of every frame through the merge we
 
 ### Check the colour with a colour chart
 
-The tool knows two charts: the X-Rite or Calibrite ColorChecker Classic, and the Datacolor SpyderCheckr 24 (`--chart spydercheckr24`; hold it upright, logo top right and white top left).
+The tool knows two charts: the X-Rite or Calibrite ColorChecker Classic, and the Datacolor SpyderCheckr 24 (`--chart spydercheckr24`; upright, its logo is top right and white top left). If the chart lies another way round, go by its patches: white, blue-green, brown and black for the SpyderCheckr 24; dark brown, blue-green, black and white for the ColorChecker.
 
 1. Light the chart evenly with one light, 45° from the side. Keep the chart flat to the camera, in the middle half of the frame and out of focus falloff, and keep coloured surfaces away from it.
 2. Shoot a raw bracket in which the white patch is unclipped and the black patch is well above noise. Do not move anything.
@@ -141,7 +141,7 @@ Use `--groups` with a JSON manifest for more than one bracket: an ND-filtered br
 }
 ```
 
-The ND bracket's strength is measured against the plain bracket, and its frames fill only what the plain bracket clipped. The fuller example below combines a blocked bracket, an open bracket and a filtered view. All frames share the camera's active Bayer grid. Mask images match the upright output. Masks in the sensor's rows and columns, as earlier versions needed, still work when the image was turned by 90°, because their size tells them apart; for a camera held upside down, turn them or pass `--orientation sensor`. A nonzero grayscale or RGB sample selects the site. Missing masks select the whole grid. Paths in the manifest are relative to its directory.
+The ND bracket's strength is measured against the plain bracket, and its frames fill only what the plain bracket clipped. The fuller example below combines a blocked bracket, an open bracket and a filtered view. All frames share the camera's active Bayer grid. Mask images match the upright output. Masks in the sensor's rows and columns, as earlier versions needed, still work when the image was turned by 90°, because their size tells them apart; for a camera held upside down, turn them or pass `--orientation sensor`. A nonzero grayscale or RGB sample selects the site. Missing masks select the whole grid. Paths in the manifest are relative to its directory. A `chart` entry, which the Mac app writes for its colour check, does not affect the result.
 
 ```json
 {

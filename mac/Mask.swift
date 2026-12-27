@@ -46,6 +46,10 @@ final class Mask {
         count()
     }
 
+    /// Where a plain Save writes: the file it was read from or last saved to. Masks are
+    /// written as PNG, so one of another format needs a new name.
+    var saveURL: URL? { url?.pathExtension.lowercased() == "png" ? url : nil }
+
     func write(to url: URL) throws {
         _ = try bridged { message, size in rf_mask_write(url.path, Int32(width), Int32(height), data, message, size) ? true : nil }
         self.url = url

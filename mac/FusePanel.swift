@@ -23,13 +23,23 @@ struct FusePanel: View {
                 } header: { Text("1. Photos") } footer: {
                     if model.fuse.brackets.count > 1 { Text("The first bracket is the main one. The others fill what it could not record.") }
                 }
-                Section("2. Save as") {
+                Section {
                     LabeledContent {
                         Button("Change…") { model.chooseOutput() }
                     } label: {
                         Text(model.fuse.output?.lastPathComponent ?? "Set when you add photos")
                         if let output = model.fuse.output { Text(output.deletingLastPathComponent().path(percentEncoded: false)).lineLimit(2).truncationMode(.middle) }
                     }
+                    if model.fuse.photoCount > 0, let project = model.fuse.projectURL {
+                        LabeledContent {
+                            Button("Save") { model.save() }.disabled(model.fuse.file != nil && !model.isEdited).help("Save the project without fusing (⌘S)")
+                        } label: {
+                            Text(project.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Text(model.fuse.file == nil ? "Project, not saved yet" : model.hasUnsavedProject ? "Project, edited" : "Project, saved")
+                        }
+                    }
+                } header: { Text("2. Save as") } footer: {
+                    if model.fuse.photoCount > 0 { Text("The project keeps the photos, masks, chart, settings and the finished image together. Fuse saves it too.") }
                 }
                 Section(isExpanded: $showSettings) { Settings(model: model) } header: { Text("Settings (the defaults suit most brackets)") }
                 Section(isExpanded: $showCommand) {
@@ -55,15 +65,15 @@ private struct FuseBar: View {
                 HStack {
                     switch job.state {
                     case .waiting: ProgressView().controlSize(.small); Text("Waiting for another fuse to finish…")
-                    case .running: ProgressView().controlSize(.small); Text(job.isPreview ? "Preparing the photo…" : "Fusing…")
+                    case .running: ProgressView().controlSize(.small); Text("Fusing…")
                     case .stopping: ProgressView().controlSize(.small); Text("Stopping…")
                     case .cancelled: Label("Stopped", systemImage: "stop.circle")
                     case .failed: Label("The fuse failed", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                    case .done: Label(job.isPreview ? "Done" : "Saved \(job.output.lastPathComponent)", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1)
+                    case .done: Label("Saved \(job.output.lastPathComponent)", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1)
                     }
                     Spacer()
                     Button(showLog ? "Hide Log" : "Log") { showLog.toggle() }.buttonStyle(.link)
-                    if job.state == .done && !job.isPreview { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.output]) }.buttonStyle(.link) }
+                    if job.state == .done { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.output]) }.buttonStyle(.link) }
                 }
                 if job.state == .failed { Text(job.lines.last ?? "").font(.callout).textSelection(.enabled) }
                 else if job.isActive, let last = job.lines.last { Text(last).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
@@ -71,6 +81,14 @@ private struct FuseBar: View {
                     ScrollView {
                         Text(job.lines.joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }.defaultScrollAnchor(.bottom).frame(height: 180)
+                }
+            }
+            if model.job == nil, let isCurrent = model.resultState, let result = model.fuse.result {
+                HStack {
+                    if isCurrent { Label("\(result.url.lastPathComponent) is up to date", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1) }
+                    else { Label("Changed since \(result.url.lastPathComponent) was made", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).lineLimit(1) }
+                    Spacer()
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result.url]) }.buttonStyle(.link)
                 }
             }
             HStack {
@@ -99,9 +117,9 @@ private struct BracketBox: View {
 
     private var photoList: some View {
         ForEach(bracket.photos, id: \.self) { photo in
-            PhotoRow(photo: photo, look: { model.preview(photo) }) { bracket.photos.removeAll { $0 == photo } }
+            PhotoRow(photo: photo, isViewed: model.viewed == photo, look: { model.preview(photo) }) { bracket.photos.removeAll { $0 == photo } }
                 .contextMenu {
-                    Button("Look at This Photo") { model.preview(photo) }
+                    Button("View This Photo") { model.preview(photo) }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo]) }
                 }
         }
@@ -137,21 +155,25 @@ private struct BracketBox: View {
                     .background { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
             } else {
                 if several {  // The whole list of every bracket would be long
-                    HStack(spacing: 2) { ForEach(bracket.photos.prefix(8), id: \.self) { photo in Thumbnail(photo: photo) { model.preview(photo) }.frame(maxWidth: 48, maxHeight: 32) } }
+                    HStack(spacing: 2) { ForEach(bracket.photos.prefix(8), id: \.self) { photo in Thumbnail(photo: photo, isViewed: model.viewed == photo) { model.preview(photo) }.frame(maxWidth: 48, maxHeight: 32) } }
                     DisclosureGroup("\(bracket.photos.count) photo\(bracket.photos.count == 1 ? "" : "s"), from \(bracket.photos[0].lastPathComponent)", isExpanded: $showPhotos) { photoList }.lineLimit(1).truncationMode(.middle)
                 } else { photoList }
             }
             HStack {
+                if !bracket.photos.isEmpty {
+                    let isViewed = model.isViewed(bracket)
+                    Button(isViewed ? "Viewing" : "View", systemImage: isViewed ? "eye.fill" : "eye") { model.view(bracket) }
+                        .disabled(isViewed).help("Show the middle photo of this bracket. Click a thumbnail for a darker or brighter one.")
+                }
                 Button(bracket.photos.isEmpty ? "Choose Photos…" : "Add More…") { model.choosePhotos(for: bracket.id) }
                 if !bracket.photos.isEmpty { Button("Clear") { bracket.photos = [] } }
             }
             if !isMain {
-                Picker("Difference", selection: $bracket.filter) {
-                    Text("Sun blocked, or another area").tag(Bracket.Filter.none)
-                    Text("Dark filter, measure it").tag(Bracket.Filter.measured)
-                    Text("Dark filter, known strength").tag(Bracket.Filter.known)
+                Toggle("Dark filter (ND)", isOn: $bracket.isFiltered).help("Turn on if these photos were taken through a dark filter that the main bracket did not have. They are brightened to match.")
+                if bracket.isFiltered {
+                    Toggle("Measure its strength", isOn: $bracket.measuresFilter).help("Compares these photos with another bracket. Turn off to type the strength yourself.")
+                    if !bracket.measuresFilter { TextField("Strength in stops", text: $bracket.stops, prompt: Text("9.8, or R,G,B")) }
                 }
-                if bracket.filter == .known { TextField("Stops", text: $bracket.stops, prompt: Text("9.8, or R,G,B")) }
                 let references = model.fuse.references(for: bracket)
                 if bracket.filter != .none && references.count > 1 {
                     Picker("Compare with", selection: Binding { model.fuse.reference(of: bracket)?.id } set: { bracket.reference = $0 }) {
@@ -169,8 +191,8 @@ private struct BracketBox: View {
                     ForEach(model.fuse.roles(for: bracket)) { role in
                         LabeledContent(role.label) {
                             Text(bracket.masks[role]?.lastPathComponent ?? "None").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                            if let url = bracket.masks[role] {
-                                if model.image != nil { Button("Edit") { model.editMask(at: url) }.help("Open this mask over the image") }
+                            if bracket.masks[role] != nil {
+                                Button("Edit") { model.editMask(of: bracket, as: role) }.help("Open this mask over the image")
                                 Button("Clear") { bracket.masks[role] = nil }
                             }
                             else { Button("Choose…") { if let url = model.chooseFile(role.label, ["png", "tif", "tiff", "exr"]) { bracket.masks[role] = url } } }
@@ -184,15 +206,21 @@ private struct BracketBox: View {
             let photos = bracket.photos
             parts = await Task.detached { FuseSetup.brackets(in: photos, photos.map { PhotoRow.settings(of: $0)?.exposure }) }.value
         }
-        .background { if targeted { RoundedRectangle(cornerRadius: 8).fill(.tint.opacity(0.15)).padding(-6) } }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            if targeted { shape.fill(.tint.opacity(0.15)).padding(-6) }
+            else if several && model.isViewed(bracket) { shape.fill(.tint.opacity(0.08)).strokeBorder(.tint.opacity(0.7), lineWidth: 1.5).padding(-6) }
+        }
         .dropDestination(for: URL.self) { urls, _ in model.receive(urls, bracket: bracket.id); return true } isTargeted: { targeted = $0 }
     }
 }
 
 private struct Thumbnail: View {
     let photo: URL
+    let isViewed: Bool
     let look: () -> Void
     @State private var image: CGImage?
+    @State private var isHovered = false
     private static let made = NSCache<NSURL, CGImage>()
 
     var body: some View {
@@ -200,7 +228,11 @@ private struct Thumbnail: View {
             if let image { Image(decorative: image, scale: 2).resizable().scaledToFit() } else { Rectangle().fill(.quaternary) }
         }
         .buttonStyle(.plain).clipShape(.rect(cornerRadius: 3))
-        .help("Look at \(photo.lastPathComponent)").accessibilityLabel("Look at \(photo.lastPathComponent)")
+        .brightness(isHovered ? 0.12 : 0)
+        .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.tint, lineWidth: isViewed ? 2.5 : isHovered ? 1.5 : 0) }
+        .onHover { isHovered = $0 }.pointerStyle(.link)
+        .help("View \(photo.lastPathComponent). The dark photos show the brightest areas, the bright ones the shadows. The fuse uses them all.").accessibilityLabel("View \(photo.lastPathComponent)")
+        .accessibilityAddTraits(isViewed ? .isSelected : [])
         .task(id: photo) {
             let photo = photo
             image = Self.made.object(forKey: photo as NSURL)
@@ -217,23 +249,28 @@ private struct Thumbnail: View {
     }
 }
 
-private struct PhotoRow: View {
+struct PhotoRow: View {
     let photo: URL
+    let isViewed: Bool
     let look, remove: () -> Void
 
-    init(photo: URL, look: @escaping () -> Void, remove: @escaping () -> Void) { (self.photo, self.look, self.remove) = (photo, look, remove) }
+    init(photo: URL, isViewed: Bool, look: @escaping () -> Void, remove: @escaping () -> Void) { (self.photo, self.isViewed, self.look, self.remove) = (photo, isViewed, look, remove) }
     @State private var exposure = ""
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Thumbnail(photo: photo, look: look).frame(width: 48, height: 32)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(photo.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                Text(exposure).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+            Thumbnail(photo: photo, isViewed: isViewed, look: look).frame(width: 48, height: 32)
+            Button(action: look) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(photo.lastPathComponent).lineLimit(1).truncationMode(.middle).fontWeight(isViewed ? .semibold : .regular)
+                    Text(exposure).font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }.buttonStyle(.plain).pointerStyle(.link)
             Button("Remove", systemImage: "xmark", action: remove).labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
         }
+        .background { if isHovered || isViewed { RoundedRectangle(cornerRadius: 5).fill(.tint.opacity(isViewed ? 0.18 : 0.08)).padding(-3) } }
+        .onHover { isHovered = $0 }
         .help(photo.path(percentEncoded: false))
         .task(id: photo) {
             let photo = photo

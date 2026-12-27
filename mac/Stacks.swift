@@ -63,6 +63,10 @@ import Observation
                 self?.models.removeAll { $0 === model }
             }
         }
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak model] _ in
+            // New tabs are in front for a moment while they open.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { model?.viewFirst() } }
+        }
         guard let (hostModel, isSelected) = hosts.removeValue(forKey: ObjectIdentifier(model)), let host = hostModel.window else { return }
         DispatchQueue.main.async {  // Not while SwiftUI is still setting the window up
             let shown = host.tabGroup?.selectedWindow ?? host
@@ -75,24 +79,39 @@ import Observation
     func fuseAll() { for model in waitingToFuse { model.startFuse() } }
 
     var mayQuit: Bool {
-        let fuses = models.count(where: \.isFusing), masks = models.count(where: \.hasUnsavedMask)
-        return fuses + masks == 0 || Self.alert("Quit Rawfuse?", "Quit", fuses: fuses, masks: masks).runModal() == .alertFirstButtonReturn
+        guard let alert = Self.alert("Quit Rawfuse?", "Quit", models) else { return true }
+        return Self.mayEnd(alert.runModal(), models)
     }
 
-    static func alert(_ question: String, _ action: String, fuses: Int, masks: Int) -> NSAlert {
-        let alert = NSAlert()
+    /// Asks before something would be lost: to save it first, or to go on without. Nil if nothing is.
+    static func alert(_ question: String, _ action: String, _ models: [AppModel]) -> NSAlert? {
+        let fuses = models.count(where: \.isFusing), masks = models.count(where: \.hasUnsavedMask), projects = models.count(where: \.hasUnsavedProject)
+        guard fuses + masks + projects > 0 else { return nil }
+        let alert = NSAlert(), canSave = masks + projects > 0
         alert.messageText = question
-        alert.informativeText = loss(fuses: fuses, masks: masks)
-        alert.addButton(withTitle: action)
-        alert.addButton(withTitle: "Cancel")
-        alert.buttons[0].hasDestructiveAction = true
+        alert.informativeText = loss(fuses: fuses, masks: masks, projects: projects)
+        if canSave { alert.addButton(withTitle: "Save and \(action)").tag = NSApplication.ModalResponse.continue.rawValue }
+        let plain = alert.addButton(withTitle: canSave ? "\(action) Without Saving" : action)
+        plain.tag = NSApplication.ModalResponse.OK.rawValue
+        plain.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").tag = NSApplication.ModalResponse.cancel.rawValue
         return alert
     }
 
+    /// Does what was answered. False: stay.
+    static func mayEnd(_ answer: NSApplication.ModalResponse, _ models: [AppModel]) -> Bool {
+        switch answer {
+        case .OK: true
+        case .continue: models.filter(\.isEdited).allSatisfy { $0.save() }
+        default: false
+        }
+    }
+
     /// What closing these would lose.
-    static func loss(fuses: Int, masks: Int) -> String {
+    static func loss(fuses: Int, masks: Int, projects: Int) -> String {
         [fuses == 0 ? nil : fuses == 1 ? "A fuse has not finished. It will stop, and nothing of it is saved." : "\(fuses) fuses have not finished. They will stop, and nothing of them is saved.",
-         masks == 0 ? nil : masks == 1 ? "The changes to a mask are not saved." : "The changes to \(masks) masks are not saved."].compactMap { $0 }.joined(separator: " ")
+         masks == 0 ? nil : masks == 1 ? "The changes to a mask are not saved." : "The changes to \(masks) masks are not saved.",
+         projects == 0 ? nil : projects == 1 ? "The changes to a project are not saved." : "The changes to \(projects) projects are not saved."].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -115,13 +134,14 @@ import Observation
     nonisolated override func forwardingTarget(for selector: Selector!) -> Any? { original }
 
     func windowShouldClose(_ window: NSWindow) -> Bool {
-        guard let model, model.isFusing || model.hasUnsavedMask else { return original?.windowShouldClose?(window) ?? true }
+        guard let model, let alert = Stacks.alert("Close this window?", "Close", [model]) else { return original?.windowShouldClose?(window) ?? true }
         guard !isAsking else { return false }
         isAsking = true
         window.makeKeyAndOrderFront(nil)
-        Stacks.alert("Close this window?", "Close", fuses: model.isFusing ? 1 : 0, masks: model.hasUnsavedMask ? 1 : 0).beginSheetModal(for: window) { [weak self] answer in
+        alert.beginSheetModal(for: window) { [weak self] answer in
             self?.isAsking = false
-            if answer == .alertFirstButtonReturn { window.close() }
+            alert.window.orderOut(nil)  // Saving may ask for a name
+            if Stacks.mayEnd(answer, [model]) { window.close() }
         }
         return false
     }

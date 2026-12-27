@@ -54,12 +54,13 @@ private struct Menus: Commands {
             Divider()
             Group {
                 Button("Open Image…") { model?.chooseImage() }.keyboardShortcut("o")
-                Button("Open Brackets…") { model?.openBrackets() }
+                Button("Open Project…") { model?.openProject() }
                 Button("Add Photos…") { model?.choosePhotos() }.keyboardShortcut("o", modifiers: [.command, .shift])
             }.disabled(model == nil)
         }
         CommandGroup(after: .saveItem) {
-            Button("Save Mask…") { model?.saveMask() }.keyboardShortcut("s").disabled(model?.mask == nil)
+            Button("Save") { model?.save() }.keyboardShortcut("s").disabled(model?.canSave != true)
+            Button("Save Mask As…") { model?.saveMaskAs() }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(model?.mask == nil)
             Button("Show Image in Finder") { model?.image.map { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) } }.disabled(model?.image == nil)
         }
         CommandGroup(before: .toolbar) {

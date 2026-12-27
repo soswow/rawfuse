@@ -14,8 +14,8 @@ struct ContentView: View {
         VStack(spacing: 0) {
             ZStack {
                 Canvas(model: model)
-                if model.image == nil { Welcome(model: model) }
-                if let name = model.opening {
+                if model.image == nil && model.busy == nil { Welcome(model: model) }
+                if let name = model.busy {
                     ProgressView("Opening \(name)…").padding(20).background(.regularMaterial, in: .rect(cornerRadius: 10))
                 }
                 if dropping {
@@ -50,7 +50,13 @@ struct ContentView: View {
         .navigationTitle(model.title)
         .navigationSubtitle(model.subtitle)
         .alert("Something went wrong", isPresented: Binding { model.error != nil } set: { if !$0 { model.error = nil } }) {} message: { Text(model.error ?? "") }
-        .onChange(of: model.panel) { model.canvas?.redraw() }
+        .onChange(of: model.panel) {
+            if model.panel == .masks { model.showBracketMask() }
+            model.canvas?.redraw()
+        }
+        .onChange(of: model.colour.corners) { model.rememberChart() }
+        .onChange(of: model.colour.kind) { model.rememberChart() }
+        .onChange(of: model.colour.chart) { model.rememberChart() }
     }
 }
 
@@ -63,7 +69,9 @@ private struct Welcome: View {
             Text(model.fuse.photoCount == 0 ? "One bracket: the same view at different exposure times. A folder works too." : "Press Fuse on the right. The result opens here.")
                 .foregroundStyle(.secondary)
             HStack {
-                Button("Choose Photos…") { model.panel = .fuse; model.choosePhotos() }.buttonStyle(.borderedProminent)
+                if let bracket = model.fuse.brackets.first(where: { !$0.photos.isEmpty }) {
+                    Button("View a Photo") { model.view(bracket) }.buttonStyle(.borderedProminent)
+                } else { Button("Choose Photos…") { model.panel = .fuse; model.choosePhotos() }.buttonStyle(.borderedProminent) }
                 Button("Open an Image…") { model.chooseImage() }
             }.controlSize(.large)
         }

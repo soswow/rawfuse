@@ -14,7 +14,7 @@ function(rawfuse_swift target)
     target_link_libraries(${target} PRIVATE rawfuse_bridge)
 endfunction()
 
-set(core LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift Renderer.swift)
+set(core LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift ChartMemory.swift Renderer.swift)
 
 # Homebrew's libraries run only on the macOS they were built on, or newer.
 execute_process(COMMAND sw_vers -productVersion OUTPUT_VARIABLE RAWFUSE_MACOS OUTPUT_STRIP_TRAILING_WHITESPACE)

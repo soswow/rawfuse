@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// What a mask tells the fuse about a bracket. Raw values are the manifest's keys.
@@ -30,6 +31,8 @@ struct Exposure: Hashable {
     var time: Double, aperture: Double?, iso: Double?
     /// How bright the photo gets.
     var amount: Double { time * (iso ?? 100) / pow(aperture ?? 1, 2) }
+    /// How many stops brighter than another photo.
+    func stops(above other: Exposure) -> Float { Float((log2(amount / other.amount) * 10).rounded() / 10) }
 }
 
 struct Bracket: Identifiable, Equatable {
@@ -37,24 +40,45 @@ struct Bracket: Identifiable, Equatable {
     let id = UUID()
     var name: String
     var photos: [URL] = []
+    /// Neither the darkest nor the brightest, in a bracket shot in order.
+    var middlePhoto: URL? { photos.isEmpty ? nil : photos[photos.count / 2] }
     var filter = Filter.none
     var stops = ""  // One number, or R,G,B
+    /// The two switches that make up `filter`. Turned on, a filter is measured first.
+    var isFiltered: Bool {
+        get { filter != .none }
+        set { if newValue != isFiltered { filter = newValue ? .measured : .none } }
+    }
+    var measuresFilter: Bool {
+        get { filter == .measured }
+        set { filter = newValue ? .measured : .known }
+    }
     var reference: Bracket.ID?  // The filter is measured against this one; nil: the nearest before
     var matchGlare = true
     var masks: [MaskRole: URL] = [:]
 }
 
-enum Align: String, CaseIterable { case off, apply, report }
+enum Align: String, CaseIterable, Codable { case off, apply, report }
 enum White: String, CaseIterable { case median, reference, frame, illuminant, custom }
-enum MatrixChoice: String, CaseIterable { case auto, spectral, metadata, adobe }
-enum Brightness: String, CaseIterable { case geomean, luminance, none }
-enum Demosaic: String, CaseIterable { case bilinear, mhc, splat }
+enum MatrixChoice: String, CaseIterable, Codable { case auto, spectral, metadata, adobe }
+enum Brightness: String, CaseIterable, Codable { case geomean, luminance, none }
+enum Demosaic: String, CaseIterable, Codable { case bilinear, mhc, splat }
 
-/// Everything the Fuse panel sets, and the rawfuse command it stands for.
+/// An image that was fused, and the digest of what it was made from.
+struct FusedResult: Equatable {
+    let url: URL, digest: String
+}
+
+/// Everything the Fuse panel sets, and the rawfuse command it stands for. Its project file,
+/// "….groups.json", is also the manifest that rawfuse reads.
 struct FuseSetup: Equatable {
     var brackets = [Bracket(name: "main")] {
         didSet { if brackets.map(\.photos) != oldValue.map(\.photos) { nameResult() } }
     }
+    var chart: ChartMemory.Mark?  // The colour chart marked in these photos
+    var file: URL?                // The project file, once opened or saved
+    private var saved: Data?      // What the project file holds, apart from the result
+    var result: FusedResult?      // The last image made of this project
     var output: URL?
     var outputChosen = false      // By the user, so adding photos no longer moves it
     var align = Align.off
@@ -71,6 +95,12 @@ struct FuseSetup: Equatable {
 
     static let rawExtensions: Set<String> = ["dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "raw"]
     static func isRaw(_ url: URL) -> Bool { rawExtensions.contains(url.pathExtension.lowercased()) }
+
+    /// The photos that show the same view as these: from a tripod, all that are fused with them.
+    func sameView(as photos: [String]) -> [String] {
+        let all = brackets.flatMap(\.photos).map { $0.standardizedFileURL.path }
+        return align == .off && !Set(all).isDisjoint(with: photos) ? photos + all.filter { !photos.contains($0) } : photos
+    }
 
     var photoCount: Int { brackets.reduce(0) { $0 + $1.photos.count } }
 
@@ -197,12 +227,39 @@ struct FuseSetup: Equatable {
         return plain.matches(of: #/"([^"]*)"|'([^']*)'|(\S+)/#).map { String($0.1 ?? $0.2 ?? $0.3 ?? "") }
     }
 
+    /// The white setting in one word, as rawfuse takes it.
+    private var whiteChoice: String {
+        [.frame, .illuminant, .custom].contains(white) ? "\(white.rawValue):\(whiteText.trimmingCharacters(in: .whitespaces))" : white.rawValue
+    }
+
+    /// What a brackets file keeps besides the brackets and the chart. Only the app reads it.
+    private struct Settings: Codable {
+        var space, white, luminance_constant, f_number, other_options: String?
+        var matrix: MatrixChoice?, brightness: Brightness?, demosaic: Demosaic?, align: Align?
+        var remove_fringes, aux: Bool?
+    }
+    private var settings: Settings {
+        let typed = brightness == .luminance
+        return Settings(space: space, white: whiteChoice, luminance_constant: typed ? luminanceConstant : nil, f_number: typed ? fNumber : nil,
+                        other_options: other.isEmpty ? nil : other, matrix: matrix, brightness: brightness, demosaic: demosaic, align: align,
+                        remove_fringes: removeFringes, aux: aux)
+    }
+    /// Takes over a file's settings. What it leaves out goes back to the default.
+    private mutating func apply(_ settings: Settings) throws {
+        let standard = FuseSetup(), parts = (settings.white ?? standard.white.rawValue).split(separator: ":", maxSplits: 1)
+        guard let choice = parts.first.flatMap({ White(rawValue: String($0)) }) else { throw Failure("its white is unknown") }
+        (white, whiteText) = (choice, parts.count > 1 ? String(parts[1]) : "")
+        (space, matrix, brightness) = (settings.space ?? standard.space, settings.matrix ?? standard.matrix, settings.brightness ?? standard.brightness)
+        (luminanceConstant, fNumber) = (settings.luminance_constant ?? "", settings.f_number ?? "")
+        (demosaic, align) = (settings.demosaic ?? standard.demosaic, settings.align ?? standard.align)
+        (removeFringes, aux, other) = (settings.remove_fringes ?? standard.removeFringes, settings.aux ?? standard.aux, settings.other_options ?? "")
+    }
+
     private var options: [String] {
         var args: [String] = []
         func add(_ flag: String, _ value: String, unless standard: String) { if value != standard { args += [flag, value] } }
-        let text = whiteText.trimmingCharacters(in: .whitespaces)
         add("--space", space, unless: "aces")
-        add("--wb", [.frame, .illuminant, .custom].contains(white) ? "\(white.rawValue):\(text)" : white.rawValue, unless: "median")
+        add("--wb", whiteChoice, unless: "median")
         add("--matrix", matrix.rawValue, unless: "auto")
         add("--normalize", brightness.rawValue, unless: "geomean")
         if brightness == .luminance {
@@ -216,10 +273,86 @@ struct FuseSetup: Equatable {
         return args + Self.words(other)
     }
 
-    /// Several brackets, a filter or a mask need a manifest file.
+    /// Several brackets, a filter or a mask can only be described by a manifest file.
+    private var needsManifest: Bool { brackets.count > 1 || !brackets[0].masks.isEmpty }
+    /// The chart, if it is in these photos and they all show it in the same place.
+    private var ownChart: ChartMemory.Mark? {
+        guard align == .off, let chart, chart.isIn(brackets.flatMap(\.photos).map { $0.standardizedFileURL.path }) else { return nil }
+        return chart
+    }
+    private var hasSettings: Bool { options != FuseSetup().options }
+
+    /// The project: the brackets, the chart in them and the settings.
+    private var root: [String: Any] {
+        var root: [String: Any] = ["groups": groups]
+        root["settings"] = (try? JSONEncoder().encode(settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        root["chart"] = ownChart?.json
+        return root
+    }
+    private static func text(_ root: [String: Any]) -> Data? {
+        try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
+    /// What a fuse saves as the project. One plain bracket needs none, unless it has one.
     var manifest: Data? {
-        guard brackets.count > 1 || !brackets[0].masks.isEmpty else { return nil }
-        let groups: [[String: Any]] = brackets.enumerated().map { index, bracket in
+        guard let output, needsManifest || ownChart != nil || hasSettings || file == manifestURL(for: output) else { return nil }
+        return project(for: manifestURL(for: output))
+    }
+
+    private func project(for file: URL) -> Data? {
+        var root = root
+        root["result"] = result.map { Self.link($0, from: file) }
+        return Self.text(root)
+    }
+
+    /// The result as a project file names it: without the folder if it is beside it.
+    private static func link(_ result: FusedResult, from file: URL) -> [String: String] {
+        let isBeside = result.url.deletingLastPathComponent().standardizedFileURL == file.deletingLastPathComponent().standardizedFileURL
+        return ["file": isBeside ? result.url.lastPathComponent : result.url.path, "made_from": result.digest]
+    }
+
+    /// Saving would keep something. A marked chart alone is remembered without a project.
+    var isEdited: Bool { saved.map { $0 != Self.text(root) } ?? (photoCount > 0 && (needsManifest || hasSettings)) }
+
+    /// Where the project is saved.
+    var projectURL: URL? { file ?? output.map(manifestURL) }
+
+    mutating func save(to url: URL) throws {
+        guard let data = project(for: url) else { throw Failure("The project cannot be written.") }
+        try data.write(to: url, options: .atomic)
+        file = url
+        outputChosen = true  // The result now belongs to this project
+        settle()
+    }
+
+    /// Takes the project as it is now for saved.
+    mutating func settle() { saved = Self.text(root) }
+
+    /// Notes a finished fuse, also in the project file it was made from.
+    mutating func finish(_ new: FusedResult) throws {
+        let own = manifestURL(for: new.url)
+        if file == own { result = new }
+        guard let data = try? Data(contentsOf: own), var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        root["result"] = Self.link(new, from: own)
+        try Self.text(root)?.write(to: own, options: .atomic)
+    }
+
+    /// The result was made from these photos, masks and settings.
+    var isResultCurrent: Bool {
+        guard let result, result.digest == digest else { return false }
+        func date(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
+        guard let made = date(result.url) else { return false }
+        return brackets.allSatisfy { bracket in roles(for: bracket).allSatisfy { bracket.masks[$0].flatMap(date).map { $0 <= made } ?? true } }
+    }
+
+    /// A result of a project that does not name it: the image beside it, called the same.
+    private func unnamedResult(_ url: URL) -> FusedResult? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let report = try? Report.decoder.decode(Report.self, from: Data(contentsOf: url.deletingPathExtension().appendingPathExtension("json")))
+        return FusedResult(url: url, digest: report?.command?.filter { $0 != "--force" } == arguments(output: url, force: false) ? digest : "")
+    }
+    private var groups: [[String: Any]] {
+        brackets.enumerated().map { index, bracket in
             var group: [String: Any] = ["name": bracket.name, "frames": bracket.photos.map(\.path)]
             if index > 0 && bracket.filter == .measured { group["ev"] = "auto" }
             if index > 0 && bracket.filter == .known, let stops = Self.numbers(bracket.stops) { group["ev"] = stops.count == 1 ? stops[0] as Any : stops }
@@ -229,10 +362,10 @@ struct FuseSetup: Equatable {
             for role in roles(for: bracket) { if let url = bracket.masks[role] { group[role.rawValue] = url.path } }
             return group
         }
-        return try? JSONSerialization.data(withJSONObject: ["groups": groups], options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
     }
 
-    /// Reads the brackets of a manifest, such as the one each fuse saves beside its result.
+    /// Reads a brackets file, such as the one a fuse saves beside its result. One without
+    /// settings, as earlier versions and people write them, leaves the settings as they are.
     mutating func load(_ url: URL) throws {
         struct Manifest: Decodable {
             enum Strength: Decodable {
@@ -249,11 +382,16 @@ struct FuseSetup: Equatable {
                 let name: String, frames: [String], ev: Strength?
                 let valid_mask, contribution_mask, calibration_mask, drift_mask, calibration_reference, match: String?
             }
-            let groups: [Group]
+            struct Result: Decodable { let file: String, made_from: String? }
+            let groups: [Group], result: Result?
         }
         guard let manifest = try? JSONDecoder().decode(Manifest.self, from: Data(contentsOf: url)), !manifest.groups.isEmpty else {
             throw Failure("\(url.lastPathComponent) does not describe brackets.")
         }
+        struct Extras: Decodable { let settings: Settings? }
+        var fresh = self
+        do { if let settings = try JSONDecoder().decode(Extras.self, from: Data(contentsOf: url)).settings { try fresh.apply(settings) } }
+        catch { throw Failure("\(url.lastPathComponent) has settings that this version does not know.") }
         let folder = url.deletingLastPathComponent()
         func file(_ path: String) -> URL { path.hasPrefix("/") ? URL(filePath: path) : folder.appending(path: path) }
         var new = manifest.groups.map { group in
@@ -273,10 +411,19 @@ struct FuseSetup: Equatable {
             // Without a name rawfuse compares with the first bracket.
             new[i].reference = (new.first { $0.name == group.calibration_reference } ?? new[0]).id
         }
+        self = fresh
+        outputChosen = false
         brackets = new
+        (chart, self.file, result) = (ChartMemory.mark(in: url), url, nil)
         let name = url.lastPathComponent, ending = ".groups.json"
         if name.hasSuffix(ending) { (output, outputChosen) = (folder.appending(path: name.dropLast(ending.count) + ".exr"), true) }
+        if let made = manifest.result { result = FusedResult(url: file(made.file), digest: made.made_from ?? "") }
+        else if outputChosen, let output { result = unnamedResult(output) }
+        settle()
     }
+
+    /// How many times a mask file is used, over all brackets.
+    func uses(of mask: URL?) -> Int { brackets.reduce(0) { $0 + $1.masks.values.count { $0 == mask } } }
 
     /// Where to save a painted mask: its own file, unless that serves another purpose
     /// already, or else a new one beside the result.
@@ -298,22 +445,26 @@ struct FuseSetup: Equatable {
     /// Files the fuse would replace.
     var existing: [URL] {
         guard let output else { return [] }
-        return ([output] + Self.written(to: output).dropFirst().prefix(manifest == nil ? 1 : 2)).filter { FileManager.default.fileExists(atPath: $0.path) }
+        return ([output] + Self.written(to: output).dropFirst().prefix(manifest == nil ? 1 : 2)).filter { $0.path != file?.path && FileManager.default.fileExists(atPath: $0.path) }
     }
 
     /// Arguments for rawfuse. Options come first and every path is absolute, so no file
     /// name can be read as an option.
     func arguments(output: URL, force: Bool) -> [String] {
-        let source = manifest == nil ? brackets[0].photos.map(\.path) : []
-        let groups = manifest == nil ? [] : ["--groups", manifestURL(for: output).path]
+        let source = !needsManifest ? brackets[0].photos.map(\.path) : []
+        let groups = !needsManifest ? [] : ["--groups", manifestURL(for: output).path]
         return groups + ["-o", output.path] + (force ? ["--force"] : []) + options + source
     }
 
     /// Changes when the same photos would be fused in another way, whatever the result is called.
     var recipe: [String] {
         let nowhere = URL(filePath: "/")
-        return arguments(output: nowhere, force: false) + [manifest.map { String(decoding: $0, as: UTF8.self) } ?? ""]
+        let brackets = needsManifest ? try? JSONSerialization.data(withJSONObject: groups, options: .sortedKeys) : nil
+        return arguments(output: nowhere, force: false) + [brackets.map { String(decoding: $0, as: UTF8.self) } ?? ""]
     }
+
+    /// Names the recipe in a project file.
+    var digest: String { SHA256.hash(data: Data(recipe.joined(separator: "\0").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
     var commandLine: String {
         guard photoCount > 0, let output else { return "" }

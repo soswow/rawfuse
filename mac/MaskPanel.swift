@@ -2,28 +2,31 @@ import SwiftUI
 
 struct MaskPanel: View {
     @Bindable var model: AppModel
-    @State private var bracket: Bracket.ID?
-    @State private var role = MaskRole.valid
 
     var body: some View {
         if model.image == nil {
-            ContentUnavailableView("No Image", systemImage: "paintbrush.pointed", description: Text("Open an image of the scene first. A raw photo or a fused EXR both work; the mask gets its size."))
+            ContentUnavailableView(model.busy == nil ? "No Image" : "Opening…", systemImage: "paintbrush.pointed", description: Text("A mask is painted over a photo of the scene, or over a fused EXR. Add photos in Fuse, or open an image."))
         } else {
             Form {
+                let (chosen, role) = model.maskTarget, roles = model.fuse.roles(for: chosen)
                 Section {
+                    if model.fuse.brackets.count > 1 {
+                        Picker("Bracket", selection: Binding { chosen.id } set: { id in
+                            guard let bracket = model.fuse.brackets.first(where: { $0.id == id }) else { return }
+                            if model.hasUnsavedMask { model.maskBracket = id } else { model.aimMask(at: bracket); model.showBracketMask() }
+                        }) { ForEach(model.fuse.brackets) { Text($0.name).tag($0.id) } }
+                    }
+                    Picker("Used as", selection: Binding { role } set: { model.maskRole = $0; model.showBracketMask() }) {
+                        ForEach(roles) { Text(chosen.masks[$0] == nil ? $0.label : "\($0.label) (has a mask)").tag($0) }
+                    }
+                    Text(role.effect).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if model.mask == nil { Text(chosen.masks[role] == nil ? "There is no such mask yet." : "The mask does not fit this image.").foregroundStyle(.secondary) }
                     HStack { Button("New Mask") { model.newMask() }; Button("Load…") { model.loadMask() } }
                 } header: { Text("Mask") } footer: { Text("Orange is selected. A mask tells the fuse where a bracket can be trusted, or which area it should replace.") }
                 if let mask = model.mask {
                     let _ = model.maskVersion  // The mask itself is not observed
                     Section("Paint") {
-                        Picker("Tool", selection: $model.brush.tool) { ForEach(Mask.Tool.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }.pickerStyle(.segmented).labelsHidden()
-                        Picker("Effect", selection: $model.brush.erase) { Text("Select").tag(false); Text("Erase").tag(true) }.pickerStyle(.segmented)
-                        if model.brush.tool == .brush {
-                            LabeledContent("Brush size") {
-                                Slider(value: $model.brush.size, in: 1...1000)
-                                Text("\(Int(model.brush.size)) px").monospacedDigit().frame(width: 58, alignment: .trailing)
-                            }
-                        }
+                        Tools(model: model)
                         HStack {
                             Button("Invert") { model.editMask("Invert") { $0.fillAll { 255 - $0 } } }
                             Button("Select All") { model.editMask("Select All") { $0.fillAll { _ in 255 } } }
@@ -31,25 +34,55 @@ struct MaskPanel: View {
                         }
                         Text("Hold Shift and drag, or scroll with two fingers, to move the image. ⌘Z undoes.").font(.callout).foregroundStyle(.secondary)
                     }
-                    Section("Use it") {
-                        let chosen = model.fuse.brackets.first { $0.id == (bracket ?? model.lookedAt) } ?? model.fuse.brackets[0]
-                        let roles = model.fuse.roles(for: chosen)
-                        let role = roles.contains(role) ? role : .valid
-                        if model.fuse.brackets.count > 1 {
-                            Picker("Bracket", selection: Binding { chosen.id } set: { bracket = $0 }) { ForEach(model.fuse.brackets) { Text($0.name).tag($0.id) } }
-                        }
-                        Picker("As", selection: Binding { role } set: { self.role = $0 }) { ForEach(roles) { Text($0.label).tag($0) } }
-                        Text(role.effect).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        Button("Use in Fuse") { model.useMask(for: chosen.id, as: role) }.buttonStyle(.borderedProminent)
-                            .disabled(model.fuse.photoCount == 0 || mask.selected == 0)
-                    }
                     Section("File") {
                         LabeledContent("Selected", value: String(format: "%.2f%%", 100 * Double(mask.selected) / Double(mask.width * mask.height)))
-                        LabeledContent("File", value: mask.isSaved ? mask.url?.lastPathComponent ?? "None" : "Not saved yet")
-                        Button("Save As…") { model.saveMask() }
+                        LabeledContent("File", value: mask.url.map { $0.lastPathComponent + (mask.isSaved ? "" : ", edited") } ?? (mask.isSaved ? "None" : "Not saved yet"))
+                        let isUsed = mask.url != nil && chosen.masks[role] == mask.url
+                        if !mask.isSaved && model.fuse.uses(of: mask.url) > 1 {
+                            Text("This file is used in more than one place. Save changes it for all of them.").font(.callout).foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            if isUsed {
+                                Button("Save") { model.saveMask() }.buttonStyle(.borderedProminent).disabled(mask.isSaved)
+                                    .help("Save the changes to the same file, which “\(chosen.name)” uses (⌘S)")
+                            } else {
+                                Button("Use in Fuse") { model.useMask(for: chosen.id, as: role) }.buttonStyle(.borderedProminent)
+                                    .disabled(model.fuse.photoCount == 0 || mask.selected == 0)
+                                    .help("Save the mask and give it to “\(chosen.name)” as its \(role.label.lowercased())")
+                                if mask.saveURL != nil { Button("Save") { model.saveMask() }.disabled(mask.isSaved).help("Save the changes to the same file (⌘S)") }
+                            }
+                            Button("Save As…") { model.saveMaskAs() }
+                        }
                     }
                 }
             }.formStyle(.grouped)
+        }
+    }
+}
+
+/// Segmented controls take another width when they are laid out again, so theirs is fixed.
+/// Apart from the size, which changes with every step of its slider.
+private struct Tools: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Picker("Tool", selection: $model.brush.tool) { ForEach(Mask.Tool.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
+            .pickerStyle(.segmented).labelsHidden().buttonSizing(.flexible).frame(width: 340)
+        LabeledContent("Effect") {
+            Picker("Effect", selection: $model.brush.erase) { Text("Select").tag(false); Text("Erase").tag(true) }
+                .pickerStyle(.segmented).labelsHidden().buttonSizing(.flexible).frame(width: 130)
+        }
+        if model.brush.tool == .brush { BrushSize(model: model) }
+    }
+}
+
+private struct BrushSize: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        LabeledContent("Brush size") {
+            Slider(value: $model.brushSize, in: 1...1000)
+            Text("\(Int(model.brushSize)) px").monospacedDigit().frame(width: 58, alignment: .trailing)
         }
     }
 }

@@ -9,7 +9,7 @@ struct ColourPanel: View {
                 Section {
                     if image.space == .aces { corners }
                     else { Label("This image is not in ACES. Fuse the chart with Colours set to ACES AP0.", systemImage: "exclamationmark.triangle") }
-                } header: { Text("Chart") } footer: { Text("Zoom in on the chart first: pinch, or double-tap with two fingers. Compares a photographed 24-patch chart with its reference and gives the difference (ΔE00) per patch. Around 1 is barely visible.") }
+                } header: { Text("Chart") } footer: { Text("Zoom in on the chart first: pinch, or double-tap with two fingers. Go by the colours; the chart may lie any way round. If the patches look washed out, lower the exposure below the image. Compares a photographed 24-patch chart with its reference and gives the difference (ΔE00) per patch. Around 1 is barely visible.") }
                 if image.space == .aces {
                     Section("Reference") { reference }
                     if let result = model.colour.result { Result(model: model, result: result) }

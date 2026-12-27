@@ -19,7 +19,6 @@ enum Panel: String, CaseIterable, Identifiable {
 struct Brush: Equatable {
     var tool = Mask.Tool.brush
     var erase = false
-    var size = 80.0  // Image pixels
 }
 
 struct ColourSetup {
@@ -33,17 +32,17 @@ struct ColourSetup {
             case .file: "My measured patches"
             }
         }
-        /// The corner patches to click, in order.
+        /// The corner patches to click, in order. By colour, as the chart may lie any way round.
         var corners: [String] {
             switch self {
-            case .classic: ["brown patch (top left)", "blue-green patch (top right)", "black patch (bottom right)", "white patch (bottom left)"]
-            case .spydercheckr24: ["white patch (top left)", "blue-green patch (top right, by the logo)", "brown patch (bottom right)", "black patch (bottom left)"]
-            case .file: ["top left patch", "top right patch", "bottom right patch", "bottom left patch"]
+            case .classic: ["dark brown corner patch", "blue-green corner patch", "black corner patch", "white corner patch"]
+            case .spydercheckr24: ["white corner patch, at one end of the greys", "blue-green corner patch, by the logo", "brown corner patch", "black corner patch, at the other end of the greys"]
+            case .file: ["top left patch, as your file numbers them", "top right patch", "bottom right patch", "bottom left patch"]
             }
         }
     }
     var corners: [CGPoint] = []  // Image x, y: top left, top right, bottom right, bottom left
-    var kind = Chart.classic
+    var kind = Chart(rawValue: ChartMemory.saved.kind ?? "") ?? .classic
     var chart: URL?              // Measured reflectances, for Chart.file
     var light = Light.image
     var lightName = "", lightRow = "1", lux = ""
@@ -56,16 +55,11 @@ struct ColourSetup {
 @Observable final class Job {
     enum State: Equatable { case waiting, running, stopping, cancelled, failed, done }
     let output: URL
-    let isPreview: Bool
-    var state: State
+    var state = State.waiting
     var lines: [String] = []
     @ObservationIgnored let tool = Tool()
 
-    init(output: URL, isPreview: Bool) {
-        self.output = output
-        self.isPreview = isPreview
-        state = isPreview ? .running : .waiting
-    }
+    init(output: URL) { self.output = output }
     var isActive: Bool { [.waiting, .running, .stopping].contains(state) }
     var canStop: Bool { state == .waiting || state == .running }
 }
@@ -87,6 +81,7 @@ struct ColourSetup {
     private(set) var mask: Mask?
     private(set) var maskVersion = 0  // Counts edits, for what shows the mask's state
     var brush = Brush()
+    var brushSize = 80.0  // Image pixels. Apart from the rest, so that dragging its slider does not lay out the tools again
     var colour = ColourSetup()
 
     @ObservationIgnored weak var window: NSWindow?
@@ -95,8 +90,13 @@ struct ColourSetup {
     @ObservationIgnored let renderer = Result { try Renderer() }
     @ObservationIgnored private var replaceAllowed: URL?  // Confirmed in the save dialog
     @ObservationIgnored private var previews = 0
-    var lookedAt: Bracket.ID?  // The bracket of the photo last looked at, likely the one to mask
-    @ObservationIgnored private var waiting: URL?  // To open once the current image is open
+    private var shown: URL?      // The photo in view; nil for a finished image
+    private var preparing: URL?  // The photo that will be in view next
+    @ObservationIgnored private var preparer: Tool?
+    @ObservationIgnored private var recalled: ChartState?  // The chart as last saved or read
+    var maskBracket: Bracket.ID?  // The bracket and use of the mask to paint
+    var maskRole = MaskRole.valid
+    @ObservationIgnored private var waiting: (url: URL, panel: Panel?, photo: URL?)?  // To open once the current image is open
     private var fused: [String]?  // The recipe of the last finished fuse
     @ObservationIgnored private var helpers: [Tool] = []  // Other running programs
     @ObservationIgnored private var isClosed = false
@@ -114,20 +114,26 @@ struct ColourSetup {
     /// Nothing was put into this window yet.
     var isEmpty: Bool { image == nil && opening == nil && fuse.photoCount == 0 && job?.isActive != true }
 
-    private var showsPreview: Bool { image?.url.path.hasPrefix(scratch.path) == true }
+    /// The photo in view, or about to be.
+    var viewed: URL? { preparing ?? shown }
+    func isViewed(_ bracket: Bracket) -> Bool { viewed.map(bracket.photos.contains) == true }
+    /// What is being opened.
+    var busy: String? { preparing?.lastPathComponent ?? opening }
 
     var title: String {
-        if let job, job.isActive, !job.isPreview {
+        if let job, job.isActive {
             return (job.state == .waiting ? "Waiting: " : "Fusing ") + job.output.deletingPathExtension().lastPathComponent
         }
-        if let image, !showsPreview { return image.url.lastPathComponent }
+        if let image, shown == nil { return image.url.lastPathComponent }
         return fuse.photoCount == 0 ? "Rawfuse" : fuse.output?.deletingPathExtension().lastPathComponent ?? "Rawfuse"
     }
 
     var subtitle: String {
         guard let image else { return "" }
-        let name = showsPreview ? image.url.deletingPathExtension().lastPathComponent.split(separator: " ").dropLast().joined(separator: " ") + ", " : ""
-        return name + "\(image.width) × \(image.height)"
+        let size = "\(image.width) × \(image.height)"
+        guard let shown else { return size }
+        let bracket = fuse.brackets.count > 1 ? fuse.brackets.first { $0.photos.contains(shown) }?.name : nil
+        return [bracket, shown.lastPathComponent, size].compactMap { $0 }.joined(separator: ", ")
     }
 
     // MARK: Files
@@ -138,10 +144,11 @@ struct ColourSetup {
         if !photos.isEmpty {
             fuse.add(photos, to: bracket)
             panel = .fuse
+            viewFirst()
         } else if let image = urls.first(where: { $0.pathExtension.lowercased() == "exr" }) {
             open(image)
         } else if let setup = urls.first(where: { $0.pathExtension.lowercased() == "json" }) {
-            openBrackets(setup)
+            openProject(setup)
         } else {
             error = "Drop raw photos (CR3, DNG, NEF, …), a folder of them, or a finished EXR."
         }
@@ -155,15 +162,44 @@ struct ColourSetup {
         if FuseSetup.isRaw(url) { preview(url) } else { open(url) }
     }
 
-    /// Brackets, filters and masks as a fuse saved them.
-    func openBrackets(_ url: URL? = nil) {
-        guard let url = url ?? chooseFile("Open saved brackets. A fuse of several brackets writes them beside its result, as “….groups.json”.", ["json"]) else { return }
+    /// Opens a project with its result, or else with its first bracket in view.
+    func openProject(_ url: URL? = nil) {
+        guard let url = url ?? chooseFile("Open a project. It is saved beside the fused image, as “….groups.json”.", ["json"]) else { return }
         attempt {
             var new = fuse
             try new.load(url)
-            if fuse.photoCount > 0 && !confirm("Replace the photos in Fuse?", "The brackets of \(url.lastPathComponent) take their place. The files stay on disk.", "Replace") { return }
+            if fuse.photoCount > 0 && !confirm("Replace the photos in Fuse?", "\(url.lastPathComponent) takes their place. The files stay on disk." + (fuse.isEdited ? " What you changed since the last save will be lost." : ""), "Replace") { return }
             (fuse, panel) = (new, .fuse)
+            if job?.isActive != true { job = nil }
+            if let result = new.result, FileManager.default.fileExists(atPath: result.url.path) {
+                fused = new.isResultCurrent ? new.recipe : nil
+                if !hasUnsavedMask { aimMask(at: new.brackets[0]) }
+                open(result.url, then: .fuse)
+            } else {
+                fused = nil
+                view(new.brackets[0])
+            }
         }
+    }
+
+    /// Whether the result in view was made from what the Fuse panel shows. Nil if it is not in view.
+    var resultState: Bool? {
+        guard let result = fuse.result, shown == nil, image?.url.path == result.url.path else { return nil }
+        return fused == fuse.recipe
+    }
+
+    var canSave: Bool { hasUnsavedMask || fuse.photoCount > 0 }
+
+    /// Saves the mask, if it has changes, and the project.
+    @discardableResult func save() -> Bool {
+        if hasUnsavedMask && !saveMask() { return false }
+        guard fuse.photoCount > 0 else { return true }
+        if let problem = fuse.problem { error = "The project cannot be saved yet. \(problem)"; return false }
+        guard let url = fuse.projectURL else { return false }
+        if url != fuse.file && FileManager.default.fileExists(atPath: url.path) &&
+            !confirm("Replace \(url.lastPathComponent)?", "It is already in “\(url.deletingLastPathComponent().lastPathComponent)”.", "Replace") { return false }
+        do { try fuse.save(to: url) } catch { self.error = error.localizedDescription; return false }
+        return true
     }
 
     func choosePhotos(for bracket: Bracket.ID? = nil) {
@@ -175,7 +211,7 @@ struct ColourSetup {
         dialog.allowedContentTypes = types(FuseSetup.rawExtensions.sorted())
         guard dialog.runModal() == .OK else { return }
         let photos = FuseSetup.rawFiles(in: dialog.urls)
-        if photos.isEmpty { error = "There are no raw photos in that folder." } else { fuse.add(photos, to: bracket) }
+        if photos.isEmpty { error = "There are no raw photos in that folder." } else { fuse.add(photos, to: bracket); viewFirst() }
     }
 
     func chooseFile(_ message: String, _ extensions: [String]) -> URL? {
@@ -189,6 +225,7 @@ struct ColourSetup {
         guard let url = chooseSave("Save the fused image", name: fuse.output?.lastPathComponent ?? "fused.exr", type: "exr", folder: fuse.output) else { return }
         fuse.output = url
         fuse.outputChosen = true
+        fuse.file = nil  // The project goes beside the result, under its name
         replaceAllowed = url
     }
 
@@ -216,14 +253,17 @@ struct ColourSetup {
 
     // MARK: Image
 
-    func open(_ url: URL, then next: Panel? = .inspect) {
+    /// Shows an EXR, which may be made of a single `photo` to look at.
+    func open(_ url: URL, then next: Panel? = .inspect, photo: URL? = nil) {
         guard !isClosed else { return }
-        guard opening == nil else { waiting = url; return }
-        opening = url.lastPathComponent
+        if photo == nil { stopPreparing() }
+        guard opening == nil else { waiting = (url, next, photo); return }
+        opening = (photo ?? url).lastPathComponent
         Task {
             defer {
                 opening = nil
-                if let url = waiting { waiting = nil; open(url) }
+                if photo != nil && preparing == photo { preparing = nil }
+                if let (url, next, photo) = waiting { waiting = nil; open(url, then: next, photo: photo) }
             }
             do {
                 let renderer = try renderer.get()
@@ -236,14 +276,15 @@ struct ColourSetup {
                 }
                 try renderer.setImage(loaded)
                 try renderer.setMask(mask)
-                let old = image?.url
-                image = loaded
+                let old = image?.url, brightness = photo.flatMap { bracketBrightness(for: $0, loaded) }
+                (image, shown) = (loaded, photo)
                 (pixel, explanation) = (nil, nil)
-                (colour.corners, colour.result) = ([], nil)
-                view.exposure = loaded.suggestedExposure
+                recallChart(in: loaded)
+                view.exposure = brightness ?? loaded.suggestedExposure
                 if !sameSize { canvas?.fit() }
                 canvas?.redraw()
                 if let next { panel = next }
+                if panel == .masks { showBracketMask() }
                 if url.path.hasPrefix(scratch.path) == false { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
                 if let old, old != url, old.path.hasPrefix(scratch.path) { try? FileManager.default.removeItem(at: old) }
             } catch { self.error = error.localizedDescription }
@@ -283,6 +324,18 @@ struct ColourSetup {
     func startFuse() {
         fuse.nameResult()  // Another program may have taken the name since
         guard canFuse, let output = fuse.output else { return }
+        if hasUnsavedMask, let url = mask?.url, fuse.uses(of: url) > 0 {
+            window?.makeKeyAndOrderFront(nil)
+            let alert = NSAlert()
+            alert.messageText = "Save the changes to \(url.lastPathComponent) first?"
+            alert.informativeText = "This fuse uses the mask as it is in the file."
+            for title in ["Save and Fuse", "Cancel", "Fuse Without Them"] { alert.addButton(withTitle: title) }
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: guard saveMask(), fuse.uses(of: mask?.url) > 0 else { return }
+            case .alertSecondButtonReturn: return
+            default: break
+            }
+        }
         guard !FuseSetup.reserved.contains(output.path) else {
             error = "Another window is making \(output.lastPathComponent). Choose another name, or wait until it is done."
             return
@@ -294,22 +347,66 @@ struct ColourSetup {
         }
         replaceAllowed = nil
         attempt {
-            if let manifest = fuse.manifest { try manifest.write(to: fuse.manifestURL(for: output), options: .atomic) }
+            let isProject = fuse.manifest != nil
+            if isProject { try fuse.save(to: fuse.manifestURL(for: output)) }
             FuseSetup.reserved.insert(output.path)
-            start(fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output, isPreview: false), recipe: fuse.recipe)
+            start(fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), recipe: fuse.recipe, digest: isProject ? fuse.digest : nil)
         }
     }
 
-    /// A raw photo is shown through a quick fuse of that one frame.
-    func preview(_ photo: URL) {
-        lookedAt = fuse.brackets.first { $0.photos.contains(photo) }?.id
-        guard job?.isActive != true else { error = "Wait for this window’s fuse to finish."; return }
-        previews += 1
-        let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr")
-        start(["-o", output.path, "--aux", photo.path], Job(output: output, isPreview: true))
+    /// One display exposure for a whole bracket, that of its middle photo, so that dark photos
+    /// look dark and bright ones bright. The user's own setting stays within the bracket.
+    private func bracketBrightness(for photo: URL, _ loaded: LoadedImage) -> Float? {
+        guard let bracket = fuse.brackets.first(where: { $0.photos.contains(photo) }) else { return nil }
+        if let shown, image != nil, bracket.photos.contains(shown) { return view.exposure }
+        guard let middle = bracket.middlePhoto, middle != photo, let own = PhotoRow.settings(of: photo), let reference = PhotoRow.settings(of: middle) else { return nil }
+        return loaded.suggestedExposure + own.exposure.stops(above: reference.exposure)
     }
 
-    private func start(_ arguments: [String], _ job: Job, recipe: [String]? = nil) {
+    /// Shows a raw photo, through a quick fuse of that one frame. The panel stays.
+    func preview(_ photo: URL) {
+        // An unsaved mask stays meant for the bracket it was painted for.
+        if let bracket = fuse.brackets.first(where: { $0.photos.contains(photo) }), bracket.id != maskBracket, !hasUnsavedMask { aimMask(at: bracket) }
+        guard viewed != photo else { return }
+        stopPreparing()
+        previews += 1
+        let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr"), tool = helper()
+        (preparing, preparer) = (photo, tool)
+        Task {
+            defer { helpers.removeAll { $0 === tool } }
+            do {
+                // One photo is quick, so looking at it does not wait for a fuse.
+                let log = Lines(), status = try await tool.run(Tool.rawfuse, ["-o", output.path, "--aux", photo.path], in: scratch) { log.add($0) }
+                guard preparer === tool, !isClosed else { return }  // Another one was chosen since
+                guard status == 0 else { throw Failure(log.all.last ?? "\(photo.lastPathComponent) cannot be read.") }
+                open(output, then: nil, photo: photo)
+            } catch {
+                guard preparer === tool else { return }
+                stopPreparing()
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Shows a bracket by its middle photo.
+    func view(_ bracket: Bracket) {
+        if let photo = bracket.middlePhoto { preview(photo) }
+    }
+
+    /// Shows the photos added to an empty window that is in front. Those in other tabs wait
+    /// until they are, because each open image takes much memory.
+    func viewFirst() {
+        guard image == nil, busy == nil, previews == 0, let window, window.isKeyWindow || NSApp.keyWindow == nil && window.isMainWindow,
+              let bracket = fuse.brackets.first(where: { !$0.photos.isEmpty }) else { return }
+        view(bracket)
+    }
+
+    private func stopPreparing() {
+        preparer?.stop()
+        (preparing, preparer) = (nil, nil)
+    }
+
+    private func start(_ arguments: [String], _ job: Job, recipe: [String]? = nil, digest: String? = nil) {
         self.job = job
         func run() async throws -> Int32 {
             if job.state == .waiting { job.state = .running }
@@ -320,21 +417,21 @@ struct ColourSetup {
         }
         Task {
             do {
-                // One photo is quick, so looking at it does not wait for other windows.
-                let status = job.isPreview ? try await run() : try await Turns.shared.run(job.tool, run)
+                let status = try await Turns.shared.run(job.tool, run)
                 job.state = status == 0 ? .done : job.state == .stopping ? .cancelled : .failed
             } catch {
                 job.lines.append(error.localizedDescription)
                 job.state = .failed
             }
-            if !job.isPreview {
-                FuseSetup.reserved.remove(job.output.path)
-                if job.state == .done { fused = recipe }
-                fuse.nameResult()  // Where the next result goes
+            FuseSetup.reserved.remove(job.output.path)
+            if job.state == .done {
+                fused = recipe
+                if let digest { attempt { try fuse.finish(FusedResult(url: job.output, digest: digest)) } }
             }
+            fuse.nameResult()  // Where the next result goes
             guard !isClosed else { return }
-            if job.state == .done { open(job.output) } else if job.state == .failed && job.isPreview { error = job.lines.last }
-            if !job.isPreview && !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+            if job.state == .done { open(job.output) }
+            if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
         }
     }
 
@@ -388,7 +485,58 @@ struct ColourSetup {
         }
     }
 
-    func saveMask() {
+    /// The bracket and the use that the mask panel works on.
+    var maskTarget: (bracket: Bracket, role: MaskRole) {
+        let bracket = fuse.brackets.first { $0.id == maskBracket } ?? fuse.brackets[0]
+        return (bracket, fuse.roles(for: bracket).contains(maskRole) ? maskRole : .valid)
+    }
+
+    /// Turns to a bracket, and to a mask it has.
+    func aimMask(at bracket: Bracket) {
+        maskBracket = bracket.id
+        maskRole = fuse.roles(for: bracket).first { bracket.masks[$0] != nil } ?? .valid
+    }
+
+    /// Opens the mask that the bracket has for the chosen use. Unsaved painting stays.
+    func showBracketMask(quietly: Bool = true) {
+        let (bracket, role) = maskTarget
+        guard let image else { if busy == nil { view(bracket) }; return }
+        guard !hasUnsavedMask else { return }
+        if let url = bracket.masks[role] {
+            guard mask?.url != url else { return }
+            do {
+                let loaded = try Mask(url: url, turned: image.report?.orientation)
+                guard loaded.width == image.width && loaded.height == image.height else {
+                    throw Failure("The mask is \(loaded.width) × \(loaded.height), but the image is \(image.width) × \(image.height).")
+                }
+                setMask(loaded)
+            } catch {
+                setMask(nil)
+                if !quietly { self.error = error.localizedDescription }
+            }
+        } else if let url = mask?.url, fuse.brackets.contains(where: { $0.masks.values.contains(url) }) {
+            setMask(nil)  // It belongs to another bracket or use
+        }
+    }
+
+    func editMask(of bracket: Bracket, as role: MaskRole) {
+        guard mayDiscardMask else { return }
+        if hasUnsavedMask { setMask(nil) }
+        (maskBracket, maskRole) = (bracket.id, role)
+        showBracketMask(quietly: false)
+        panel = .masks
+    }
+
+    /// Saves the mask to its own file, or asks for a name if it has none yet.
+    @discardableResult func saveMask() -> Bool {
+        guard let mask, let url = mask.saveURL else { saveMaskAs(); return mask?.isSaved == true }
+        do { try mask.write(to: url) } catch { self.error = error.localizedDescription; return false }
+        if fuse.uses(of: url) > 0 { fused = nil }  // The next result differs
+        maskVersion += 1
+        return true
+    }
+
+    func saveMaskAs() {
         guard let mask, let url = chooseSave("Save the mask", name: mask.url?.deletingPathExtension().appendingPathExtension("png").lastPathComponent ?? "mask.png", type: "png",
                                              folder: mask.url ?? fuse.output) else { return }
         attempt { try mask.write(to: url) }
@@ -416,6 +564,53 @@ struct ColourSetup {
     }
 
     // MARK: Colour check
+
+    /// Marks the chart where it was marked before in the same photos: in the project, in an
+    /// earlier session, or in the project beside the image.
+    private func recallChart(in image: LoadedImage) {
+        let photos = fuse.sameView(as: image.sources)
+        let marks = [fuse.chart, ChartMemory.saved.mark(in: photos, image.width, image.height), ChartMemory.mark(in: fuse.manifestURL(for: image.url))]
+        let mark = marks.compactMap { $0 }.first { $0.isIn(photos) && $0.width == image.width && $0.height == image.height }
+        if let mark, let kind = ColourSetup.Chart(rawValue: mark.kind) {
+            colour.kind = kind
+            if let patches = mark.patches { colour.chart = URL(filePath: patches) }
+        }
+        (colour.corners, colour.result) = (mark?.corners ?? [], nil)
+        recalled = chartState
+        if let mark, fuse.chart == nil {
+            let isEdited = fuse.isEdited
+            keepChart(mark, photos)
+            if fuse.file != nil && !isEdited { fuse.settle() }  // The user changed nothing
+        }
+    }
+
+    private struct ChartState: Equatable { let kind: ColourSetup.Chart, patches: URL?, corners: [CGPoint] }
+    private var chartState: ChartState { ChartState(kind: colour.kind, patches: colour.chart, corners: colour.corners) }
+
+    /// Called when the chart or its corners change, by the user or by opening another image.
+    func rememberChart() {
+        guard let image, chartState != recalled else { return }
+        recalled = chartState
+        var memory = ChartMemory.saved
+        memory.kind = colour.kind.rawValue
+        let photos = fuse.sameView(as: image.sources)
+        if colour.corners.count == 4 {
+            let mark = ChartMemory.Mark(photos: photos, width: image.width, height: image.height, kind: colour.kind.rawValue,
+                                        patches: colour.kind == .file ? colour.chart?.path : nil, corners: colour.corners)
+            memory.remember(mark)
+            keepChart(mark, photos)
+        } else if colour.corners.isEmpty {
+            memory.forget(photos, image.width, image.height)
+            keepChart(nil, photos)
+        }
+        if memory != ChartMemory.saved { ChartMemory.saved = memory }
+    }
+
+    /// Puts the chart in the project, if it is about these photos.
+    private func keepChart(_ mark: ChartMemory.Mark?, _ photos: [String]) {
+        guard fuse.align == .off else { return }  // Hand-held photos each show it elsewhere
+        if !Set(fuse.brackets.flatMap(\.photos).map { $0.standardizedFileURL.path }).isDisjoint(with: photos) { fuse.chart = mark }
+    }
 
     func measureColour() {
         guard let image, colour.corners.count == 4, !colour.measuring else { return }
@@ -447,8 +642,10 @@ struct ColourSetup {
     // MARK: Closing
 
     /// A fuse for the user is running or waiting.
-    var isFusing: Bool { job?.isActive == true && job?.isPreview == false }
+    var isFusing: Bool { job?.isActive == true }
     var hasUnsavedMask: Bool { mask?.isSaved == false }
+    var hasUnsavedProject: Bool { fuse.isEdited }
+    var isEdited: Bool { hasUnsavedMask || hasUnsavedProject }
 
     /// Ends what the closed window still does and lets go of its memory.
     func close() {

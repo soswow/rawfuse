@@ -87,6 +87,13 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
 
     deinit { rf_image_free(handle) }
 
+    /// The photos it was made of, or the file itself when that is not known.
+    var sources: [String] {
+        guard let report, !report.inputs.isEmpty else { return [url.path] }
+        let folder = report.workingDirectory.map { URL(filePath: $0) }
+        return report.inputs.map { URL(filePath: $0.path, relativeTo: folder).standardizedFileURL.path }
+    }
+
     private static func levels(_ pixels: UnsafePointer<Float>, count: Int) -> (Float, Float) {
         var sample = stride(from: 0, to: count, by: max(1, count / 200_003)).map { pixels[4 * $0 + 1] }.filter { $0 > 0 && $0.isFinite }
         sample.sort()

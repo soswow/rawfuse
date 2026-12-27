@@ -13,10 +13,10 @@ struct Canvas: NSViewRepresentable {
 
     // Reading the model here makes SwiftUI call this again when any of it changes.
     func updateNSView(_ view: CanvasView, context: Context) {
-        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.result?.patches.count, model.brush)
+        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.result?.patches.count, model.brush, model.brushSize)
         view.redraw()
         view.window?.invalidateCursorRects(for: view)
-        view.window?.isDocumentEdited = model.hasUnsavedMask
+        view.window?.isDocumentEdited = model.isEdited
     }
 }
 
@@ -206,7 +206,7 @@ struct Canvas: NSViewRepresentable {
         drag = Drag(start: p, centre: model.view.centre, paints: paints, points: [at])
         if paints, let mask = model.mask {
             mask.begin()
-            if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brush.size, erase: model.brush.erase) }
+            if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brushSize, erase: model.brush.erase) }
         }
     }
 
@@ -218,7 +218,7 @@ struct Canvas: NSViewRepresentable {
         if drag.paints {
             switch model.brush.tool {
             case .brush:
-                model.mask?.stroke(from: drag.points[0], to: at, size: model.brush.size, erase: model.brush.erase)
+                model.mask?.stroke(from: drag.points[0], to: at, size: model.brushSize, erase: model.brush.erase)
                 drag.points = [at]
             case .lasso: drag.points.append(at)
             case .ellipse, .rectangle: drag.points = [drag.points[0], at]
@@ -276,7 +276,7 @@ struct Canvas: NSViewRepresentable {
                 guard model.mask != nil else { return }
                 if let path = outlinePath(model.brush.tool, canvas) { stroke(path) }
                 else if model.brush.tool == .brush, let p = canvas.hover {
-                    let r = model.brush.size / 2 * CGFloat(model.view.zoom) / canvas.scale
+                    let r = model.brushSize / 2 * CGFloat(model.view.zoom) / canvas.scale
                     stroke(NSBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)))
                 }
             }
