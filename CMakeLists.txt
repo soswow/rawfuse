@@ -7,7 +7,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(LibRaw REQUIRED IMPORTED_TARGET libraw>=0.21)
 find_package(OpenImageIO CONFIG REQUIRED)
 find_package(OpenEXR 3 CONFIG REQUIRED)
-find_package(RAWTOACES 2.2 CONFIG REQUIRED COMPONENTS util)
+find_package(RAWTOACES 2.2 CONFIG REQUIRED)  # Its component names differ between versions
 if(NOT TARGET rawtoaces_util)
     message(FATAL_ERROR "RAWTOACES must export its C++ utility library")
 endif()
