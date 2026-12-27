@@ -54,13 +54,21 @@ Json siteReport(const Site& site) {
             {"flags", flagNames(site.flags)}};
 }
 
+double neighbour(const PixelTrace& t, Point p) {
+    return t.neighbours[size_t(p.row - t.at.row + 1) * 3 + size_t(p.col - t.at.col + 1)];
+}
+
 } // namespace
 
 void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainContext& c) {
     const auto& layout = c.reference.layout;
     const char own = "RGB"[layout.colour(t.at.row, t.at.col)];
     const auto cell = [&](const std::string& text, int width) { out << std::setw(width) << text; };
-    out << "\nPixel row " << t.at.row << ", col " << t.at.col << ": a " << own << " site of the "
+    const auto& orientation = c.reference.orientation;
+    const auto seen = orientation.toUpright(t.at, layout);
+    out << "\nPixel row " << seen.row << ", col " << seen.col;
+    if (orientation.any()) out << " (on the sensor row " << t.at.row << ", col " << t.at.col << ")";
+    out << ": a " << own << " site of the "
         << layout.pattern() << " mosaic\n";
 
     bool curved = false;
@@ -106,9 +114,9 @@ void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainConte
     if (t.repaired.signal != float(t.composite.signal * t.flatGain) || t.repaired.flags != t.composite.flags)
         out << "   Repair and highlights: now " << num(t.repaired.signal) << ", flags " << flagText(t.repaired.flags) << '\n';
 
-    if (t.fringe[0] != 0 || t.fringe[1] != 0)
-        out << "   Chromatic aberration: the lens puts this point's " << own << ' ' << num(t.fringe[0], 3) << " rows, "
-            << num(t.fringe[1], 3) << " cols away; corrected: " << num(t.aligned.signal) << '\n';
+    if (const auto fringe = orientation.toUpright(t.fringe); fringe[0] != 0 || fringe[1] != 0)
+        out << "   Chromatic aberration: the lens puts this point's " << own << ' ' << num(fringe[0], 3) << " rows, "
+            << num(fringe[1], 3) << " cols away; corrected: " << num(t.aligned.signal) << '\n';
 
     if (t.planes) out << "\n4. Every colour was merged at this pixel (--demosaic splat), no demosaic\n";
     else {
@@ -117,9 +125,9 @@ void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainConte
         for (int dy = -1; dy <= 1; ++dy) {
             out << "   ";
             for (int dx = -1; dx <= 1; ++dx) {
-                const int y = t.at.row + dy, x = t.at.col + dx;
-                const double value = t.neighbours[size_t(dy + 1) * 3 + size_t(dx + 1)];
-                cell(std::isfinite(value) ? std::string(1, "RGB"[layout.colour(y, x)]) + " " + num(value) : "-", 15);
+                const Point p = orientation.toSensor({seen.row + dy, seen.col + dx}, layout);
+                const double value = neighbour(t, p);
+                cell(std::isfinite(value) ? std::string(1, "RGB"[layout.colour(p.row, p.col)]) + " " + num(value) : "-", 15);
             }
             out << '\n';
         }
@@ -164,12 +172,16 @@ Json explanationReport(const PixelTrace& t, const ExplainContext& c) {
                           {"merged", siteReport(group.merged)}, {"used", group.used},
                           {"gain", group.gain}, {"offset", group.offset}});
     }
+    const auto& layout = c.reference.layout;
+    const auto& orientation = c.reference.orientation;
+    const auto seen = orientation.toUpright(t.at, layout);
     Json neighbours = Json::array();
-    for (const double value : t.neighbours) neighbours.push_back(finite(value));
-    return {{"row", t.at.row}, {"col", t.at.col},
-            {"site_colour", std::string(1, "RGB"[c.reference.layout.colour(t.at.row, t.at.col)])},
+    for (int k = 0; k < 9; ++k)
+        neighbours.push_back(finite(neighbour(t, orientation.toSensor({seen.row + k / 3 - 1, seen.col + k % 3 - 1}, layout))));
+    return {{"row", seen.row}, {"col", seen.col}, {"sensor_row", t.at.row}, {"sensor_col", t.at.col},
+            {"site_colour", std::string(1, "RGB"[layout.colour(t.at.row, t.at.col)])},
             {"groups", std::move(groups)}, {"composite", siteReport(t.composite)}, {"flat_field_gain", t.flatGain},
-            {"repaired", siteReport(t.repaired)}, {"chromatic_shift", t.fringe},
+            {"repaired", siteReport(t.repaired)}, {"chromatic_shift", orientation.toUpright(t.fringe)},
             {"aligned", siteReport(t.aligned)}, {"neighbours_3x3", t.planes ? Json(nullptr) : neighbours},
             {"camera_rgb", t.camera}, {"scale", c.scale}, {"output_rgb", t.output}, {"flags", flagNames(t.flags)}};
 }

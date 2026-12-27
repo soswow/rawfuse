@@ -639,7 +639,7 @@ void reportComposition(const Status& status, const std::vector<GroupResult>& res
     }
 }
 
-void fuse(const Options& o, Warnings& warnings) {
+void fuse(Options o, Warnings& warnings) {
     Timings time;
     const Status status{o};
     validatePaths(o);
@@ -649,22 +649,35 @@ void fuse(const Options& o, Warnings& warnings) {
     for (auto& group : storage) frames.push_back(&group);
     const auto& plain = storage.front();
     std::optional<Sidecars> sidecars;
+    size_t differing = 0;
     auto read = [&](const std::vector<fs::path>& files, std::vector<RawFrame>& frames) {
         for (const auto& file : files) {
             status.detail("reading " + file.string());
             auto frame = readRaw(file, warnings);
             frame.inputIndex = frames.size();
             if (o.fNumber > 0 && !(frame.metadata.aperture > 0)) frame.metadata.aperture = o.fNumber;
-            for (const auto& p : o.explain)
-                if (p.row >= frame.layout.height || p.col >= frame.layout.width)
-                    throw std::runtime_error("--explain pixel is outside the " + std::to_string(frame.layout.height) +
-                                             " x " + std::to_string(frame.layout.width) + " (rows x columns) image");
+            // The camera's gravity sensor may change its mind within a bracket.
+            const auto& first = sidecars ? plain.front() : frame;
+            differing += frame.recorded.flip != first.recorded.flip;
+            if (o.orientation == "auto") frame.orientation = first.recorded;
             frames.push_back(std::move(frame));
+            if (sidecars) continue;
+            const auto& f = frames.back();
+            const auto size = f.orientation.upright(f.layout);
+            for (auto& p : o.explain) {
+                if (p.row >= size.height || p.col >= size.width)
+                    throw std::runtime_error("--explain pixel is outside the " + std::to_string(size.height) +
+                                             " x " + std::to_string(size.width) + " (rows x columns) image");
+                p = f.orientation.toSensor(p, f.layout);
+            }
             // Fail on a bad sidecar before decoding the remaining frames.
-            if (!sidecars) sidecars = loadSidecars(o, frames.back().layout);
+            sidecars = loadSidecars(o, f);
         }
     };
     for (size_t g = 0; g < o.groups.size(); ++g) read(o.groups[g].files, storage[g]);
+    if (differing && o.orientation == "auto")
+        warnings.push_back(std::to_string(differing) + (differing == 1 ? " frame records" : " frames record") + " another camera orientation than the first; "
+                           "the output is turned as the first one says");
     const bool luminance = o.normalize == "luminance" || o.luminanceConstant;
     if (luminance && std::none_of(plain.begin(), plain.end(), [](const auto& f) { return f.metadata.aperture > 0; }))
         throw std::runtime_error("luminance needs an aperture, and the first group's frames record none; pass --f-number N");
@@ -679,7 +692,7 @@ void fuse(const Options& o, Warnings& warnings) {
         status("read " + std::to_string(count) + " frames in " + std::to_string(frames.size()) +
                (frames.size() == 1 ? " group" : " groups") + " from " + first.make + " " + first.model + " (" +
                std::to_string(first.layout.width) + "x" + std::to_string(first.layout.height) + " " +
-               first.layout.pattern() + ")");
+               first.layout.pattern() + ")" + (first.orientation.any() ? ", output turned upright" : ""));
     }
 
     auto preparation = prepareFrames(frames, *sidecars, o, warnings);
@@ -795,7 +808,7 @@ void fuse(const Options& o, Warnings& warnings) {
         }
     }
     status.detail(splat ? "converting colour" : "demosaicing and converting colour");
-    const auto output = render(merge.sites, ref.layout, colour, scale, o, sources);
+    auto output = render(merge.sites, ref.layout, colour, scale, o, sources);
     time.mark("render");
     const ExplainContext context{o, ref, colour, scale};
     Json explained = Json::array();
@@ -813,8 +826,10 @@ void fuse(const Options& o, Warnings& warnings) {
     auto stats = counts;
     stats["floored_fraction"] = output.flooredPixels / double(output.rgb.size() / 3);
     std::vector<Site>().swap(merge.sites);
+    const auto size = ref.orientation.upright(ref.layout);
+    turnUpright(output, ref.layout, ref.orientation, o.threads);
     StagedFile imageFile(o.output), reportFile(o.report);
-    writeImage(imageFile.path(), ref.layout, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
+    writeImage(imageFile.path(), size, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
     time.mark("write_exr");
 
     Json inputs = Json::array();
@@ -843,7 +858,10 @@ void fuse(const Options& o, Warnings& warnings) {
     const Json report{
         {"rawfuse_version", RAWFUSE_VERSION}, {"command", o.command},
         {"working_directory", fs::current_path().string()}, {"inputs", std::move(inputs)},
-        {"reference_frame", ref.inputIndex + 1}, {"width", ref.layout.width}, {"height", ref.layout.height},
+        {"reference_frame", ref.inputIndex + 1}, {"width", size.width}, {"height", size.height},
+        // Positions of calibration blocks, lenses, shutter bands and motion are the sensor's.
+        {"orientation", {{"method", o.orientation}, {"exif", ref.orientation.exif()}, {"recorded_exif", ref.recorded.exif()},
+                         {"sensor_width", ref.layout.width}, {"sensor_height", ref.layout.height}}},
         {"cfa", ref.layout.pattern()}, {"make", ref.make}, {"model", ref.model},
         {"space", o.space == "aces" ? "aces-ap0" : "camera"},
         {"white_balance", {{"method", o.wb},

@@ -24,13 +24,24 @@ final class Mask {
         data = [UInt8](repeating: 0, count: width * height)
     }
 
-    init(url: URL) throws {
+    /// Reads a mask. One in the sensor's rows and columns, as older versions saved them, is
+    /// turned like the image it is for.
+    init(url: URL, turned: Report.Orientation? = nil) throws {
         var w: Int32 = 0, h: Int32 = 0
         let bytes = try bridged { rf_mask_read(url.path, &w, &h, $0, $1) }
         defer { rf_mask_free(bytes) }
-        width = Int(w)
-        height = Int(h)
-        data = Array(UnsafeBufferPointer(start: bytes, count: width * height))
+        let read = UnsafeBufferPointer(start: bytes, count: Int(w) * Int(h))
+        if let turned, turned.exif > 4, Int(w) == turned.sensorWidth, Int(h) == turned.sensorHeight, w != h {
+            let (across, down) = (Int(h), Int(w))
+            (width, height) = (across, down)
+            data = [UInt8](unsafeUninitializedCapacity: read.count) { data, count in
+                for row in 0..<down { for col in 0..<across { data[row * across + col] = read[turned.sensorIndex(row: row, col: col)] } }
+                count = read.count
+            }
+        } else {
+            (width, height) = (Int(w), Int(h))
+            data = Array(read)
+        }
         self.url = url
         count()
     }

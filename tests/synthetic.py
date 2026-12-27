@@ -27,7 +27,8 @@ def dng(path, exposure, value, *, order="<", width=SIZE, height=SIZE,
         bad=b"", gains=b"", neutral=((1, 2), (1, 1), (5, 8)), subifd=False,
         active=None, final_opcode=b"", iso=100, aperture=(11, 5),
         cfa=CFA, black_pattern=None, black_rows=None, black_cols=None,
-        plane_colours=(0, 1, 2), noise=(S, O), date=b"2026:01:02 03:04:05\0", offset=None):
+        plane_colours=(0, 1, 2), noise=(S, O), date=b"2026:01:02 03:04:05\0", offset=None,
+        orientation=1):
     def pack(form, *values):
         return struct.pack(order + form, *values)
 
@@ -56,7 +57,7 @@ def dng(path, exposure, value, *, order="<", width=SIZE, height=SIZE,
     raw = [
         entry(254, 4, "I", 0), entry(256, 4, "I", width), entry(257, 4, "I", height),
         entry(258, 3, "H", 16), entry(259, 3, "H", 1), entry(262, 3, "H", 32803),
-        entry(273, 4, "I", 8192), entry(274, 3, "H", 1), entry(277, 3, "H", 1),
+        entry(273, 4, "I", 8192), entry(274, 3, "H", orientation), entry(277, 3, "H", 1),
         entry(278, 4, "I", height), entry(279, 4, "I", width * height * 2),
         entry(284, 3, "H", 1), entry(33421, 3, "H", 2, 2),
         # CFAPattern stores colour codes; CFAPlaneColor maps planes to the same codes.

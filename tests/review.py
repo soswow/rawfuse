@@ -1242,6 +1242,118 @@ class ColourTests(ReviewBase):
         _, planes = self.fuse("manual", manual, *aces, "--f-number", 4)
         close(planes["G"][1000], 1.2 * 16 * 0.2, 2e-3)
 
+    # Where EXIF's orientations show the stored pixel (y, x) of a w x h image.
+    UPRIGHT = {1: lambda y, x, w, h: (y, x), 2: lambda y, x, w, h: (y, w - 1 - x),
+               3: lambda y, x, w, h: (h - 1 - y, w - 1 - x), 4: lambda y, x, w, h: (h - 1 - y, x),
+               5: lambda y, x, w, h: (x, y), 6: lambda y, x, w, h: (x, h - 1 - y),
+               7: lambda y, x, w, h: (w - 1 - x, h - 1 - y), 8: lambda y, x, w, h: (w - 1 - x, y)}
+
+    def pgm(self, name, width, height, selected):
+        path = self.folder / name
+        path.write_bytes(f"P5\n{width} {height}\n255\n".encode() +
+                         bytes(255 if selected(y, x) else 0 for y in range(height) for x in range(width)))
+        return str(path)
+
+    def test_output_masks_and_positions_are_upright(self):
+        w, h = 96, 64
+        def bracket(orientation):
+            frames = [self.folder / f"turn-{orientation}-{i}.dng" for i in range(2)]
+            for frame, time in zip(frames, (1, 4)):
+                dng(frame, (time, 10), lambda y, x, c: time * (0.05 + 0.001 * x + 0.0007 * y * (1 + c) + 0.02 * (x // 9 % 2)),
+                    width=w, height=h, orientation=orientation)
+            return frames
+        def selected(y, x):  # On the sensor
+            return x < 40 and y > 10
+        def manifest(frames, mask):
+            path = self.folder / "turned.json"
+            path.write_text(json.dumps({"groups": [{"name": "a", "frames": [str(f) for f in frames], "valid_mask": mask}]}))
+            return path
+        on_sensor = self.pgm("sensor.pgm", w, h, selected)
+        plain = bracket(1)
+        report, stored = self.fuse("stored", *plain, "--aux", "--explain", "21,30")
+        self.assertEqual(report["orientation"], {"method": "auto", "exif": 1, "recorded_exif": 1,
+                                                 "sensor_width": w, "sensor_height": h})
+        reference, = report["explain"]
+        _, masked = self.fuse("stored-masked", "--groups", manifest(plain, on_sensor), "--aux")
+        self.assertNotEqual(masked["G"], stored["G"])
+        for exif, place in self.UPRIGHT.items():
+            with self.subTest(exif=exif):
+                frames = bracket(exif)
+                width, height = (h, w) if exif > 4 else (w, h)
+                source = [None] * (w * h)
+                for y in range(h):
+                    for x in range(w):
+                        row, col = place(y, x, w, h)
+                        source[row * width + col] = y * w + x
+                def upright(planes):
+                    return {name: [plane[i] for i in source] for name, plane in planes.items()}
+                row, col = place(21, 30, w, h)
+                report, image = self.fuse("upright", *frames, "--aux", "--force", "--explain", f"{row},{col}",
+                                          "--write-cfa", self.folder / "turned-cfa.exr")
+                self.assertEqual((report["width"], report["height"], report["orientation"]["exif"]), (width, height, exif))
+                self.assertEqual(image, upright(stored))
+                self.assertFalse(any("orientation" in warning for warning in report["warnings"]))
+                attributes, _ = read_exr(self.folder / "upright.exr")
+                self.assertEqual(struct.unpack("<i", attributes["rawfuse:orientation"][1]), (exif,))
+                # The mosaic keeps the sensor's grid.
+                attributes, mosaic = read_exr(self.folder / "turned-cfa.exr")
+                self.assertEqual(struct.unpack("<4i", attributes["dataWindow"][1]), (0, 0, w - 1, h - 1))
+                self.assertEqual(len(mosaic["Y"]), w * h)
+
+                trace, = report["explain"]
+                self.assertEqual([trace[k] for k in ("row", "col", "sensor_row", "sensor_col")], [row, col, 21, 30])
+                for key in ("site_colour", "output_rgb", "groups"):
+                    self.assertEqual(trace[key], reference[key])
+                around = [None] * 9
+                for k, value in enumerate(reference["neighbours_3x3"]):
+                    r, c = place(21 + k // 3 - 1, 30 + k % 3 - 1, w, h)
+                    around[(r - row + 1) * 3 + c - col + 1] = value
+                self.assertEqual(trace["neighbours_3x3"], around)
+
+                # A mask painted on the upright image; and, where its size tells, one in sensor order.
+                painted = self.pgm("painted.pgm", width, height,
+                                   lambda r, c: selected(*divmod(source[r * width + c], w)))
+                for mask in [painted] + ([on_sensor] if exif > 4 else []):
+                    _, image = self.fuse("turned-mask", "--groups", manifest(frames, mask), "--aux", "--force")
+                    self.assertEqual(image, upright(masked))
+
+                report, image = self.fuse("kept", *frames, "--aux", "--force", "--orientation", "sensor", "--explain", "21,30")
+                self.assertEqual(image, stored)
+                self.assertEqual((report["orientation"]["exif"], report["orientation"]["recorded_exif"]), (1, exif))
+                self.assertEqual(report["explain"], [reference])
+                if exif > 4:
+                    _, image = self.fuse("kept-mask", "--groups", manifest(frames, painted), "--aux", "--force", "--orientation", "sensor")
+                    self.assertEqual(image, masked)
+        self.fuse("outside", *bracket(8), "--explain", f"{w},0", error=f"outside the {w} x {h}")
+        self.fuse("bad-mask", "--groups", manifest(plain, self.pgm("small.pgm", h, w, selected)), error="expected a full active-area image")
+
+    def test_frames_that_disagree_on_the_orientation_follow_the_first(self):
+        frames = [self.folder / f"held-{i}.dng" for i in range(3)]
+        for frame, orientation, time in zip(frames, (6, 6, 1), (1, 2, 4)):
+            dng(frame, (time, 10), lambda y, x, c: time * 0.05, width=96, height=64, orientation=orientation)
+        report, _ = self.fuse("held", *frames)
+        self.assertEqual((report["width"], report["height"]), (64, 96))
+        self.assertTrue(any("1 frame records another camera orientation" in w for w in report["warnings"]))
+        report, _ = self.fuse("held-other", *frames[::-1])
+        self.assertEqual((report["width"], report["height"]), (96, 64))
+
+    def test_flat_field_follows_the_sensor(self):
+        # Fused from flat frames of a camera held upside down, for photos held in any way.
+        w, h = 96, 64
+        flat, scene = self.folder / "flat.dng", self.folder / "scene.dng"
+        def light(y, x):
+            return 0.5 + 0.004 * x + 0.001 * y
+        dng(flat, (1, 1), lambda y, x, c: 0.2 / light(y, x), width=w, height=h, orientation=3)
+        self.fuse("flat", flat, "--normalize", "none")
+        for orientation in (1, 3, 8):
+            dng(scene, (1, 1), lambda y, x, c: 0.4 * light(y, x), width=w, height=h, orientation=orientation)
+            _, image = self.fuse("flattened", scene, "--normalize", "none", "--vignette", self.folder / "flat.exr", "--force")
+            size = w if orientation < 5 else h
+            for y in range(8, h - 8, 7):
+                for x in range(8, w - 8, 7):
+                    row, col = self.UPRIGHT[orientation](y, x, w, h)
+                    close(image["G"][row * size + col], 0.08, 2e-3)
+
     def test_explanation_follows_the_pixel(self):
         frames = []
         for i, exposure in enumerate(((1, 4), (1, 1), (4, 1))):

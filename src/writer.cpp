@@ -6,6 +6,7 @@
 #include <OpenEXR/ImfFloatAttribute.h>
 #include <OpenEXR/ImfFrameBuffer.h>
 #include <OpenEXR/ImfHeader.h>
+#include <OpenEXR/ImfIntAttribute.h>
 #include <OpenEXR/ImfMatrixAttribute.h>
 #include <OpenEXR/ImfOutputFile.h>
 #include <OpenEXR/ImfStandardAttributes.h>
@@ -32,6 +33,7 @@ void headerAttributes(exr::Header& header, const RawFrame& reference, const Colo
                       const Options& o) {
     header.insert("rawfuse:version", exr::StringAttribute(RAWFUSE_VERSION));
     header.insert("rawfuse:space", exr::StringAttribute(o.space == "aces" ? "aces-ap0" : "camera"));
+    header.insert("rawfuse:orientation", exr::IntAttribute(reference.orientation.exif()));
     header.insert("rawfuse:exposureReference", exr::FloatAttribute(float(scale)));
     header.insert("rawfuse:referenceFNumber", exr::FloatAttribute(float(referenceAperture)));
     header.insert("rawfuse:whiteBalance", exr::V3fAttribute(
@@ -63,13 +65,43 @@ void headerAttributes(exr::Header& header, const RawFrame& reference, const Colo
 
 namespace {
 
-std::unique_ptr<OIIO::ImageInput> openImage(const fs::path& path, const Layout& layout) {
+// Moves pixels between sensor order and upright.
+template<class T>
+std::vector<T> turned(const std::vector<T>& in, size_t channels, const Layout& sensor, const Orientation& by,
+                      bool toSensor, unsigned threads) {
+    std::vector<T> out(in.size());
+    const auto upright = by.upright(sensor);
+    parallelRows(upright.height, threads, [&](int row) {
+        for (int col = 0; col < upright.width; ++col) {
+            const auto p = by.toSensor({row, col}, sensor);
+            const size_t a = upright.index(row, col) * channels, b = sensor.index(p.row, p.col) * channels;
+            for (size_t c = 0; c < channels; ++c) out[(toSensor ? b : a) + c] = in[(toSensor ? a : b) + c];
+        }
+    });
+    return out;
+}
+
+// How the image in a caller's file is turned from sensor order; nothing when no way fits its size.
+std::optional<Orientation> storedAs(const OIIO::ImageSpec& spec, const RawFrame& frame, bool scene) {
+    const auto fits = [&](const Orientation& o) {
+        const auto size = o.upright(frame.layout);
+        return spec.width == size.width && spec.height == size.height;
+    };
+    if (const auto stated = Orientation::fromExif(spec.get_int_attribute("rawfuse:orientation")); stated && fits(*stated))
+        return stated;
+    // People paint a mask on the picture they see. A flat field belongs to the sensor.
+    if (scene && fits(frame.orientation)) return frame.orientation;
+    for (const auto& o : {Orientation{}, frame.recorded}) if (fits(o)) return o;
+    return std::nullopt;
+}
+
+std::unique_ptr<OIIO::ImageInput> openImage(const fs::path& path, const RawFrame& frame) {
     OIIO::ImageSpec config;
     config.attribute("oiio:UnassociatedAlpha", 1);
     auto in = OIIO::ImageInput::open(path.string(), &config);
     if (!in) throw std::runtime_error("could not open " + path.string() + ": " + OIIO::geterror());
     const auto& spec = in->spec();
-    if (spec.width != layout.width || spec.height != layout.height || spec.depth != 1 ||
+    if (!storedAs(spec, frame, false) || spec.depth != 1 ||
         spec.deep || spec.nchannels < 1 || spec.nchannels > 4)
         throw std::runtime_error(path.string() + ": expected a full active-area image with 1 to 4 channels");
     return in;
@@ -77,23 +109,43 @@ std::unique_ptr<OIIO::ImageInput> openImage(const fs::path& path, const Layout& 
 
 } // namespace
 
-int imageChannels(const fs::path& path, const Layout& layout) {
-    return openImage(path, layout)->spec().nchannels;
+std::optional<Orientation> Orientation::fromExif(int value) {
+    for (int flip = 0; flip < 8; ++flip) if (Orientation{flip}.exif() == value) return Orientation{flip};
+    return std::nullopt;
 }
 
-std::vector<float> readImage(const fs::path& path, const Layout& layout, int& channels) {
-    auto in = openImage(path, layout);
+int imageChannels(const fs::path& path, const RawFrame& frame) {
+    return openImage(path, frame)->spec().nchannels;
+}
+
+std::vector<float> readImage(const fs::path& path, const RawFrame& frame, int& channels, bool scene) {
+    const auto& layout = frame.layout;
+    auto in = openImage(path, frame);
     channels = in->spec().nchannels;
     std::vector<float> result(layout.size() * channels);
     if (!in->read_image(0, 0, 0, channels, OIIO::TypeFloat, result.data()))
         throw std::runtime_error(path.string() + ": " + in->geterror());
-    return result;
+    const auto stored = storedAs(in->spec(), frame, scene).value();
+    return stored.any() ? turned(result, size_t(channels), layout, stored, true, 1) : result;
 }
 
-Mask readMask(const fs::path& path, const Layout& layout) {
+void turnUpright(Output& output, const Layout& sensor, const Orientation& by, unsigned threads) {
+    if (!by.any()) return;
+    const auto turn = [&](auto& plane, size_t channels) {
+        if (!plane.empty()) plane = turned(plane, channels, sensor, by, false, threads);
+    };
+    turn(output.rgb, 3);
+    turn(output.variance, 3);
+    turn(output.frames, 1);
+    turn(output.flags, 1);
+    turn(output.sources, 1);
+}
+
+Mask readMask(const fs::path& path, const RawFrame& frame) {
     if (path.empty()) return {};
+    const auto& layout = frame.layout;
     int channels;
-    const auto image = readImage(path, layout, channels);
+    const auto image = readImage(path, frame, channels, true);
     Mask mask(layout.size());
     for (size_t i = 0; i < layout.size(); ++i) {
         for (int c = 0; c < (channels >= 3 ? 3 : 1); ++c) {
@@ -138,6 +190,7 @@ void writeCfa(const fs::path& path, const Layout& layout, const std::vector<Site
     exr::Header header(layout.width, layout.height);
     header.compression() = exr::ZIP_COMPRESSION;
     header.insert("rawfuse:version", exr::StringAttribute(RAWFUSE_VERSION));
+    header.insert("rawfuse:orientation", exr::IntAttribute(Orientation{}.exif()));
     header.insert("rawfuse:cfa", exr::StringAttribute(layout.pattern()));
     header.insert("rawfuse:space", exr::StringAttribute("camera-cfa-per-second"));
     std::vector<uint32_t> flags;

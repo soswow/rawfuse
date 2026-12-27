@@ -8,7 +8,13 @@ This document describes what `rawfuse` does to its inputs, what it writes, and w
 
 - One bracket of Bayer RAWs on the command line, or ordered `--groups` brackets (see below), for example a plain bracket and one taken through a neutral density (ND) filter. Positional frames form a single unattenuated group named `plain`; everything below applies to it as a one-group manifest.
 - All frames come from the same camera and match in size, CFA pattern, make and model. Black and white levels may differ per frame.
-- Optional caller files: group masks, a flat-field image, a per-site dark model CSV and a bad-pixel list. All use the active-area grid.
+- Optional caller files: group masks, a flat-field image, a per-site dark model CSV and a bad-pixel list. All cover the active area. The CSV and the list count the sensor's rows and columns; for images see [Orientation](#orientation).
+
+### Orientation
+
+Every step below works in the sensor's rows and columns. The finished image is then turned upright by the orientation the first frame records (EXIF's eight values, as LibRaw reads them), without resampling. `--orientation sensor` leaves it as it is.
+
+A caller's image may be upright or in sensor order. Its `rawfuse:orientation` attribute tells which, when it has one of the right size, as an image fused by `rawfuse` does. Otherwise its size decides. When both fit (a camera held upside down), a mask is taken as upright and a flat field as in sensor order: people paint a mask on the picture they see, but a flat field belongs to the sensor.
 
 ### DNG metadata
 
@@ -232,6 +238,7 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 |---|---|
 | `rawfuse:version` | program version; its presence marks a fused file |
 | `rawfuse:space` | `aces-ap0` or `camera` |
+| `rawfuse:orientation` | the EXIF orientation the image was already turned by; 1 for sensor order. Viewers need not turn it again |
 | `rawfuse:exposureReference` | `E_ref` (seconds at ISO 100, f/`N_ref`); 1 with `--normalize none` |
 | `rawfuse:whiteBalance` | normalized multipliers applied (R G B) |
 | `rawfuse:matrix` | the 3 × 3 matrix applied (or to apply) |
@@ -252,17 +259,17 @@ A non-DNG capture date is LibRaw's local wall-clock timestamp, formatted as loca
 - `flags` (UINT bit field): bit 0 `LOWER_BOUND`, 1 `FROM_ND`, 2 `MOVING`, 3 `FILLED`, 4 `MISSING`, 5 `INCONSISTENT`, 6 `FLOORED`, 7 `ADJACENT_CLIP_FALLBACK`, 8 `UNCOVERED`, 9 `RECONSTRUCTED`, 10 `EDGE_RATIO`. `FROM_ND` marks any attenuated group's contribution. Repair, highlight and demosaic donors are included, and for `EDGE_RATIO` pixels every site the log-space estimate read.
 - `source` (UINT): 1-based group ID in manifest order (1 for positional frames), 0 for no source, 65535 for mixed sources. RGB source IDs include repair, highlight and demosaic dependencies, including the rim behind a reconstructed highlight and the wider window of a steep-edge estimate.
 
-`--write-cfa PATH` writes a one-channel EXR of the merged mosaic after the flat field and before repair and highlight handling, with `var` and `flags` channels and the CFA pattern as an attribute. Its source IDs describe selection before repair.
+`--write-cfa PATH` writes a one-channel EXR of the merged mosaic after the flat field and before repair and highlight handling, always in sensor order, with `var` and `flags` channels and the CFA pattern as an attribute. Its source IDs describe selection before repair.
 
 OpenImageIO normalizes integer channels to [0, 1] when asked for floats, so read `flags` and `source` in their native UINT type.
 
 ### JSON report
 
-The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the curves of the lens's colour fringes; the reference frame; the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings. `command` and `working_directory` record how the program was called, so that a result can be repeated.
+The report (`OUT.json` by default) records, among other things: the version, each input's path, group, role, exposure, ISO, f-number, EXIF and measured effective exposure, AsShotNeutral, ImageDescription, XMP, levels, optical-black spread, noise model and its source (`dng`, `custom`, `measured` or `generic`), and defect counts; the noise fits; the curves of the lens's colour fringes; the reference frame; the output's size and, in `orientation`, how it was turned and the sensor's size (the places of lenses, calibration blocks, shutter bands and motion are the sensor's); the white balance and matrix used; the exposure reference; the flat field; per group its masks, ev, calibration, exposure steps, offset match, dark model fit and selected-site counts; merge statistics; and warnings. `command` and `working_directory` record how the program was called, so that a result can be repeated.
 
 ### One pixel's path (`--explain ROW,COL`)
 
-Prints, for a zero-based active-area pixel, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the correction of colour fringes; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
+Prints, for a zero-based pixel of the output, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the correction of colour fringes; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
 
 ### Colour accuracy (`tools/colorchecker.py`)
 

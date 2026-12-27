@@ -10,7 +10,7 @@ func check(_ passed: Bool, _ what: @autoclosure () -> String, line: Int = #line)
 func equal<T: Equatable>(_ a: T, _ b: T, line: Int = #line) { check(a == b, "\(a) is not \(b)", line: line) }
 
 let folder = URL(filePath: CommandLine.arguments[1])
-let photos = FuseSetup.rawFiles(in: [folder])
+let photos = FuseSetup.rawFiles(in: [folder.appending(path: "bracket")])
 
 func testCommand() throws {
     equal(photos.map(\.lastPathComponent), ["a1.dng", "a2.dng", "a10.dng"])  // As the Finder sorts
@@ -179,6 +179,50 @@ func fuse(_ setup: FuseSetup, _ output: URL) async throws {
     check(status == 0, log.all.joined(separator: "\n"))
 }
 
+func testOrientation() async throws {
+    // A photo of a camera held upright; its sensor is 96 x 64.
+    var setup = FuseSetup()
+    setup.add([folder.appending(path: "portrait/p1.dng")])
+    let output = folder.appending(path: "upright.exr"), sideways = folder.appending(path: "sideways.exr")
+    try await fuse(setup, output)
+    setup.other = "--orientation sensor"
+    try await fuse(setup, sideways)
+    let image = try LoadedImage(url: output), stored = try LoadedImage(url: sideways)
+    equal([image.width, image.height, stored.width, stored.height], [64, 96, 96, 64])
+    let turned = try requireValue(image.report?.orientation)
+    equal(turned.exif, 8)
+    for (row, col) in [(0, 0), (9, 13), (95, 63), (40, 2)] {
+        let at = turned.sensorIndex(row: row, col: col)
+        equal(image.rgb(row: row, col: col), stored.rgb(row: at / 96, col: at % 96))
+    }
+    let explained = try await Explanation.run(image, row: 9, col: 13, scratch: folder)
+    check(explained.matchesImage, "the explanation is of the pixel clicked")
+    equal([explained.trace.row, explained.trace.col], [9, 13])
+
+    // Older masks have the sensor's rows and columns.
+    let old = Mask(width: 96, height: 64), file = folder.appending(path: "old.png")
+    old.shape(.rectangle, [CGPoint(x: 80, y: 0), CGPoint(x: 96, y: 10)], erase: false)
+    try old.write(to: file)
+    let mask = try Mask(url: file, turned: turned)
+    equal([mask.width, mask.height, mask.selected], [64, 96, 160])
+    check((0..<16).allSatisfy { row in (0..<10).allSatisfy { mask.data[row * 64 + $0] == 255 } }, "the right end of the sensor is the top")
+    equal(try Mask(url: file).width, 96)
+
+    // An image of an older version: its report does not mention the orientation.
+    let report = sideways.deletingPathExtension().appendingPathExtension("json")
+    var json = try JSONSerialization.jsonObject(with: Data(contentsOf: report)) as! [String: Any]
+    json["orientation"] = nil
+    json["command"] = (json["command"] as! [String]).filter { !["--orientation", "sensor"].contains($0) }
+    try JSONSerialization.data(withJSONObject: json).write(to: report)
+    let before = try await Explanation.run(LoadedImage(url: sideways), row: 9, col: 80, scratch: folder)
+    check(before.matchesImage, "an older image is explained as it was made")
+}
+
+func requireValue<T>(_ value: T?) throws -> T {
+    guard let value else { throw Failure("a value is missing") }
+    return value
+}
+
 func testFuseAndExplain() async throws -> LoadedImage {
     var setup = FuseSetup()
     setup.add(photos)
@@ -333,6 +377,7 @@ do {
     try testStacks()
     try await testStopping()
     await testTurns()
+    try await testOrientation()
     try testRendering(await testFuseAndExplain())
 } catch { failures += 1; print("error: \(error.localizedDescription)") }
 print(failures == 0 ? "all passed" : "\(failures) failed")

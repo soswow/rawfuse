@@ -18,4 +18,7 @@ with tempfile.TemporaryDirectory(prefix="rawfuse-mac-") as folder:
     for name, seconds in (("a1", 100), ("a2", 25), ("a10", 6)):  # 1/100, 1/25 and 1/6 s
         dng(folder / "bracket" / f"{name}.dng", (1, seconds),
             lambda y, x, c: (2 + math.sin(x / 7) + math.cos(y / 5)) * (0.8, 1, 0.6)[c] * (30 if x > 90 else 1) / seconds)
+    (folder / "portrait").mkdir()
+    dng(folder / "portrait" / "p1.dng", (1, 25), lambda y, x, c: 0.1 + 0.005 * x + 0.003 * y * (1 + c),
+        width=96, height=64, orientation=8)
     sys.exit(subprocess.run([tests, str(folder)], env={**os.environ, "RAWFUSE_TOOL": rawfuse}).returncode)

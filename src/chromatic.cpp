@@ -615,7 +615,12 @@ LateralFit readLateral(const RawFrame& frame, const Options& o) {
         const auto report = nlohmann::json::parse(file);
         if (report.at("model") != frame.model)
             throw std::runtime_error("it is from another camera, " + report.at("model").get<std::string>());
-        if (report.at("width") != frame.layout.width || report.at("height") != frame.layout.height)
+        // Lenses are placed on the sensor. Reports without its size are in sensor order.
+        const auto turned = report.find("orientation");
+        const auto& size = turned == report.end() ? report : *turned;
+        const char* const width = turned == report.end() ? "width" : "sensor_width";
+        const char* const height = turned == report.end() ? "height" : "sensor_height";
+        if (size.at(width) != frame.layout.width || size.at(height) != frame.layout.height)
             throw std::runtime_error("its image has another size");
         for (const auto& item : report.at("chromatic_aberration").at("lenses")) {
             Lens lens;

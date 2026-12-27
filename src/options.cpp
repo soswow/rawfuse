@@ -60,6 +60,8 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --normalize geomean|none|luminance  Output scale (geomean); luminance is cd/m²
   --luminance-constant C              Measured cd/m² per unit rate at f/1 (nominal 1.2)
   --f-number N                        Aperture of frames that record none (manual lenses)
+  --orientation auto|sensor           Turn the output upright as the camera recorded, or keep the
+                                      sensor's rows and columns (auto)
   --floor F                           Positive minimum in output units (off by default)
   --reference auto|N                  Frame number in the first group (positional order)
   --align off|report|apply            Estimate motion between frames; apply it in the merge (off)
@@ -122,7 +124,8 @@ Options parseOptions(int argc, char** argv) {
         {"--highlights", &Options::highlights}, {"--demosaic", &Options::demosaic},
         {"--edges", &Options::edges}, {"--align", &Options::align}, {"--consistency", &Options::consistency},
         {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation},
-        {"--response", &Options::response}, {"--ca", &Options::lateral}};
+        {"--response", &Options::response}, {"--ca", &Options::lateral},
+        {"--orientation", &Options::orientation}};
     const std::unordered_map<std::string, fs::path Options::*> paths{
         {"-o", &Options::output}, {"--output", &Options::output}, {"--report", &Options::report},
         {"--write-cfa", &Options::writeCfa}, {"--dark-model", &Options::darkModel},
@@ -204,6 +207,7 @@ Options parseOptions(int argc, char** argv) {
     oneOf("--normalize", o.normalize, {"geomean", "none", "luminance"});
     oneOf("--highlights", o.highlights, {"reconstruct", "neutral", "bound"});
     oneOf("--demosaic", o.demosaic, {"bilinear", "mhc", "splat"});
+    oneOf("--orientation", o.orientation, {"auto", "sensor"});
     oneOf("--edges", o.edges, {"ratio", "linear"});
     oneOf("--align", o.align, {"off", "report", "apply"});
     oneOf("--consistency", o.consistency, {"auto", "on", "off"});

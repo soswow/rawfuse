@@ -20,6 +20,18 @@ struct Report: Decodable {
         let calibrationReference: String?
         let measuredSites: Int?
     }
+    /// How the image was turned from the sensor's rows and columns. Not in reports of older
+    /// versions, whose images are in sensor order.
+    struct Orientation: Decodable {
+        let exif, sensorWidth, sensorHeight: Int
+        /// The place on the sensor, row by row, of a pixel of the upright image.
+        func sensorIndex(row: Int, col: Int) -> Int {
+            var (r, c) = exif > 4 ? (col, row) : (row, col)
+            if [3, 4, 6, 7].contains(exif) { r = sensorHeight - 1 - r }
+            if [2, 3, 7, 8].contains(exif) { c = sensorWidth - 1 - c }
+            return r * sensorWidth + c
+        }
+    }
     struct WhiteBalance: Decodable { let method: String; let multipliers: [Double] }
     struct Matrix: Decodable { let method: String; let resolved, illuminant: String?; let values: [[Double]]? }
 
@@ -49,6 +61,7 @@ struct Report: Decodable {
     let inputs: [Input]
     let groups: [Group]
     let width, height: Int
+    let orientation: Orientation?
     let make, model, cfa, space: String
     let whiteBalance: WhiteBalance?
     let matrix: Matrix?

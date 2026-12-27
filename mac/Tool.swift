@@ -76,9 +76,10 @@ struct Explanation {
     let report: Report
     let matchesImage: Bool
 
-    /// The recorded command without its outputs, writing to `output` instead.
-    static func arguments(repeating command: [String], row: Int, col: Int, output: URL) -> [String] {
-        var result = ["-o", output.path, "--force", "-q", "--explain", "\(row),\(col)"]
+    /// The recorded command without its outputs, writing to `output` instead. Images of
+    /// versions that did not turn them stay in sensor order.
+    static func arguments(repeating command: [String], row: Int, col: Int, output: URL, isTurned: Bool = true) -> [String] {
+        var result = ["-o", output.path, "--force", "-q", "--explain", "\(row),\(col)"] + (isTurned ? [] : ["--orientation", "sensor"])
         var skip = false
         for word in command {
             if skip { skip = false; continue }
@@ -97,7 +98,7 @@ struct Explanation {
         }
         let output = scratch.appending(path: "explain.exr"), log = Lines()
         let folder = image.report?.workingDirectory.map { URL(filePath: $0) }
-        let status = try await tool.run(Tool.rawfuse, arguments(repeating: command, row: row, col: col, output: output), in: folder) { log.add($0) }
+        let status = try await tool.run(Tool.rawfuse, arguments(repeating: command, row: row, col: col, output: output, isTurned: image.report?.orientation != nil), in: folder) { log.add($0) }
         defer { try? FileManager.default.removeItem(at: output) }
         guard status == 0 else { throw Failure("Repeating the fuse failed: \(log.all.last ?? "no message")") }
         let report = try Report.decode(Data(contentsOf: output.deletingPathExtension().appendingPathExtension("json")))

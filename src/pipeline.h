@@ -49,6 +49,7 @@ struct Options {
     std::optional<Matrix> customMatrix;  // Parsed --matrix custom:FILE
     std::string vignette = "dng", highlights = "reconstruct", demosaic = "bilinear";
     std::string edges = "ratio", align = "off", consistency = "auto";
+    std::string orientation = "auto";
     double outputFloor = 0;
     int reference = 0, clipDilate = 1;
     unsigned threads = 1;
@@ -98,6 +99,38 @@ struct Layout {
     std::string pattern() const;
 };
 
+// How the camera was held: from the sensor's rows and columns to the upright
+// image's. Everything is computed in sensor order; only what users see is turned.
+struct Orientation {
+    int flip = 0;  // As LibRaw: 4 swaps rows and columns, then 2 reverses the sensor's rows, 1 its columns
+    bool any() const { return flip != 0; }
+    int exif() const { return std::array<int, 8>{1, 2, 4, 3, 5, 8, 6, 7}[size_t(flip)]; }
+    static std::optional<Orientation> fromExif(int value);
+    // The size of the upright image. It has no Bayer pattern.
+    Layout upright(const Layout& sensor) const {
+        return flip & 4 ? Layout{sensor.height, sensor.width, {}} : Layout{sensor.width, sensor.height, {}};
+    }
+    Point toSensor(Point p, const Layout& sensor) const {
+        if (flip & 4) std::swap(p.row, p.col);
+        if (flip & 2) p.row = sensor.height - 1 - p.row;
+        if (flip & 1) p.col = sensor.width - 1 - p.col;
+        return p;
+    }
+    Point toUpright(Point p, const Layout& sensor) const {
+        if (flip & 2) p.row = sensor.height - 1 - p.row;
+        if (flip & 1) p.col = sensor.width - 1 - p.col;
+        if (flip & 4) std::swap(p.row, p.col);
+        return p;
+    }
+    // A displacement in rows and columns.
+    std::array<double, 2> toUpright(std::array<double, 2> d) const {
+        if (flip & 2 && d[0] != 0) d[0] = -d[0];
+        if (flip & 1 && d[1] != 0) d[1] = -d[1];
+        if (flip & 4) std::swap(d[0], d[1]);
+        return d;
+    }
+};
+
 struct Noise { double shot, read; };
 enum FrameMask : uint8_t { saturated = 1, bloom = 2, excluded = 4, modeled = 8, badRect = 16, outsideValidity = 32 };
 struct MotionField;
@@ -123,6 +156,7 @@ struct Response {
 struct RawFrame {
     fs::path path;
     Layout layout;
+    Orientation recorded, orientation;  // What the camera wrote, and what the output is turned by
     Metadata metadata;
     std::string make, model;
     int top = 0, left = 0, rawWidth = 0, rawHeight = 0, stride = 0;
@@ -210,7 +244,7 @@ struct Sidecars {
     std::vector<BadPixel> badPixels;
     std::vector<Mask> valid, contribution, calibration, drift;  // Per input group
 };
-Sidecars loadSidecars(const Options&, const Layout&);
+Sidecars loadSidecars(const Options&, const RawFrame&);
 
 // Relative exposures measured between neighbouring frames of one group.
 struct ExposureStep {
@@ -454,7 +488,7 @@ struct GroupMerge {
 std::vector<InputGroup> readGroups(const fs::path&);
 GroupMerge mergeGroups(const FrameGroups&, const Sidecars&, const Options&, Warnings&,
                        std::vector<PixelTrace>& traces);
-Mask readMask(const fs::path&, const Layout&);
+Mask readMask(const fs::path&, const RawFrame&);
 void releaseMosaics(std::vector<RawFrame>&);
 
 struct FlatField {
@@ -535,8 +569,12 @@ struct Output {
 };
 Output render(const std::vector<Site>&, const Layout&, const Colour&, double scale,
               const Options&, const std::vector<uint32_t>& sources);
-std::vector<float> readImage(const fs::path&, const Layout&, int& channels);
-int imageChannels(const fs::path&, const Layout&);
+// A caller's image in sensor order. The file may be in sensor order or upright: its
+// rawfuse:orientation or its size tells which, and `scene` decides when both fit.
+std::vector<float> readImage(const fs::path&, const RawFrame&, int& channels, bool scene);
+int imageChannels(const fs::path&, const RawFrame&);
+// Turns the output from sensor order to upright.
+void turnUpright(Output&, const Layout& sensor, const Orientation&, unsigned threads);
 void writeImage(const fs::path&, const Layout&, const Output&, const RawFrame&, const Colour&,
                 double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options&);
 void writeCfa(const fs::path&, const Layout&, const std::vector<Site>&, const Options&,

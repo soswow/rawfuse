@@ -328,6 +328,9 @@ RawFrame readRaw(const fs::path& path, Warnings& warnings) {
         frame.rawWidth = sizes.raw_width;
         frame.rawHeight = sizes.raw_height;
         frame.stride = sizes.raw_pitch / 2;
+        // Some formats give degrees.
+        const int flip = sizes.flip == 90 ? 6 : sizes.flip == 180 ? 3 : sizes.flip == 270 ? 5 : sizes.flip;
+        if (flip >= 0 && flip < 8) frame.recorded.flip = flip;
         frame.dng = info.dng_version != 0;
         Warnings local;
         if (frame.dng) {
@@ -535,18 +538,19 @@ double validateFrames(const FrameGroups& groups, Warnings& warnings) {
     return aperture;
 }
 
-Sidecars loadSidecars(const Options& o, const Layout& layout) {
+Sidecars loadSidecars(const Options& o, const RawFrame& frame) {
+    const auto& layout = frame.layout;
     Sidecars result;
     result.darkModel = readDarkModel(o.darkModel, layout);
     result.badPixels = readBadPixels(o.badPixels, layout);
     for (const auto& group : o.groups) {
-        result.valid.push_back(readMask(group.validMask, layout));
-        result.contribution.push_back(readMask(group.contributionMask, layout));
-        result.calibration.push_back(readMask(group.calibrationMask, layout));
-        result.drift.push_back(readMask(group.driftMask, layout));
+        result.valid.push_back(readMask(group.validMask, frame));
+        result.contribution.push_back(readMask(group.contributionMask, frame));
+        result.calibration.push_back(readMask(group.calibrationMask, frame));
+        result.drift.push_back(readMask(group.driftMask, frame));
     }
     if (o.vignette != "dng" && o.vignette != "none") {
-        const int channels = imageChannels(o.vignette, layout);
+        const int channels = imageChannels(o.vignette, frame);
         if (channels != 1 && channels != 3)
             throw std::runtime_error("flat-field EXR must have one or three channels");
     }

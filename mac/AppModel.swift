@@ -377,7 +377,7 @@ struct ColourSetup {
     func editMask(at url: URL) {
         guard let image else { return }
         attempt {
-            let loaded = try Mask(url: url)
+            let loaded = try Mask(url: url, turned: image.report?.orientation)
             guard loaded.width == image.width && loaded.height == image.height else {
                 throw Failure("The mask is \(loaded.width) × \(loaded.height), but the image is \(image.width) × \(image.height).")
             }

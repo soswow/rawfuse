@@ -287,7 +287,7 @@ std::vector<float> siteGains(const RawFrame& ref, const Options& o, FlatField& r
     std::vector<float> image;
     const bool embedded = o.vignette == "dng";
     if (!embedded && o.vignette != "none") {
-        image = readImage(o.vignette, layout, channels);
+        image = readImage(o.vignette, ref, channels, false);
         if (channels != 1 && channels != 3)
             throw std::runtime_error("flat-field EXR must have one or three channels");
     }
