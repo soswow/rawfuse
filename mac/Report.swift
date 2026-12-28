@@ -71,9 +71,19 @@ struct Report: Decodable {
     let warnings: [String]?
     let explain: [Trace]?
 
-    init?(url: URL) {
-        guard let data = try? Data(contentsOf: url), let report = try? Self.decode(data) else { return nil }
-        self = report
+    /// The report about an image, from a file of its own or a project.
+    init?(url: URL, of image: URL) {
+        struct Project: Decodable {
+            struct Result: Decodable { let file: String }
+            let result: Result
+        }
+        struct Reported: Decodable { let result: Report }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        if let file = try? Self.decoder.decode(Project.self, from: data).result.file {
+            let place = file.hasPrefix("/") ? URL(filePath: file) : url.deletingLastPathComponent().appending(path: file)
+            guard place.standardizedFileURL.path == image.standardizedFileURL.path, let project = try? Self.decoder.decode(Reported.self, from: data) else { return nil }
+            self = project.result
+        } else if let report = try? Self.decode(data) { self = report } else { return nil }
     }
 
     static func decode(_ data: Data) throws -> Report { try decoder.decode(Report.self, from: data) }

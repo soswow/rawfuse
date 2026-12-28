@@ -97,7 +97,8 @@ struct ColourSetup {
     var maskBracket: Bracket.ID?  // The bracket and use of the mask to paint
     var maskRole = MaskRole.valid
     @ObservationIgnored private var waiting: (url: URL, panel: Panel?, photo: URL?)?  // To open once the current image is open
-    private var fused: [String]?  // The recipe of the last finished fuse
+    private(set) var finished: URL?  // The last finished image, also while a photo is in view
+    private var fused: [String]?  // The recipe it was made from
     @ObservationIgnored private var helpers: [Tool] = []  // Other running programs
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored let scratch: URL = {
@@ -164,7 +165,7 @@ struct ColourSetup {
 
     /// Opens a project with its result, or else with its first bracket in view.
     func openProject(_ url: URL? = nil) {
-        guard let url = url ?? chooseFile("Open a project. It is saved beside the fused image, as “….groups.json”.", ["json"]) else { return }
+        guard let url = url ?? chooseFile("Open a project. It is saved beside the fused image, as “….project.json”.", ["json"]) else { return }
         attempt {
             var new = fuse
             try new.load(url)
@@ -172,23 +173,27 @@ struct ColourSetup {
             (fuse, panel) = (new, .fuse)
             if job?.isActive != true { job = nil }
             if let result = new.result, FileManager.default.fileExists(atPath: result.url.path) {
-                fused = new.isResultCurrent ? new.recipe : nil
+                (finished, fused) = (result.url, new.isResultCurrent ? new.recipe : nil)
                 if !hasUnsavedMask { aimMask(at: new.brackets[0]) }
                 open(result.url, then: .fuse)
             } else {
-                fused = nil
+                (finished, fused) = (nil, nil)
                 view(new.brackets[0])
             }
         }
     }
 
-    /// Whether the result in view was made from what the Fuse panel shows. Nil if it is not in view.
-    var resultState: Bool? {
-        guard let result = fuse.result, shown == nil, image?.url.path == result.url.path else { return nil }
-        return fused == fuse.recipe
+    /// The finished image was made from what the Fuse panel shows.
+    var isFinishedCurrent: Bool { fused == fuse.recipe }
+    var isFinishedViewed: Bool { finished != nil && viewed == nil && image?.url.path == finished?.path }
+
+    /// Goes back from a photo to the finished image. The panel stays.
+    func viewFinished() {
+        if let finished { open(finished, then: nil) }
     }
 
-    var canSave: Bool { hasUnsavedMask || fuse.photoCount > 0 }
+    /// Something changed, or these photos have no project yet.
+    var canSave: Bool { isEdited || fuse.photoCount > 0 && fuse.file == nil }
 
     /// Saves the mask, if it has changes, and the project.
     @discardableResult func save() -> Bool {
@@ -347,10 +352,12 @@ struct ColourSetup {
         }
         replaceAllowed = nil
         attempt {
-            let isProject = fuse.manifest != nil
-            if isProject { try fuse.save(to: fuse.manifestURL(for: output)) }
+            let project = fuse.manifestURL(for: output), report = scratch.appending(path: project.lastPathComponent)
+            try fuse.save(to: project)
+            try? FileManager.default.removeItem(at: report)
             FuseSetup.reserved.insert(output.path)
-            start(fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), recipe: fuse.recipe, digest: isProject ? fuse.digest : nil)
+            // The report goes into the project. The image names the file it is in.
+            start(["--report", report.path] + fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), report: report, recipe: fuse.recipe, digest: fuse.digest)
         }
     }
 
@@ -406,7 +413,7 @@ struct ColourSetup {
         (preparing, preparer) = (nil, nil)
     }
 
-    private func start(_ arguments: [String], _ job: Job, recipe: [String]? = nil, digest: String? = nil) {
+    private func start(_ arguments: [String], _ job: Job, report: URL, recipe: [String], digest: String) {
         self.job = job
         func run() async throws -> Int32 {
             if job.state == .waiting { job.state = .running }
@@ -425,8 +432,8 @@ struct ColourSetup {
             }
             FuseSetup.reserved.remove(job.output.path)
             if job.state == .done {
-                fused = recipe
-                if let digest { attempt { try fuse.finish(FusedResult(url: job.output, digest: digest)) } }
+                (finished, fused) = (job.output, recipe)
+                attempt { try fuse.finish(FusedResult(url: job.output, digest: digest, report: FusedResult.report(at: report))) }
             }
             fuse.nameResult()  // Where the next result goes
             guard !isClosed else { return }
@@ -569,7 +576,7 @@ struct ColourSetup {
     /// earlier session, or in the project beside the image.
     private func recallChart(in image: LoadedImage) {
         let photos = fuse.sameView(as: image.sources)
-        let marks = [fuse.chart, ChartMemory.saved.mark(in: photos, image.width, image.height), ChartMemory.mark(in: fuse.manifestURL(for: image.url))]
+        let marks = [fuse.chart, ChartMemory.saved.mark(in: photos, image.width, image.height)] + FuseSetup.projects(beside: image.url).map(ChartMemory.mark)
         let mark = marks.compactMap { $0 }.first { $0.isIn(photos) && $0.width == image.width && $0.height == image.height }
         if let mark, let kind = ColourSetup.Chart(rawValue: mark.kind) {
             colour.kind = kind
@@ -580,7 +587,7 @@ struct ColourSetup {
         if let mark, fuse.chart == nil {
             let isEdited = fuse.isEdited
             keepChart(mark, photos)
-            if fuse.file != nil && !isEdited { fuse.settle() }  // The user changed nothing
+            if fuse.isKnown && !isEdited { fuse.settle() }  // The user changed nothing
         }
     }
 

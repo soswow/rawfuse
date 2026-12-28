@@ -91,6 +91,14 @@ class ColorCheckerTests(unittest.TestCase):
         # The white diffuser was written at a rate of 0.6, at f/2.2 and ISO 100.
         self.assertAlmostEqual(result["luminance_constant"], 1000 / math.pi / 0.6 / 2.2 ** 2, delta=0.05)
 
+        # The Mac app keeps the report in its project instead.
+        report = image.with_suffix(".json")
+        project = {"groups": [], "result": json.loads(report.read_text()) | {"file": image.name}}
+        image.with_suffix(".project.json").write_text(json.dumps(project))
+        report.unlink()
+        again = self.check(image, "--corners", *corners, "--lux", 1000)
+        self.assertEqual(again["luminance_constant"], result["luminance_constant"])
+
         # Turned by 180 degrees, the same corners name other patches.
         wrong = self.check(image, "--corners", *corners[2:], *corners[:2])
         self.assertGreater(wrong["summary"]["as_rendered"]["mean"], 10)

@@ -36,7 +36,10 @@ struct Canvas: NSViewRepresentable {
         var col = -1
         var isInside = false
     }
-    private struct Drag { let start: CGPoint; let centre: SIMD2<Float>; let paints: Bool; var points: [CGPoint]; var moved = false }
+    private struct Drag { let start: CGPoint; let centre: SIMD2<Float>; let paints: Bool; var last: CGPoint; var points: [CGPoint]; var moved = false }
+    /// While Space is held, a mask tool moves the image instead of painting.
+    private var isSpaceDown = false { didSet { if isSpaceDown != oldValue { updateCursor(); marks.needsDisplay = true } } }
+    private var keyMonitor: Any?
 
     init(model: AppModel) {
         self.model = model
@@ -63,8 +66,27 @@ struct Canvas: NSViewRepresentable {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let window { Stacks.shared.attach(model, to: window) }
+        keyMonitor.map(NSEvent.removeMonitor)
+        keyMonitor = nil
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        guard let window else { return }
+        Stacks.shared.attach(model, to: window)
+        // Wherever the focus is: after a click in the panel the image does not get the keys.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] in self?.holdsSpace($0) == true ? nil : $0 }
+        NotificationCenter.default.addObserver(self, selector: #selector(releaseSpace), name: NSWindow.didResignKeyNotification, object: window)
     }
+
+    /// Takes the space bar while a mask is painted. False leaves the key to others.
+    private func holdsSpace(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 49 else { return false }
+        if event.type == .keyUp { defer { isSpaceDown = false }; return isSpaceDown }
+        if isSpaceDown { return true }  // The key repeats
+        guard event.window === window, model.panel == .masks, model.mask != nil, hover != nil || drag != nil, !(window?.firstResponder is NSText),
+              event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return false }
+        isSpaceDown = true
+        return true
+    }
+    @objc private func releaseSpace() { isSpaceDown = false }  // Its keyUp goes elsewhere
 
     // MARK: Drawing
 
@@ -181,7 +203,12 @@ struct Canvas: NSViewRepresentable {
 
     override func resetCursorRects() {
         guard model.image != nil else { return }
-        addCursorRect(bounds, cursor: model.panel == .fuse ? .openHand : .crosshair)
+        addCursorRect(bounds, cursor: cursor)
+    }
+    private var cursor: NSCursor { isSpaceDown ? drag == nil ? .openHand : .closedHand : model.panel == .fuse ? .openHand : .crosshair }
+    private func updateCursor() {
+        window?.invalidateCursorRects(for: self)
+        if hover != nil || drag != nil { cursor.set() }  // Also in the middle of a drag
     }
 
     private func track(_ p: CGPoint?) {
@@ -202,8 +229,9 @@ struct Canvas: NSViewRepresentable {
         window?.makeFirstResponder(self)
         guard model.image != nil else { return }
         let p = convert(event.locationInWindow, from: nil), at = toImage(p)
-        let paints = model.panel == .masks && model.mask != nil && !event.modifierFlags.contains(.shift)
-        drag = Drag(start: p, centre: model.view.centre, paints: paints, points: [at])
+        let paints = model.panel == .masks && model.mask != nil && !isSpaceDown && !event.modifierFlags.contains(.shift)
+        drag = Drag(start: p, centre: model.view.centre, paints: paints, last: p, points: [at])
+        if isSpaceDown { updateCursor() }
         if paints, let mask = model.mask {
             mask.begin()
             if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brushSize, erase: model.brush.erase) }
@@ -215,7 +243,11 @@ struct Canvas: NSViewRepresentable {
         track(p)
         guard var drag else { return }
         if hypot(p.x - drag.start.x, p.y - drag.start.y) > 3 { drag.moved = true }
-        if drag.paints {
+        if drag.paints && isSpaceDown {
+            move(by: CGSize(width: p.x - drag.last.x, height: p.y - drag.last.y))
+            if model.brush.tool == .brush { drag.points = [toImage(p)] }  // The stroke goes on from here
+            track(p)
+        } else if drag.paints {
             switch model.brush.tool {
             case .brush:
                 model.mask?.stroke(from: drag.points[0], to: at, size: model.brushSize, erase: model.brush.erase)
@@ -229,12 +261,14 @@ struct Canvas: NSViewRepresentable {
             let s = Float(scale) / model.view.zoom
             model.view.centre = drag.centre - SIMD2(Float(p.x - drag.start.x), Float(p.y - drag.start.y)) * s
         }
+        drag.last = p
         self.drag = drag
     }
 
     override func mouseUp(with event: NSEvent) {
         guard let drag else { return }
         self.drag = nil
+        if isSpaceDown { updateCursor() }
         marks.outline = []
         if drag.paints, let mask = model.mask {
             if model.brush.tool != .brush { mask.shape(model.brush.tool, drag.points, erase: model.brush.erase) }
@@ -275,7 +309,7 @@ struct Canvas: NSViewRepresentable {
             case .masks:
                 guard model.mask != nil else { return }
                 if let path = outlinePath(model.brush.tool, canvas) { stroke(path) }
-                else if model.brush.tool == .brush, let p = canvas.hover {
+                else if model.brush.tool == .brush, !canvas.isSpaceDown, let p = canvas.hover {
                     let r = model.brushSize / 2 * CGFloat(model.view.zoom) / canvas.scale
                     stroke(NSBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)))
                 }

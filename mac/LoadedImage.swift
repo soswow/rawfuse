@@ -51,7 +51,7 @@ struct PixelReading: Equatable {
     }
 }
 
-/// An image held in memory as linear floats, with the report rawfuse wrote beside it.
+/// An image held in memory as linear floats, with rawfuse's report, from its project or a file of its own.
 final class LoadedImage: @unchecked Sendable {  // Never changes after init
     enum Space { case aces, camera, unknown }
 
@@ -75,7 +75,7 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
         channels = (0..<rf_image_channels(handle)).map { [handle] in String(cString: rf_image_channel(handle, $0)) }
         let attribute = { [handle] (name: String) in rf_image_attribute(handle, name).map { String(cString: $0) } }
         let named = attribute("rawfuse:report").map { url.deletingLastPathComponent().appending(path: $0) }
-        let report = [named, url.deletingPathExtension().appendingPathExtension("json")].lazy.compactMap { $0 }.compactMap(Report.init(url:)).first
+        let report = ([named].compactMap { $0 } + FuseSetup.projects(beside: url).prefix(1) + [FuseSetup.oldReport(of: url)]).lazy.compactMap { Report(url: $0, of: url) }.first
         self.report = report?.width == width && report?.height == height ? report : nil
         space = switch attribute("rawfuse:space") ?? self.report?.space {
         case "aces-ap0": .aces

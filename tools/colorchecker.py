@@ -283,6 +283,20 @@ def evaluate(measured, reference):
             "glare": glare, "clean_delta": clean}
 
 
+def read_report(chosen, image, named):
+    """What rawfuse wrote about the image: in a file of its own, or as the result of a project."""
+    beside = [image.with_name(named)] if named else []
+    for path in [chosen] if chosen else beside + [image.with_suffix(".project.json"), image.with_suffix(".json")]:
+        if path.is_file():
+            report = json.loads(path.read_text())
+            if "groups" not in report or "inputs" in report:
+                return report
+            result = report.get("result", {})
+            if "inputs" in result and (chosen or Path(result["file"]).name == image.name):
+                return result
+    return {}
+
+
 def white_balance(report, measured, reference, neutral):
     """Camera multipliers that make the greys neutral, from the ones the image was fused with."""
     try:
@@ -362,7 +376,7 @@ def main():
                         help="the light on the chart, for measured spectra (default: the image's illuminant, or D50)")
     parser.add_argument("--light-row", type=int, default=1, help="data row to use from a --light CSV (default: 1)")
     parser.add_argument("--lux", type=float, help="measured illuminance at the chart; prints --luminance-constant")
-    parser.add_argument("--report", type=Path, help="rawfuse report (default: the image's name with .json)")
+    parser.add_argument("--report", type=Path, help="rawfuse report or project of the Mac app (default: the one the image names)")
     parser.add_argument("--database", help="rawtoaces data folder with the CIE observer")
     parser.add_argument("--json", type=Path, help="also write the results as JSON")
     parser.add_argument("--overlay", type=Path, help="write a PNG or JPEG with the measured boxes")
@@ -378,9 +392,9 @@ def main():
     if "flags" in channels:
         k = channels.index("flags")
         flags = source.read_image(k, k + 1, "uint")[:, :, 0]
+    named = source.spec().getattribute("rawfuse:report")
     source.close()
-    path = args.report or args.image.with_suffix(".json")
-    report = json.loads(path.read_text()) if path.is_file() else {}
+    report = read_report(args.report, args.image, named)
     if report.get("space", "aces-ap0") != "aces-ap0":
         raise SystemExit("the image is in camera colours; fuse it with --space aces")
 

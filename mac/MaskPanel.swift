@@ -32,7 +32,7 @@ struct MaskPanel: View {
                             Button("Select All") { model.editMask("Select All") { $0.fillAll { _ in 255 } } }
                             Button("Clear") { model.editMask("Clear") { $0.fillAll { _ in 0 } } }
                         }
-                        Text("Hold Shift and drag, or scroll with two fingers, to move the image. ⌘Z undoes.").font(.callout).foregroundStyle(.secondary)
+                        Text("Hold Space and drag to move the image, also in the middle of a shape. Two fingers on a trackpad move it too. ⌘Z undoes.").font(.callout).foregroundStyle(.secondary)
                     }
                     Section("File") {
                         LabeledContent("Selected", value: String(format: "%.2f%%", 100 * Double(mask.selected) / Double(mask.width * mask.height)))

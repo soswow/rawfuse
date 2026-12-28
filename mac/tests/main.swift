@@ -1,5 +1,5 @@
-// Checks everything of the app that needs no window. Run by check.py, which makes the raw files.
-import Foundation
+// Checks the app without showing a window. Run by check.py, which makes the raw files.
+import AppKit
 import Metal
 import simd
 
@@ -62,9 +62,9 @@ func testCommand() throws {
     setup.brackets[1].stops = "9.5, 10,10.5"
     setup.brackets[1].masks[.contribution] = URL(filePath: "/x/m.png")
     equal(setup.problem, nil)
-    equal(setup.arguments(output: out, force: false).prefix(2), ["--groups", "/x/o.groups.json"])
+    equal(setup.arguments(output: out, force: false).prefix(2), ["--groups", "/x/o.project.json"])
     let root = try JSONSerialization.jsonObject(with: setup.manifest!) as! [String: Any], json = ["groups": root["groups"] as! [[String: Any]]]
-    equal((root["settings"] as! [String: Any])["white"] as? String, "illuminant:D55")
+    equal((root["settings"] as! [String: Any])["white"] as? [String: String], ["type": "illuminant", "light": "D55"])
     equal(json["groups"]![1]["ev"] as! [Double], [9.5, 10, 10.5])
     equal(json["groups"]![1]["contribution_mask"] as! String, "/x/m.png")
     check(json["groups"]![0]["ev"] == nil, "the main bracket has no filter")
@@ -80,7 +80,7 @@ func testCommand() throws {
     setup.brackets[1].matchGlare = false
     setup.brackets[2].reference = setup.brackets[0].id
     setup.brackets[2].masks[.drift] = URL(filePath: "/x/d.png")
-    let file = folder.appending(path: "set.groups.json")
+    let file = folder.appending(path: "set.project.json")
     try setup.manifest!.write(to: file)
     var again = FuseSetup()
     try again.load(file)
@@ -103,6 +103,36 @@ func testCommand() throws {
     check(again.white == .custom && again.align == .off && again.removeFringes, "what the settings leave out is the default")
     try Data(#"{"groups": [{"name": "a", "frames": ["x.dng"]}], "settings": {"white": "purple"}}"#.utf8).write(to: file)
     do { try again.load(file); check(false, "an unknown setting") } catch { equal([again.whiteText, again.brackets[0].photos[0].lastPathComponent], ["2,1,1.5", "p.dng"]) }
+    // The white is saved in parts, comes back the same and still fits an image made before.
+    let recipe = again.recipe
+    equal(again.problem, nil)
+    try again.save(to: file)
+    check(String(decoding: try Data(contentsOf: file), as: UTF8.self).filter { !$0.isWhitespace }.contains(#""white":{"multipliers":[2,1,1.5],"type":"custom"}"#), "a white in parts")
+    try again.load(file)
+    equal([again.recipe, [again.whiteText]], [recipe, ["2.0000,1.0000,1.5000"]])
+    try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"]}], "settings": {"white": "custom:2.0137,1.0000,1.4634"}}"#.utf8).write(to: file)
+    try again.load(file)
+    check(again.arguments(output: file, force: false).contains("custom:2.0137,1.0000,1.4634"), "the word of earlier versions")
+    try again.save(to: file)
+    check(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("2.0137,"), "short numbers")
+    try again.load(file)
+    check(again.arguments(output: file, force: false).contains("custom:2.0137,1.0000,1.4634") && !again.isEdited, "the same white")
+    // Only another choice in the menu starts without the text of the last one.
+    again.chosenWhite = .custom
+    equal(again.whiteText, "2.0137,1.0000,1.4634")
+    again.whiteText = "2,1"
+    check(again.problem != nil, "two multipliers")
+    again.chosenWhite = .frame
+    equal(again.whiteText, "")
+    again.whiteText = "2"
+    check(again.problem != nil, "there is one photo")
+    again.whiteText = "1"
+    equal(again.problem, nil)
+    try again.save(to: file)
+    try again.load(file)
+    check(again.white == .frame && again.whiteText == "1", "a frame comes back")
+    try Data(#"{"groups": [{"name": "a", "frames": ["x.dng"]}], "settings": {"white": {"type": "custom", "multipliers": [2, 1]}}}"#.utf8).write(to: file)
+    do { try again.load(file); check(false, "an incomplete white") } catch { equal(again.whiteText, "1") }
     again.addBracket()
     try Data("{}".utf8).write(to: file)
     do { try again.load(file); check(false, "a report is no manifest") } catch { equal(again.brackets.count, 2) }
@@ -204,7 +234,7 @@ func testMask() throws {
 }
 
 func fuse(_ setup: FuseSetup, _ output: URL) async throws {
-    if let manifest = setup.manifest { try manifest.write(to: setup.manifestURL(for: output)) }
+    try setup.manifest?.write(to: setup.manifestURL(for: output))
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, setup.arguments(output: output, force: true)) { log.add($0) }
     check(status == 0, log.all.joined(separator: "\n"))
 }
@@ -295,7 +325,7 @@ func testFuseAndExplain() async throws -> LoadedImage {
     let grouped = folder.appending(path: "grouped.exr")
     try await fuse(setup, grouped)
     equal(try LoadedImage(url: grouped).report?.groups.map(\.name), ["main", "bracket 2"])
-    equal(ChartMemory.mark(in: folder.appending(path: "grouped.groups.json"))?.corners.count, 4)
+    equal(ChartMemory.mark(in: folder.appending(path: "grouped.project.json"))?.corners.count, 4)
 
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["-o", folder.appending(path: "x.exr").path, "/none.dng"]) { log.add($0) }
     check(status != 0 && log.all.last?.contains("none.dng") == true, "a failure is reported: \(log.all)")
@@ -386,11 +416,10 @@ func testChartMemory() throws {
     setup.add(photos)
     // One bracket gets a file for its chart, but is fused as before.
     setup.chart = .init(photos: [photos[0].standardizedFileURL.path], width: 96, height: 64, kind: "classic", corners: corners)
-    check(setup.manifest != nil && !setup.arguments(output: file, force: false).contains("--groups"), "\(setup.arguments(output: file, force: false))")
+    func keepsChart() -> Bool { String(decoding: setup.manifest!, as: UTF8.self).contains("chart") }
+    check(keepsChart() && !setup.arguments(output: file, force: false).contains("--groups"), "\(setup.arguments(output: file, force: false))")
     setup.brackets[0].photos.removeFirst()
-    equal(setup.manifest, nil)  // The chart of other photos
-    setup.white = .reference
-    check(setup.manifest != nil && !setup.arguments(output: file, force: false).contains("--groups"), "a file for the settings of one bracket")
+    check(!keepsChart(), "the chart of other photos")
     setup = FuseSetup()
     setup.add(photos)
     let paths = photos.map { $0.standardizedFileURL.path }
@@ -409,6 +438,7 @@ func testProject() async throws {
     setup.demosaic = .mhc
     check(setup.isEdited, "settings are")
     let output = folder.appending(path: "project.exr"), file = setup.manifestURL(for: output)
+    equal(file.lastPathComponent, "project.project.json")
     setup.output = output
     try setup.save(to: file)
     check(!setup.isEdited && setup.file == file && setup.outputChosen, "saved")
@@ -421,18 +451,26 @@ func testProject() async throws {
     try opened.load(file)
     equal(opened.result?.url.path, output.path)
     check(opened.isResultCurrent && !opened.isEdited, "found beside the project")
-    try setup.finish(FusedResult(url: output, digest: setup.digest))
+    let own = FuseSetup.oldReport(of: output)
+    try setup.finish(FusedResult(url: output, digest: setup.digest, report: FusedResult.report(at: own)))
     let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
-    equal((root["result"] as! [String: String])["file"], "project.exr")
+    equal((root["result"] as! [String: Any])["file"] as? String, "project.exr")
+    try FileManager.default.removeItem(at: own)  // The project has it all
     try opened.load(file)
     equal(opened, { var same = setup; same.brackets = opened.brackets; return same }())
     check(opened.isResultCurrent, "up to date")
+    equal(opened.result?.report, setup.result?.report)
+    check(try LoadedImage(url: output).report?.inputs.count == 3, "the report is in the project")
+    check(try await Explanation.run(LoadedImage(url: output), row: 9, col: 13, scratch: folder).matchesImage, "and tells how to repeat the fuse")
+    let copy = folder.appending(path: "project-copy.exr")
+    try FileManager.default.copyItem(at: file, to: folder.appending(path: "project-copy.project.json"))
+    check(Report(url: folder.appending(path: "project-copy.project.json"), of: copy) == nil, "a project about another image")
     let mask = Mask(width: 96, height: 64), url = folder.appending(path: "project-mask.png")
     mask.fillAll { _ in 255 }
     try mask.write(to: url)
     opened.brackets[0].masks[.valid] = url
     check(!opened.isResultCurrent && opened.isEdited, "another mask")
-    opened.result = FusedResult(url: output, digest: opened.digest)
+    opened.result = FusedResult(url: output, digest: opened.digest, report: opened.result?.report)
     check(!opened.isResultCurrent, "a mask painted after the fuse")
     opened.brackets[0].masks = [:]
     opened.white = .reference
@@ -444,6 +482,11 @@ func testProject() async throws {
     // rawfuse reads the project as it is.
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["--groups", file.path, "-o", folder.appending(path: "again.exr").path]) { log.add($0) }
     check(status == 0, "\(log.all)")
+    check(try LoadedImage(url: output).report != nil, "saving keeps the report")
+    // Without photos it is another project.
+    var next = again
+    next.brackets[0].photos = []
+    check(next.file == nil && next.result == nil && !next.outputChosen && !next.isEdited, "emptied")
     // Another place for the result.
     try again.finish(FusedResult(url: folder.appending(path: "elsewhere.exr"), digest: "x"))
     equal(again.result?.url.path, output.path)
@@ -452,6 +495,31 @@ func testProject() async throws {
     try Data(#"{"groups": [{"name": "a", "frames": ["a1.dng"]}]}"#.utf8).write(to: plain)
     try again.load(plain)
     check(again.projectURL == plain && !again.outputChosen && again.result == nil && again.output != output, "\(String(describing: again.output))")
+}
+
+/// Projects of earlier versions: another name, and the report in a file of its own.
+func testOldProject() async throws {
+    var setup = FuseSetup()
+    setup.add(Array(photos.dropFirst()))
+    setup.addBracket()
+    setup.add([photos[0]], to: setup.brackets[1].id)
+    let output = folder.appending(path: "old project.exr"), new = setup.manifestURL(for: output), old = folder.appending(path: "old project.groups.json")
+    setup.output = output
+    try await fuse(setup, output)
+    var root = try JSONSerialization.jsonObject(with: Data(contentsOf: new)) as! [String: Any]
+    root["result"] = ["file": "old project.exr", "made_from": setup.digest]
+    try JSONSerialization.data(withJSONObject: root).write(to: old)
+    try FileManager.default.removeItem(at: new)
+    check(setup.recipe.starts(with: ["--groups", "/.groups.json", "-o", "/"]), "the digests of earlier versions stay valid")
+    var opened = FuseSetup()
+    try opened.load(old)
+    check(opened.isResultCurrent && !opened.isEdited && opened.file == nil && opened.isKnown, "opened")
+    equal(opened.projectURL?.path, new.path)
+    try opened.save(to: new)
+    for file in [old, FuseSetup.oldReport(of: output)] { try FileManager.default.removeItem(at: file) }
+    try opened.load(new)
+    check(opened.isResultCurrent && opened.file == new, "saved under the new name")
+    check(try await Explanation.run(LoadedImage(url: output), row: 9, col: 13, scratch: folder).matchesImage, "with all that is needed to repeat the fuse")
 }
 
 /// What several windows must not mix up.
@@ -520,16 +588,99 @@ func testRendering(_ image: LoadedImage) throws {
     equal(changed, mask.data.indices.filter { mask.data[$0] > 0 })
 }
 
+/// Space moves the image while a mask is painted, also in the middle of a shape.
+@MainActor func testMovingWhilePainting(_ image: LoadedImage) async throws {
+    _ = NSApplication.shared
+    let model = AppModel(), canvas = CanvasView(model: model)
+    let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: .titled, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = canvas
+    model.canvas = canvas
+    model.open(image.url, then: .masks)
+    for _ in 0..<200 where model.image == nil { try await Task.sleep(for: .milliseconds(20)) }
+    model.newMask()
+    let mask = try requireValue(model.mask)
+    canvas.zoom(to: window.backingScaleFactor)  // A point is a pixel
+    model.view.centre = SIMD2(48, 32)
+
+    func mouse(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {  // Image pixels from its centre, as first shown
+        let event = NSEvent.mouseEvent(with: type, location: CGPoint(x: 100 + x, y: 100 - y), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        switch type {
+        case .leftMouseDown: canvas.mouseDown(with: event)
+        case .leftMouseDragged: canvas.mouseDragged(with: event)
+        case .leftMouseUp: canvas.mouseUp(with: event)
+        default: canvas.mouseMoved(with: event)
+        }
+    }
+    func space(_ type: NSEvent.EventType) {
+        NSApp.postEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!, atStart: false)
+        while let event = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date.now + 0.05, inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+    }
+
+    // Space first: nothing is painted.
+    model.brush.tool = .brush
+    model.brushSize = 6
+    mouse(.mouseMoved, 0, 0)
+    space(.keyDown)
+    mouse(.leftMouseDown, 0, 0)
+    mouse(.leftMouseDragged, 10, 5)
+    mouse(.leftMouseUp, 10, 5)
+    space(.keyUp)
+    equal(model.view.centre, SIMD2(38, 27))
+    equal(mask.selected, 0)
+
+    // In the middle of a rectangle, which goes on where it was.
+    model.view.centre = SIMD2(48, 32)
+    model.brush.tool = .rectangle
+    mouse(.leftMouseDown, -10, -10)
+    mouse(.leftMouseDragged, 0, 0)
+    space(.keyDown)
+    mouse(.leftMouseDragged, -20, 0)
+    equal(model.view.centre, SIMD2(68, 32))
+    space(.keyUp)
+    mouse(.leftMouseDragged, -10, 10)
+    mouse(.leftMouseUp, -10, 10)
+    equal(mask.selected, 20 * 20)  // From 38, 22 to 58, 42
+
+    // A stroke paints nothing on the way.
+    model.editMask("Clear") { $0.fillAll { _ in 0 } }
+    model.view.centre = SIMD2(20, 32)
+    model.brush.tool = .brush
+    mouse(.leftMouseDown, 0, 0)
+    let dot = mask.data
+    check(dot.contains(255), "a dot at the start")
+    space(.keyDown)
+    for x in stride(from: -5.0, through: -60, by: -5) { mouse(.leftMouseDragged, x, 0) }
+    space(.keyUp)
+    check(mask.data == dot, "nothing on the way")
+    equal(model.view.centre, SIMD2(80, 32))
+    mouse(.leftMouseDragged, -60, 10)
+    mouse(.leftMouseUp, -60, 10)
+    check(mask.data[37 * mask.width + 20] == 255 && mask.data[37 * mask.width + 50] == 0, "the stroke goes on")
+
+    // Elsewhere the key does nothing.
+    model.panel = .inspect
+    space(.keyDown)
+    model.panel = .masks
+    mouse(.leftMouseDown, 0, 0)
+    mouse(.leftMouseDragged, 5, 0)
+    mouse(.leftMouseUp, 5, 0)
+    equal(model.view.centre, SIMD2(80, 32))
+}
+
 do {
     try testCommand()
     try testMask()
     try testStacks()
     try testChartMemory()
     try await testProject()
+    try await testOldProject()
     try await testStopping()
     await testTurns()
     try await testOrientation()
-    try testRendering(await testFuseAndExplain())
+    let image = try await testFuseAndExplain()
+    try testRendering(image)
+    try await testMovingWhilePainting(image)
 } catch { failures += 1; print("error: \(error.localizedDescription)") }
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

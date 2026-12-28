@@ -286,7 +286,8 @@ std::vector<ResponseFit> readResponse(const FrameGroups& groups, const Options& 
     try {
         std::ifstream file(o.response);
         if (!file) throw std::runtime_error("cannot open it");
-        const auto report = nlohmann::json::parse(file);
+        auto report = nlohmann::json::parse(file);
+        if (report.contains("result")) report = nlohmann::json(report["result"]);  // A project of the Mac app
         const auto model = report.at("model").get<std::string>();
         if (model != first.model) throw std::runtime_error("it is from another camera, " + model);
         for (const auto& entry : report.at("response").at("fits")) {

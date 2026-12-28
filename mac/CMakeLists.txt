@@ -14,7 +14,9 @@ function(rawfuse_swift target)
     target_link_libraries(${target} PRIVATE rawfuse_bridge)
 endfunction()
 
-set(core LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift ChartMemory.swift Renderer.swift)
+# All but the start of the app, for the tests too.
+set(sources LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift ChartMemory.swift Renderer.swift
+    Stacks.swift AppModel.swift Canvas.swift ContentView.swift FusePanel.swift InspectPanel.swift MaskPanel.swift ColourPanel.swift)
 
 # Homebrew's libraries run only on the macOS they were built on, or newer.
 execute_process(COMMAND sw_vers -productVersion OUTPUT_VARIABLE RAWFUSE_MACOS OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -23,8 +25,7 @@ if(CMAKE_OSX_DEPLOYMENT_TARGET)
 endif()
 string(REGEX MATCH "^[0-9]+" RAWFUSE_MACOS "${RAWFUSE_MACOS}")
 
-add_executable(Rawfuse MACOSX_BUNDLE ${core} App.swift Stacks.swift AppModel.swift Canvas.swift ContentView.swift
-    FusePanel.swift InspectPanel.swift MaskPanel.swift ColourPanel.swift)
+add_executable(Rawfuse MACOSX_BUNDLE ${sources} App.swift)
 target_compile_options(Rawfuse PRIVATE -parse-as-library)
 rawfuse_swift(Rawfuse)
 set_target_properties(Rawfuse PROPERTIES MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in
@@ -47,7 +48,7 @@ add_custom_target(rawfuse_bundle ALL DEPENDS bundle.stamp)
 install(DIRECTORY "$<TARGET_BUNDLE_DIR:Rawfuse>" DESTINATION Applications USE_SOURCE_PERMISSIONS)
 
 if(BUILD_TESTING)
-    add_executable(rawfuse_mac_tests ${core} tests/main.swift)
+    add_executable(rawfuse_mac_tests ${sources} tests/main.swift)
     rawfuse_swift(rawfuse_mac_tests)
     add_test(NAME mac_app COMMAND Python3::Interpreter
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py $<TARGET_FILE:rawfuse_mac_tests> $<TARGET_FILE:rawfuse>)

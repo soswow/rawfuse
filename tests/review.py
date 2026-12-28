@@ -418,7 +418,7 @@ class ReviewTests(ReviewBase):
             {"name": "base", "frames": [base.name]}, {"name": "nd", "frames": [nd.name], "ev": 2}]}))
         report, rgb = self.fuse("fill", "--groups", manifest, "--aux")
         # What the Mac app keeps there changes nothing.
-        kept = json.loads(manifest.read_text()) | {"settings": {"white": "custom:9,1,9"}, "chart": {"type": "classic"}, "result": {"file": "x.exr"}}
+        kept = json.loads(manifest.read_text()) | {"settings": {"white": {"type": "custom", "multipliers": [9, 1, 9]}}, "chart": {"type": "classic"}, "result": {"file": "x.exr"}}
         (self.folder / "app.groups.json").write_text(json.dumps(kept))
         self.assertEqual(self.fuse("kept", "--groups", self.folder / "app.groups.json", "--aux")[1]["R"], rgb["R"])
         row = 40 * SIZE
@@ -1033,7 +1033,9 @@ class ReviewTests(ReviewBase):
         report, _ = self.colour_error("after", frame, scene)
         # Another image from this lens can use the measurement, but not another camera's.
         saved = self.folder / "after.json"
-        again, _ = self.colour_error("again", frame, scene, "--ca", saved)
+        project = self.folder / "lens.project.json"  # The Mac app keeps the report in its project
+        project.write_text(json.dumps({"groups": [], "result": json.loads(Path(saved).read_text()) | {"file": "x.exr"}}))
+        again, _ = self.colour_error("again", frame, scene, "--ca", project)
         self.assertEqual([t["camera_rgb"] for t in again["explain"]], [t["camera_rgb"] for t in report["explain"]])
         small = self.folder / "small.dng"
         dng(small, (1, 1), lambda y, x, c: 0.3)

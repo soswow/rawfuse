@@ -612,7 +612,8 @@ LateralFit readLateral(const RawFrame& frame, const Options& o) {
     try {
         std::ifstream file(o.lateral);
         if (!file) throw std::runtime_error("cannot open it");
-        const auto report = nlohmann::json::parse(file);
+        auto report = nlohmann::json::parse(file);
+        if (report.contains("result")) report = nlohmann::json(report["result"]);  // A project of the Mac app
         if (report.at("model") != frame.model)
             throw std::runtime_error("it is from another camera, " + report.at("model").get<std::string>());
         // Lenses are placed on the sensor. Reports without its size are in sensor order.

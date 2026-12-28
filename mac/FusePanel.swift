@@ -32,7 +32,7 @@ struct FusePanel: View {
                     }
                     if model.fuse.photoCount > 0, let project = model.fuse.projectURL {
                         LabeledContent {
-                            Button("Save") { model.save() }.disabled(model.fuse.file != nil && !model.isEdited).help("Save the project without fusing (⌘S)")
+                            Button("Save") { model.save() }.disabled(!model.canSave).help("Save the project without fusing (⌘S)")
                         } label: {
                             Text(project.lastPathComponent).lineLimit(1).truncationMode(.middle)
                             Text(model.fuse.file == nil ? "Project, not saved yet" : model.hasUnsavedProject ? "Project, edited" : "Project, saved")
@@ -47,7 +47,8 @@ struct FusePanel: View {
                 } header: { Text("The same on the command line") }
             }
             .formStyle(.grouped)
-            .onAppear { if model.fuse.white == .custom { showSettings = true } }  // Shows what the colour check set
+            // Shows what the colour check or a project set.
+            .onChange(of: model.fuse.white, initial: true) { if model.fuse.white != .median { showSettings = true } }
             Divider()
             FuseBar(model: model).padding(14)
         }
@@ -69,11 +70,11 @@ private struct FuseBar: View {
                     case .stopping: ProgressView().controlSize(.small); Text("Stopping…")
                     case .cancelled: Label("Stopped", systemImage: "stop.circle")
                     case .failed: Label("The fuse failed", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-                    case .done: Label("Saved \(job.output.lastPathComponent)", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1)
+                    case .done: Label("Saved \(job.output.lastPathComponent)", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1).truncationMode(.middle)
                     }
                     Spacer()
                     Button(showLog ? "Hide Log" : "Log") { showLog.toggle() }.buttonStyle(.link)
-                    if job.state == .done { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([job.output]) }.buttonStyle(.link) }
+                    if job.state == .done { finishedButtons(job.output) }
                 }
                 if job.state == .failed { Text(job.lines.last ?? "").font(.callout).textSelection(.enabled) }
                 else if job.isActive, let last = job.lines.last { Text(last).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail) }
@@ -83,24 +84,31 @@ private struct FuseBar: View {
                     }.defaultScrollAnchor(.bottom).frame(height: 180)
                 }
             }
-            if model.job == nil, let isCurrent = model.resultState, let result = model.fuse.result {
+            if model.job?.isActive != true, model.job?.state != .done, let finished = model.finished {
                 HStack {
-                    if isCurrent { Label("\(result.url.lastPathComponent) is up to date", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1) }
-                    else { Label("Changed since \(result.url.lastPathComponent) was made", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).lineLimit(1) }
+                    if model.isFinishedCurrent { Label("\(finished.lastPathComponent) is up to date", systemImage: "checkmark.circle").foregroundStyle(.green).lineLimit(1).truncationMode(.middle) }
+                    else { Label("Changed since \(finished.lastPathComponent)", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                     Spacer()
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result.url]) }.buttonStyle(.link)
+                    finishedButtons(finished)
                 }
             }
             HStack {
                 Button { model.startFuse() } label: {
                     let count = model.fuse.photoCount
-                    Text(count == 0 ? "Fuse" : "Fuse \(count) Photo\(count == 1 ? "" : "s")").frame(maxWidth: .infinity)
+                    Text(count == 0 ? "Fuse & Save" : "Fuse \(count) Photo\(count == 1 ? "" : "s") & Save").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canFuse)
+                .buttonStyle(.borderedProminent).controlSize(.large).disabled(!model.canFuse).help("Make the image, and save it with the project")
                 if model.job?.isActive == true { Button("Stop") { model.cancel() }.controlSize(.large).disabled(model.job?.canStop != true) }
             }
             if model.job?.isActive != true, let problem = model.fuse.problem { Text(problem).font(.callout).foregroundStyle(.secondary) }
         }
+    }
+
+    @ViewBuilder private func finishedButtons(_ url: URL) -> some View {
+        Button("Show in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }.labelStyle(.iconOnly).help("Show the finished image in Finder.")
+        let isViewed = model.isFinishedViewed
+        Button(isViewed ? "Viewing" : "View", systemImage: isViewed ? "eye.fill" : "eye") { model.viewFinished() }
+            .disabled(isViewed || model.busy == url.lastPathComponent).help("Show the finished image again.")
     }
 }
 
@@ -293,13 +301,13 @@ private struct Settings: View {
     @Bindable var model: AppModel
     var body: some View {
         Picker("Colours", selection: $model.fuse.space) { Text("ACES AP0").tag("aces"); Text("Camera RGB").tag("camera") }
-        Picker("White", selection: $model.fuse.white) {
+        Picker("White", selection: $model.fuse.chosenWhite) {
             Text("As shot (median)").tag(White.median)
             Text("As shot (reference frame)").tag(White.reference)
             Text("As shot (one frame)").tag(White.frame)
             Text("Under a named light").tag(White.illuminant)
             Text("My multipliers").tag(White.custom)
-        }.onChange(of: model.fuse.white) { old, new in if old != new { model.fuse.whiteText = "" } }
+        }
         switch model.fuse.white {
         case .illuminant: TextField("Light", text: $model.fuse.whiteText, prompt: Text("D55 or 3200K"))
         case .custom: TextField("R,G,B", text: $model.fuse.whiteText, prompt: Text("2.0,1,1.6"))
