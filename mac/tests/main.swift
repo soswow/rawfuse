@@ -82,6 +82,7 @@ func testCommand() throws {
     setup.brackets[2].reference = setup.brackets[0].id
     setup.brackets[2].masks[.drift] = URL(filePath: "/x/d.png")
     let file = folder.appending(path: "set.project.json")
+    setup.output = folder.appending(path: "set.exr")  // The paths start at the folder of the project
     try setup.manifest!.write(to: file)
     var again = FuseSetup()
     try again.load(file)
@@ -294,6 +295,8 @@ func testMask() throws {
 }
 
 func fuse(_ setup: FuseSetup, _ output: URL) async throws {
+    var setup = setup
+    setup.output = output
     try setup.manifest?.write(to: setup.manifestURL(for: output))
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, setup.arguments(output: output, force: true)) { log.add($0) }
     check(status == 0, log.all.joined(separator: "\n"))
@@ -523,7 +526,7 @@ func testProject() async throws {
     equal(opened.result?.url.path, output.path)
     check(opened.isResultCurrent && !opened.isEdited, "found beside the project")
     let own = FuseSetup.oldReport(of: output)
-    try setup.finish(FusedResult(url: output, digest: setup.digest, report: FusedResult.report(at: own)))
+    try setup.finish(FusedResult(url: output, digest: setup.digest(for: output), report: FusedResult.report(at: own)))
     let root = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
     equal((root["result"] as! [String: Any])["file"] as? String, "project.exr")
     try FileManager.default.removeItem(at: own)  // The project has it all
@@ -541,7 +544,7 @@ func testProject() async throws {
     try mask.write(to: url)
     opened.brackets[0].masks[.valid] = url
     check(!opened.isResultCurrent && opened.isEdited, "another mask")
-    opened.result = FusedResult(url: output, digest: opened.digest, report: opened.result?.report)
+    opened.result = FusedResult(url: output, digest: opened.digest(for: output), report: opened.result?.report)
     check(!opened.isResultCurrent, "a mask painted after the fuse")
     opened.brackets[0].masks = [:]
     opened.white = .reference
@@ -568,6 +571,121 @@ func testProject() async throws {
     check(again.projectURL == plain && !again.outputChosen && again.result == nil && again.output != output, "\(String(describing: again.output))")
 }
 
+/// A folder with photos, a mask, an image and its project can be moved or renamed.
+func testMovedProject() async throws {
+    let files = FileManager.default, start = folder.appending(path: "trip"), place = folder.appending(path: "moved trip")
+    try files.createDirectory(at: start.appending(path: "raw"), withIntermediateDirectories: true)
+    let names = ["raw/a1.dng", "raw/a2.dng", "-a10.dng"]  // One looks like an option
+    for (photo, name) in zip(photos, names) { try files.copyItem(at: photo, to: start.appending(path: name)) }
+    func written(_ file: URL) throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any] }
+    func groups(_ file: URL) throws -> [[String: Any]] { try written(file)["groups"] as! [[String: Any]] }
+    /// As the app does it.
+    func make(_ setup: inout FuseSetup, _ output: URL) async throws {
+        (setup.output, setup.outputChosen) = (output, true)
+        try setup.save(to: setup.manifestURL(for: output))
+        let report = folder.appending(path: "scratch.json"), log = Lines()
+        let status = try await Tool().run(Tool.rawfuse, ["--report", report.path] + setup.arguments(output: output, force: true), in: output.deletingLastPathComponent()) { log.add($0) }
+        check(status == 0, log.all.joined(separator: "\n"))
+        try setup.finish(FusedResult(url: output, digest: setup.digest(for: output), report: FusedResult.report(at: report)))
+        try files.removeItem(at: report)
+    }
+
+    var one = FuseSetup(), two = FuseSetup()
+    one.add(names.map { start.appending(path: $0) })
+    try await make(&one, start.appending(path: "one.exr"))
+    let size = try LoadedImage(url: start.appending(path: "one.exr")), mask = Mask(width: size.width, height: size.height)
+    mask.fillAll { _ in 255 }
+    two.add([start.appending(path: names[1]), start.appending(path: names[2])])
+    two.addBracket()
+    two.add([start.appending(path: names[0])], to: two.brackets[1].id)
+    two.brackets[1].masks[.valid] = start.appending(path: "mask.png")
+    try mask.write(to: start.appending(path: "mask.png"))
+    two.chart = .init(photos: [start.appending(path: names[0]).standardizedFileURL.path], width: 96, height: 64, kind: "custom", patches: start.appending(path: "chart.csv").path,
+                      corners: Array(repeating: CGPoint(x: 1, y: 2), count: 4))
+    try await make(&two, start.appending(path: "two.exr"))
+    let saved = start.appending(path: "two.project.json")
+    equal(try groups(saved).map { $0["frames"] as! [String] }, [[names[1], names[2]], [names[0]]])
+    equal(try groups(saved)[1]["valid_mask"] as? String, "mask.png")
+    for name in ["one", "two"] {
+        let text = String(decoding: try Data(contentsOf: start.appending(path: "\(name).project.json")), as: UTF8.self)
+        check(!text.contains(start.path), "a path to the folder itself: \(text)")
+    }
+    check(two.arguments(output: two.output!, force: false).allSatisfy { !$0.contains("/") || $0.hasPrefix("/") }, "the command works in any folder")
+
+    try files.moveItem(at: start, to: place)
+    for (name, count) in [("one", 1), ("two", 2)] {
+        var opened = FuseSetup()
+        try opened.load(place.appending(path: "\(name).project.json"))
+        equal(opened.brackets.count, count)
+        check(opened.brackets.flatMap(\.photos).allSatisfy { $0.path.hasPrefix(place.path + "/") && files.fileExists(atPath: $0.path) }, "\(opened.brackets)")
+        equal(opened.result?.url.path, place.appending(path: "\(name).exr").path)
+        check(opened.isResultCurrent && !opened.isEdited && opened.canMove, "\(name) is still up to date")
+        let image = try LoadedImage(url: opened.result!.url)
+        equal(Set(image.sources), Set(opened.brackets.flatMap(\.photos).map { $0.standardizedFileURL.path }))
+        check(try await Explanation.run(image, row: 9, col: 13, scratch: folder).matchesImage, "\(name) tells how to repeat the fuse")
+        opened.demosaic = .mhc
+        check(!opened.isResultCurrent, "other settings")
+    }
+    var opened = FuseSetup()
+    let file = place.appending(path: "two.project.json")
+    try opened.load(file)
+    equal(opened.brackets[1].masks[.valid]?.path, place.appending(path: "mask.png").path)
+    equal(opened.chart?.patches, place.appending(path: "chart.csv").path)
+    check(opened.chart?.isIn(try LoadedImage(url: opened.result!.url).sources) == true, "the chart is in the moved photos")
+    let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["--groups", file.path, "-o", folder.appending(path: "moved.exr").path]) { log.add($0) }
+    check(status == 0, "\(log.all)")
+
+    // Another folder for the result, which moves the project: files outside it have absolute paths.
+    let other = folder.appending(path: "other")
+    try files.createDirectory(at: other, withIntermediateDirectories: true)
+    (opened.output, opened.file) = (other.appending(path: "two.exr"), nil)
+    try opened.save(to: opened.projectURL!)
+    check(opened.isResultCurrent, "the image is where it was")
+    equal(try groups(opened.file!)[1]["frames"] as? [String], [place.appending(path: names[0]).path])
+    equal(try groups(opened.file!)[1]["valid_mask"] as? String, place.appending(path: "mask.png").path)
+    var again = FuseSetup()
+    try again.load(opened.file!)
+    check(again.isResultCurrent && again.canMove && again.result?.url.path == place.appending(path: "two.exr").path, "the same from the other folder")
+    equal(again.recipe, opened.recipe)
+    // A project above the photos and the image.
+    (again.output, again.file) = (folder.appending(path: "above.exr"), nil)
+    try again.save(to: again.projectURL!)
+    equal(try groups(again.file!)[1]["frames"] as? [String], ["moved trip/" + names[0]])
+    equal((try written(again.file!)["result"] as! [String: Any])["file"] as? String, "moved trip/two.exr")
+    try opened.load(again.file!)
+    check(opened.isResultCurrent, "and from the folder above")
+
+    // Earlier versions wrote absolute paths, also in the digest.
+    let old = place.appending(path: "two.project.json")
+    try opened.load(old)
+    var root = try written(old), result = root["result"] as! [String: Any], entries = root["groups"] as! [[String: Any]]
+    for i in entries.indices { entries[i]["frames"] = opened.brackets[i].photos.map(\.path) }
+    entries[1]["valid_mask"] = opened.brackets[1].masks[.valid]!.path
+    result["made_from"] = opened.digest()
+    result["working_directory"] = place.path
+    result["command"] = opened.arguments(output: place.appending(path: "two.exr"), force: false)
+    (root["groups"], root["result"]) = (entries, result)
+    try JSONSerialization.data(withJSONObject: root).write(to: old)
+    let recipe = opened.recipe
+    try opened.load(old)
+    equal(opened.recipe, recipe)
+    check(opened.isResultCurrent && !opened.isEdited && !opened.canMove, "opened as before")
+    check(try await Explanation.run(LoadedImage(url: opened.result!.url), row: 9, col: 13, scratch: folder).matchesImage, "its command too")
+    try opened.save(to: old)
+    check(opened.canMove && opened.isResultCurrent, "saving it is enough")
+    try files.moveItem(at: place, to: start)
+    try opened.load(start.appending(path: "two.project.json"))
+    check(opened.isResultCurrent && opened.brackets.flatMap(\.photos).allSatisfy { files.fileExists(atPath: $0.path) }, "to move it")
+    check(try await Explanation.run(LoadedImage(url: opened.result!.url), row: 9, col: 13, scratch: folder).matchesImage, "with the command")
+
+    // The same folder by another name, and one whose name only starts the same.
+    let link = folder.appending(path: "link")
+    try files.createSymbolicLink(at: link, withDestinationURL: start)
+    equal(ProjectPath.relative(link.path + "/raw/a1.dng", to: start), "raw/a1.dng")
+    equal(ProjectPath.relative(start.path + "/raw/a1.dng", to: link), "raw/a1.dng")
+    equal(ProjectPath.relative(start.path + " 2/a1.dng", to: start), start.path + " 2/a1.dng")
+}
+
 /// Projects of earlier versions: another name, and the report in a file of its own.
 func testOldProject() async throws {
     var setup = FuseSetup()
@@ -578,7 +696,7 @@ func testOldProject() async throws {
     setup.output = output
     try await fuse(setup, output)
     var root = try JSONSerialization.jsonObject(with: Data(contentsOf: new)) as! [String: Any]
-    root["result"] = ["file": "old project.exr", "made_from": setup.digest]
+    root["result"] = ["file": "old project.exr", "made_from": setup.digest()]
     var settings = root["settings"] as! [String: Any]
     settings["noise"] = nil  // It came with aux
     root["settings"] = settings
@@ -829,6 +947,7 @@ do {
     try testStacks()
     try testChartMemory()
     try await testProject()
+    try await testMovedProject()
     try await testOldProject()
     try await testStopping()
     await testTurns()

@@ -14,10 +14,10 @@ struct ChartMemory: Codable, Equatable {
         func isIn(_ others: [String]) -> Bool { !Set(photos).isDisjoint(with: others) }
 
         /// As a brackets file has it. Corners are row and column, as `colorchecker.py` takes them.
-        var json: [String: Any] {
+        func json(in folder: URL?) -> [String: Any] {
             func round(_ x: Double) -> NSDecimalNumber { NSDecimalNumber(string: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), x)) }
             var result: [String: Any] = ["type": kind, "width": width, "height": height, "corners": corners.map { [round($0.y), round($0.x)] }]
-            if let patches { result["patches"] = patches }
+            if let patches { result["patches"] = folder.map { ProjectPath.relative(patches, to: $0) } ?? patches }
             return result
         }
     }

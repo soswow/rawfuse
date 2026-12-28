@@ -92,8 +92,8 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
     /// The photos it was made of, or the file itself when that is not known.
     var sources: [String] {
         guard let report, !report.inputs.isEmpty else { return [url.path] }
-        let folder = report.workingDirectory.map { URL(filePath: $0) }
-        return report.inputs.map { URL(filePath: $0.path, relativeTo: folder).standardizedFileURL.path }
+        let folder = URL(filePath: report.workingDirectory ?? "/", directoryHint: .isDirectory)
+        return report.inputs.map { ProjectPath.url($0.path, in: folder).standardizedFileURL.path }
     }
 
     private static func peak(_ pixels: UnsafePointer<Float>, count: Int) -> Float {
