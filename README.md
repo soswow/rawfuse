@@ -2,6 +2,8 @@
 
 `rawfuse` merges fixed-camera Bayer RAW exposures into a single linear OpenEXR. It merges the sensor samples before demosaicing and uses rawtoaces for the ACES AP0 colour transform. The default JSON sidecar records exposure metadata, the merge statistics and each input’s embedded DNG XMP.
 
+**[Documentation](https://soswow.github.io/rawtoaces-hdr-fuser/)**: illustrated guides, every screen of the Mac app and every option. Its source is in [`docs/`](docs/index.md).
+
 ## Build and install
 
 Use a C++17 compiler, CMake 3.18+, pkg-config, LibRaw 0.21+, OpenImageIO, OpenEXR 3, nlohmann/json, and the rawtoaces 2.2 C++ utility library. Use the same OpenImageIO installation for rawtoaces and rawfuse. CTest uses Python 3.8+ and generates its own DNGs; the ColorChecker tool and its test also need numpy and OpenImageIO's Python module (the test is skipped without them).
@@ -198,6 +200,16 @@ noise and the rawtoaces metadata matrix. For DNGs with a non-RGB plane order, us
 `--matrix auto` (the default), `metadata`, or a custom RGB-to-AP0 matrix. Forced
 `adobe` mode rejects that layout because LibRaw assumes green on plane 1 and can
 supply a fallback identity matrix for those files.
+
+## Build the documentation
+
+```sh
+python3 -m venv build-docs-env && build-docs-env/bin/pip install -r docs/requirements.txt
+build-docs-env/bin/sphinx-build -W --keep-going docs build-site
+open build-site/index.html
+```
+
+GitHub builds it on every push and publishes it from `main`. `docs/check.py` fails when an option, a brackets-file key or a flag is not documented.
 
 ## Licence
 

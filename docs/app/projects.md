@@ -1,0 +1,57 @@
+# Windows, projects and files
+
+## Several stacks at once
+
+Each window holds one stack: the brackets of one view and their result. A window can also be a tab of another.
+
+```{figure} ../img/tabs-fusing.webp
+:alt: Three tabs, one fusing and two waiting
+
+Three views as tabs. One is being fused and the others wait for their turn.
+```
+
+- **File › New Window** (⌘N) and **New Tab** (⌘T) open an empty one.
+- **Drop several folders on the app's icon in the Dock**: each opens as a tab of its own.
+- **Open as … Tabs** in the Fuse panel divides one folder that holds several views.
+- Drag a tab out of the row to give it its own window.
+
+**Fuse › Fuse All Windows** (⌥⌘R) starts every stack that is not fused yet. They take turns. One fuse uses the whole processor and about 2 GB of memory, and every open image takes about 1 GB, so close what you have finished.
+
+## The project file
+
+A project keeps everything about one stack in `….project.json`, beside the result:
+
+- the brackets with their photos, filters and masks
+- the settings
+- the marks on the colour chart
+- the name of the finished image and the full report about it
+
+Each fuse saves it. *Save* (⌘S) saves it without fusing. Photos and masks are named in it, not copied, so keep them where they are, or move the whole folder.
+
+**File › Open Project…** brings everything back with the finished image, and the line above the Fuse button says whether anything changed since that image was made:
+
+![The project's image is up to date](../img/p-uptodate.webp){.panel}
+
+The project is also a [brackets file](../cli/groups.md): `rawfuse --groups NAME.project.json` reads the brackets and masks from it. It does not read the settings, so give those as options. The app shows them under *The same on the command line*.
+
+Projects of earlier versions, called `….groups.json`, open too and are saved under the new name.
+
+## What is saved, and when
+
+| File | Made by |
+|---|---|
+| `NAME.exr` | *Fuse & Save* |
+| `NAME.project.json` | *Fuse & Save*, or *Save* |
+| `NAME-BRACKET-valid-mask.png` and similar | *Use in Fuse* in the Masks panel |
+
+Your raw photos are never changed.
+
+## Closing
+
+When closing a window would lose something, the app asks first. It names what is at stake: a running fuse, changes to a mask or changes to the project.
+
+```{figure} ../img/close-dialog.webp
+:alt: The question before closing a window with unsaved changes
+```
+
+*Save and Close* saves the masks and the project. *Close Without Saving* drops the changes.

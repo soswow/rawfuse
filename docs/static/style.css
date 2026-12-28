@@ -1,0 +1,10 @@
+/* Pictures of the app and of results */
+article img { border-radius: 6px; }
+figure { margin: 1.5rem 0; }
+figcaption { font-size: 0.875rem; color: var(--color-foreground-secondary); }
+figcaption p { margin: 0.4rem 0 0; }
+/* A crop of the app's side panel beside or above its explanation */
+img.panel { max-width: min(100%, 420px); }
+
+/* Log lines wrap; tables in monospace keep their columns. */
+.wrap pre { white-space: pre-wrap; }

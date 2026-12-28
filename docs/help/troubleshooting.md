@@ -1,0 +1,104 @@
+# Troubleshooting
+
+## The app
+
+**How do I get back from a bracket to the result?**
+: Press *View* in the line above the Fuse button, beside the name of the finished image.
+
+**I clicked single photos. Did that change the fuse?**
+: No. Clicking a photo or *View* only changes what you look at. The fuse uses every photo in the list.
+
+**The Fuse button is grey.**
+: The line below it says what is missing, such as *“nd” has no photos* or *Two brackets have the same name*.
+
+**The image is almost black, or all white.**
+: That is the display exposure. Press *Auto* below the image.
+
+**The blocker is still in the picture, and everything else is wrong.**
+: The mask is the wrong way round. *Usable area* must be orange where the bracket is *good*. Open the mask and press *Invert*, then *Save*.
+
+**There is a dark or bright ring around the masked area.**
+: The soft edge of the mask touches the thing you want to hide. Even the weakest orange counts as usable. Paint wider, or use less feather. If the ring is bright, check that *Even out glare* is on.
+
+**I cannot choose “Area to replace” or “Area for measuring the filter”.**
+: The first bracket has only *Usable area*, because nothing is above it. The two masks for filters need *Dark filter (ND)* turned on.
+
+**What does it save, and when?**
+: Each fuse saves the image and the project. *Save* (⌘S) saves the project and the mask you are painting without fusing. See [Windows, projects and files](../app/projects.md).
+
+**The colour check needs Homebrew's Python.**
+: Install it with `brew install python numpy openimageio`.
+
+**Explain This Pixel says that repeating the fuse gave another value.**
+: The photos, a mask or the program changed since the image was made. Fuse again.
+
+**The app does not start on another Mac.**
+: It uses the libraries of the Mac that built it. [Build it](../start/install.md) there.
+
+## The image
+
+**The sun or a lamp is a flat patch.**
+: It is clipped even in the shortest photo. Shoot shorter, or add a bracket [through a dark filter](../guides/sun-nd.md).
+
+**The sun is still clipped through the filter.**
+: The filter is too weak for that shutter time. [The table of filters](../guides/shooting.md#which-filter) shows what is needed.
+
+**Colours look pale or wrong in another program.**
+: The program takes the file for sRGB. Set its colour space to ACES2065-1 (AP0), linear.
+
+**The image is darker than the same photo from rawtoaces.**
+: rawtoaces multiplies by 6 by default. The values of rawfuse are 2.6 stops lower. Only the scale differs.
+
+**Edges are doubled or have coloured rims.**
+: If all edges do, the camera moved: try [Hand-held](../guides/hand-held.md). If only leaves or people do, lower [`--deghost-ev`](#opt-deghost-ev).
+
+**A smooth sky shows faint steps.**
+: Look for `exposure steps measured` in the log. If some steps were not measured, their exposures come from the camera's labels, which are rounded. Shoot in steps of one stop so that neighbouring photos share more.
+
+**The preview in the Finder is black.**
+: The Finder of some macOS versions shows 32-bit EXR files black. The file is fine. rawfuse writes 16-bit files whenever the values fit, and those have a preview.
+
+**The file is very large.**
+: *Save noise too* (`--variance`) can make it several times larger, and values above 65,504 need 32-bit floats. Turn the first off if you do not need it.
+
+## Errors
+
+The program stops without writing anything, and the last line says why. The app shows it above the Fuse button.
+
+**`insufficient overlap with the calibration reference`**
+: The filter's strength could not be measured, because too few spots were recorded well both with and without the filter. The message goes on with how far the exposures are apart. Compare with the bracket that sees the sun, check the masks, or [type the strength](../guides/sun-nd.md#typed-strength).
+
+**`scene drift of … EV exceeds 0.20 EV in the unfiltered area`**
+: The light changed between the brackets, for example because a cloud came. Shoot again, or go on with [`--allow-scene-drift`](#opt-allow-scene-drift) if you accept the difference.
+
+**`output already exists`**
+: Choose another name or add `--force`. The app asks instead.
+
+**`expected a 2 × 2 Bayer mosaic`**
+: The camera has another kind of sensor, such as X-Trans or Foveon, or the file holds a picture that was already developed. Some cameras write such files in their reduced raw sizes; choose full-size raw.
+
+**Frames of different size, pattern or camera**
+: All photos of one fuse must come from the same camera and format.
+
+**`unknown key`**
+: A typing mistake in the brackets file. [Its keys](../cli/groups.md) are few.
+
+**`calibration_reference must name an unattenuated group`**
+: The bracket to compare with must exist and must not have a filter itself.
+
+## Warnings
+
+The image was written, but something deserves a look.
+
+| Warning | What it means |
+|---|---|
+| `no f-number; assuming the reference aperture` | A manual lens. Harmless if the aperture did not change. For cd/m² add [`--f-number`](#opt-f-number) |
+| `… exposure steps could not be measured; using EXIF ratios for them` | Some neighbouring photos share too few good readings. They rely on the camera's labels |
+| `most sites of … and … disagree about their exposure ratio` | Something large moved or flickered between these two photos. The camera's labels are used for them |
+| `… calibration blocks differ from the group's ev by more than 0.25 EV` | Some areas do not agree on the filter's strength. A few are normal with clouds. If most do, [mark the filter's area](../guides/sun-blocked.md#the-filters-area) |
+| `measured attenuation differs from the supplied ev by more than 0.2 EV` | The strength you typed does not fit the photos |
+| `using a generic profile` | The noise could not be measured, as with a single photo. The merge still works, with a guess for the noise |
+| `shifted by more than 0.5 px` | The camera moved. Consider [`--align apply`](#opt-align) |
+| `BaselineExposure is recorded without applying it` | A brightness hint in the DNG that rawfuse ignores on purpose. Harmless |
+| `AsShotNeutral varies across the first group's frames` | The camera changed its white balance during the bracket. The median is used; set one yourself for images that must match |
+| `luminance uses the nominal constant 1.2` | cd/m² may be half a stop or more off until you [measure the constant](../guides/luminance.md) |
