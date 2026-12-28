@@ -57,7 +57,7 @@ struct Report: Decodable {
 
     let rawfuseVersion: String
     let command: [String]?
-    let workingDirectory: String?
+    private(set) var workingDirectory: String?  // Where relative paths start
     let pixelType: String?  // Of the colour: half or float
     let inputs: [Input]
     let groups: [Group]
@@ -84,6 +84,7 @@ struct Report: Decodable {
             let place = file.hasPrefix("/") ? URL(filePath: file) : url.deletingLastPathComponent().appending(path: file)
             guard place.standardizedFileURL.path == image.standardizedFileURL.path, let project = try? Self.decoder.decode(Reported.self, from: data) else { return nil }
             self = project.result
+            workingDirectory = workingDirectory.map { ProjectPath.url($0, in: url.deletingLastPathComponent()).path }  // A project names it from its own folder
         } else if let report = try? Self.decode(data) { self = report } else { return nil }
     }
 

@@ -64,21 +64,66 @@ enum MatrixChoice: String, CaseIterable, Codable { case auto, spectral, metadata
 enum Brightness: String, CaseIterable, Codable { case geomean, luminance, none }
 enum Demosaic: String, CaseIterable, Codable { case bilinear, mhc, splat }
 
+/// The paths in a project start at its folder, so that the folder can be moved or renamed.
+/// Those of files outside it stay absolute.
+enum ProjectPath {
+    static func relative(_ path: String, to folder: URL) -> String {
+        guard path.hasPrefix("/") else { return path }
+        let url = URL(filePath: path).standardized
+        // The same place can have two names, such as one through a symbolic link.
+        return below(url, folder.standardized) ??
+            below(url.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: url.lastPathComponent), folder.resolvingSymlinksInPath()) ?? path
+    }
+    private static func below(_ url: URL, _ folder: URL) -> String? {
+        let path = url.path, base = folder.path
+        return path == base ? "." : path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : nil
+    }
+
+    static func url(_ path: String, in folder: URL) -> URL { path.hasPrefix("/") ? URL(filePath: path) : folder.appending(path: path).standardized }
+
+    /// As a word of a command, which must not look like an option.
+    static func word(_ word: String, in folder: URL) -> String {
+        let path = relative(word, to: folder)
+        return path != word && path.hasPrefix("-") ? "./" + path : path
+    }
+
+    /// A report whose paths start at the working directory it names. `project` is the folder
+    /// of the project it was in.
+    static func report(_ report: [String: Any], in project: URL? = nil) -> [String: Any] {
+        guard var place = report["working_directory"] as? String else { return report }
+        if !place.hasPrefix("/"), let project { place = url(place, in: project).path }
+        let folder = URL(filePath: place, directoryHint: .isDirectory)
+        func plain(_ value: Any) -> Any {
+            switch value {
+            case let text as String: relative(text, to: folder)
+            case let list as [Any]: list.map(plain)
+            case let object as [String: Any]: object.mapValues(plain)
+            default: value
+            }
+        }
+        var result = report.mapValues(plain)
+        result["command"] = (report["command"] as? [String])?.map { word($0, in: folder) }
+        result["working_directory"] = place
+        return result
+    }
+}
+
 /// An image that was fused, the digest of what it was made from and rawfuse's report about it.
 struct FusedResult: Equatable {
     let url: URL, digest: String
-    var report: Data?
+    var report: Data?  // Its paths start at its working directory
 
     /// As a project file has it: the report, the image and what it was made from.
     func record(in file: URL) -> [String: Any] {
         var record = report.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let isBeside = url.deletingLastPathComponent().standardizedFileURL == file.deletingLastPathComponent().standardizedFileURL
-        (record["file"], record["made_from"]) = (isBeside ? url.lastPathComponent : url.path, digest)
+        let folder = file.deletingLastPathComponent()
+        (record["file"], record["made_from"]) = (ProjectPath.relative(url.path, to: folder), digest)
         // The brackets are in this file, whatever it was called when they were fused.
         if var command = record["command"] as? [String], let i = command.firstIndex(of: "--groups"), i + 1 < command.count {
-            command[i + 1] = file.path
+            command[i + 1] = (record["working_directory"] as? String).map { ProjectPath.word(file.path, in: URL(filePath: $0, directoryHint: .isDirectory)) } ?? file.path
             record["command"] = command
         }
+        if let place = record["working_directory"] as? String { record["working_directory"] = ProjectPath.relative(place, to: folder) }
         return record
     }
 
@@ -89,7 +134,7 @@ struct FusedResult: Equatable {
             command.removeSubrange(i...i + 1)
             report["command"] = command
         }
-        return try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
+        return try? JSONSerialization.data(withJSONObject: ProjectPath.report(report), options: .sortedKeys)
     }
 }
 
@@ -99,13 +144,14 @@ struct FuseSetup: Equatable {
     var brackets = [Bracket(name: "main")] {
         didSet {
             guard brackets.map(\.photos) != oldValue.map(\.photos) else { return }
-            if photoCount == 0 && isKnown { (file, saved, result, outputChosen) = (nil, nil, nil, false) }  // The next photos are another project
+            if photoCount == 0 && isKnown { (file, saved, canMove, result, outputChosen) = (nil, nil, true, nil, false) }  // The next photos are another project
             nameResult()
         }
     }
     var chart: ChartMemory.Mark?  // The colour chart marked in these photos
     var file: URL?                // The project file, once opened or saved
-    private var saved: Data?      // What the project file holds, apart from the result
+    private var saved: Data?      // What the project file holds, apart from the result and with absolute paths
+    private(set) var canMove = true  // Unlike a file of earlier versions, with absolute paths to its own folder
     var result: FusedResult?      // The last image made of this project
     var output: URL?
     var outputChosen = false      // By the user, so adding photos no longer moves it
@@ -381,10 +427,10 @@ struct FuseSetup: Equatable {
     private var hasSettings: Bool { options != FuseSetup().options }
 
     /// The project: the brackets, the chart in them and the settings.
-    private var root: [String: Any] {
-        var root: [String: Any] = ["groups": groups]
+    private func root(in folder: URL? = nil) -> [String: Any] {
+        var root: [String: Any] = ["groups": groups(in: folder)]
         root["settings"] = (try? JSONEncoder().encode(settings)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-        root["chart"] = ownChart?.json
+        root["chart"] = ownChart?.json(in: folder)
         return root
     }
     /// The long report comes last.
@@ -400,13 +446,13 @@ struct FuseSetup: Equatable {
     var manifest: Data? { output.flatMap { project(for: manifestURL(for: $0)) } }
 
     private func project(for file: URL) -> Data? {
-        var root = root
+        var root = root(in: file.deletingLastPathComponent())
         root["result"] = result?.record(in: file)
         return Self.text(root)
     }
 
     /// Saving would keep something. A marked chart alone is remembered without a project.
-    var isEdited: Bool { saved.map { $0 != Self.text(root) } ?? (photoCount > 0 && (needsManifest || hasSettings)) }
+    var isEdited: Bool { saved.map { $0 != Self.text(root()) } ?? (photoCount > 0 && (needsManifest || hasSettings)) }
 
     /// Opened or saved before, if perhaps under the name of earlier versions.
     var isKnown: Bool { saved != nil }
@@ -417,13 +463,13 @@ struct FuseSetup: Equatable {
     mutating func save(to url: URL) throws {
         guard let data = project(for: url) else { throw Failure("The project cannot be written.") }
         try data.write(to: url, options: .atomic)
-        file = url
+        (file, canMove) = (url, true)
         outputChosen = true  // The result now belongs to this project
         settle()
     }
 
     /// Takes the project as it is now for saved.
-    mutating func settle() { saved = Self.text(root) }
+    mutating func settle() { saved = Self.text(root()) }
 
     /// Notes a finished fuse, also in the project file it was made from.
     mutating func finish(_ new: FusedResult) throws {
@@ -436,7 +482,7 @@ struct FuseSetup: Equatable {
 
     /// The result was made from these photos, masks and settings.
     var isResultCurrent: Bool {
-        guard let result, result.digest == digest else { return false }
+        guard let result, [digest(for: result.url), digest()].contains(result.digest) else { return false }
         func date(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
         guard let made = date(result.url) else { return false }
         return brackets.allSatisfy { bracket in roles(for: bracket).allSatisfy { bracket.masks[$0].flatMap(date).map { $0 <= made } ?? true } }
@@ -446,24 +492,27 @@ struct FuseSetup: Equatable {
     private func unnamedResult(_ url: URL) -> FusedResult? {
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let report = FusedResult.report(at: Self.oldReport(of: url)), command = report.flatMap { try? Report.decode($0) }?.command
+        let folder = report.flatMap { try? Report.decode($0) }?.workingDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) }
         func plain(_ command: [String]) -> [String] {
-            var command = command.filter { $0 != "--force" }
+            var command = command.filter { $0 != "--force" }.map { word in folder.map { ProjectPath.word(word, in: $0) } ?? word }
             if let i = command.firstIndex(of: "--groups"), i + 1 < command.count { command.remove(at: i + 1) }  // Its name has changed
             return command
         }
         let wanted = plain(arguments(output: url, force: false))
         let isSame = command.map(plain).map { $0 == wanted || $0.map { $0 == "--aux" ? "--flags" : $0 } == wanted } ?? false  // Saving the noise too made no other image
-        return FusedResult(url: url, digest: isSame ? digest : "", report: report)
+        return FusedResult(url: url, digest: isSame ? digest(for: url) : "", report: report)
     }
-    private var groups: [[String: Any]] {
-        brackets.enumerated().map { index, bracket in
-            var group: [String: Any] = ["name": bracket.name, "frames": bracket.photos.map(\.path)]
+    /// The brackets, with paths that start at `folder` or else are absolute.
+    private func groups(in folder: URL?) -> [[String: Any]] {
+        func path(_ url: URL) -> String { folder.map { ProjectPath.relative(url.path, to: $0) } ?? url.path }
+        return brackets.enumerated().map { index, bracket in
+            var group: [String: Any] = ["name": bracket.name, "frames": bracket.photos.map(path)]
             if index > 0 && bracket.filter == .measured { group["ev"] = "auto" }
             if index > 0 && bracket.filter == .known, let stops = Self.numbers(bracket.stops) { group["ev"] = stops.count == 1 ? stops[0] as Any : stops }
             let filtered = index > 0 && bracket.filter != .none
             if filtered, let reference = reference(of: bracket) { group["calibration_reference"] = reference.name }
             if index > 0 && !bracket.matchGlare { group["match"] = "none" }
-            for role in roles(for: bracket) { if let url = bracket.masks[role] { group[role.rawValue] = url.path } }
+            for role in roles(for: bracket) { if let url = bracket.masks[role] { group[role.rawValue] = path(url) } }
             return group
         }
     }
@@ -498,7 +547,7 @@ struct FuseSetup: Equatable {
         do { if let settings = try JSONDecoder().decode(Extras.self, from: data).settings { try fresh.apply(settings) } }
         catch { throw Failure("\(url.lastPathComponent) has settings that this version does not know.") }
         let folder = url.deletingLastPathComponent()
-        func file(_ path: String) -> URL { path.hasPrefix("/") ? URL(filePath: path) : folder.appending(path: path) }
+        func file(_ path: String) -> URL { ProjectPath.url(path, in: folder) }
         var new = manifest.groups.map { group in
             var bracket = Bracket(name: group.name, photos: group.frames.map(file))
             switch group.ev {
@@ -520,6 +569,10 @@ struct FuseSetup: Equatable {
         outputChosen = false
         brackets = new
         (chart, self.file, result) = (ChartMemory.mark(in: url), url, nil)
+        canMove = manifest.groups.allSatisfy { group in
+            (group.frames + [group.valid_mask, group.contribution_mask, group.calibration_mask, group.drift_mask].compactMap { $0 })
+                .allSatisfy { ProjectPath.relative($0, to: folder) == $0 }
+        }
         let name = url.lastPathComponent
         if let ending = Self.endings.first(where: name.hasSuffix) {
             (output, outputChosen) = (folder.appending(path: name.dropLast(ending.count) + ".exr"), true)
@@ -530,8 +583,9 @@ struct FuseSetup: Equatable {
             var report = root?["result"] as? [String: Any] ?? [:]
             (report["file"], report["made_from"]) = (nil, nil)
             // Earlier versions had the report in a file of its own.
-            let own = report.isEmpty ? FusedResult.report(at: Self.oldReport(of: image)) : try? JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
-            result = FusedResult(url: image, digest: made.made_from ?? "", report: own)
+            let own = report.isEmpty ? FusedResult.report(at: Self.oldReport(of: image)) : try? JSONSerialization.data(withJSONObject: ProjectPath.report(report, in: folder), options: .sortedKeys)
+            // The digest of earlier versions would not survive a move.
+            result = FusedResult(url: image, digest: made.made_from == digest() ? digest(for: image) : made.made_from ?? "", report: own)
         }
         else if outputChosen, let output { result = unnamedResult(output) }
         settle()
@@ -571,17 +625,20 @@ struct FuseSetup: Equatable {
     func arguments(output: URL, force: Bool) -> [String] {
         (needsManifest ? ["--groups", manifestURL(for: output).path] : []) + ["-o", output.path] + (force ? ["--force"] : []) + options + plainPhotos
     }
+    /// The photos in the command, when it needs no project.
     private var plainPhotos: [String] { needsManifest ? [] : brackets[0].photos.map(\.path) }
 
     /// Changes when the same photos would be fused in another way, whatever the result is called.
-    var recipe: [String] {
-        let brackets = needsManifest ? try? JSONSerialization.data(withJSONObject: groups, options: .sortedKeys) : nil
+    var recipe: [String] { recipe(in: nil) }
+    private func recipe(in folder: URL?) -> [String] {
+        let brackets = needsManifest ? try? JSONSerialization.data(withJSONObject: groups(in: folder), options: .sortedKeys) : nil
         // The words of the first version, so that its projects still fit their images.
-        return (needsManifest ? ["--groups", "/.groups.json"] : []) + ["-o", "/"] + options.map { $0 == "--flags" ? "--aux" : $0 } + plainPhotos + [brackets.map { String(decoding: $0, as: UTF8.self) } ?? ""]
+        return (needsManifest ? ["--groups", "/.groups.json"] : []) + ["-o", "/"] + options.map { $0 == "--flags" ? "--aux" : $0 } + plainPhotos.map { path in folder.map { ProjectPath.relative(path, to: $0) } ?? path } + [brackets.map { String(decoding: $0, as: UTF8.self) } ?? ""]
     }
 
-    /// Names the recipe in a project file.
-    var digest: String { SHA256.hash(data: Data(recipe.joined(separator: "\0").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
+    /// Names the recipe of an image in a project file. The paths start at the image's folder, so
+    /// that they can move together. Without the image: as earlier versions did, with absolute paths.
+    func digest(for image: URL? = nil) -> String { SHA256.hash(data: Data(recipe(in: image?.deletingLastPathComponent()).joined(separator: "\0").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() }
 
     var commandLine: String {
         guard photoCount > 0, let output else { return "" }

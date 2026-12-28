@@ -194,8 +194,8 @@ struct ColourSetup {
         if let finished { open(finished, then: nil) }
     }
 
-    /// Something changed, or these photos have no project yet.
-    var canSave: Bool { isEdited || fuse.photoCount > 0 && fuse.file == nil }
+    /// Something changed, these photos have no project yet, or it could not be moved yet.
+    var canSave: Bool { isEdited || fuse.photoCount > 0 && (fuse.file == nil || !fuse.canMove) }
 
     /// Saves the mask, if it has changes, and the project.
     @discardableResult func save() -> Bool {
@@ -359,7 +359,7 @@ struct ColourSetup {
             try? FileManager.default.removeItem(at: report)
             FuseSetup.reserved.insert(output.path)
             // The report goes into the project. The image names the file it is in.
-            start(["--report", report.path] + fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), report: report, recipe: fuse.recipe, digest: fuse.digest)
+            start(["--report", report.path] + fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), report: report, recipe: fuse.recipe, digest: fuse.digest(for: output))
         }
     }
 
