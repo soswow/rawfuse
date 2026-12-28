@@ -544,8 +544,8 @@ Sidecars loadSidecars(const Options& o, const RawFrame& frame) {
     result.darkModel = readDarkModel(o.darkModel, layout);
     result.badPixels = readBadPixels(o.badPixels, layout);
     for (const auto& group : o.groups) {
-        result.valid.push_back(readMask(group.validMask, frame));
-        result.contribution.push_back(readMask(group.contributionMask, frame));
+        result.valid.push_back(readMask(group.validMask, frame, &result.validStrength.emplace_back()));
+        result.contribution.push_back(readMask(group.contributionMask, frame, &result.contributionStrength.emplace_back()));
         result.calibration.push_back(readMask(group.calibrationMask, frame));
         result.drift.push_back(readMask(group.driftMask, frame));
     }

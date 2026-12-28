@@ -1,6 +1,6 @@
 import Foundation
 
-/// A mask being painted: one byte per pixel, 0 or 255. Coordinates are image pixels
+/// A mask being painted: one byte per pixel, 0 for not selected to 255 for fully. Coordinates are image pixels
 /// with pixel centres at .5.
 final class Mask {
     enum Tool: String, CaseIterable { case brush, lasso, ellipse, rectangle }
@@ -8,7 +8,7 @@ final class Mask {
 
     let width, height: Int
     private(set) var data: [UInt8]
-    private(set) var selected = 0
+    private(set) var selected = 0  // Pixels that are not 0
     var url: URL?
     var isSaved = true
     private(set) var isOwnFile = false  // Written from this mask, not only read into it
@@ -17,6 +17,7 @@ final class Mask {
     /// Told when an edit, undo or redo is complete.
     var finished: (() -> Void)?
     private var before: [UInt8]?
+    private var soft: [UInt8] = []  // How strongly the soft stroke being drawn covers each pixel
 
     init(width: Int, height: Int) {
         self.width = width
@@ -56,7 +57,7 @@ final class Mask {
         (isSaved, isOwnFile) = (true, true)
     }
 
-    private func count() { selected = data.withUnsafeBufferPointer { $0.reduce(0) { $0 + Int($1 & 1) } } }
+    private func count() { selected = data.withUnsafeBufferPointer { $0.reduce(0) { $0 + ($1 == 0 ? 0 : 1) } } }
 
     // MARK: Undo
 
@@ -73,7 +74,7 @@ final class Mask {
     /// Ends an edit and registers how to undo it.
     func end(_ name: String, _ undo: UndoManager?) {
         guard let old = before else { return }
-        before = nil
+        (before, soft) = (nil, [])
         let changed = (0..<height).filter { y in
             old.withUnsafeBytes { a in data.withUnsafeBytes { b in memcmp(a.baseAddress! + y * width, b.baseAddress! + y * width, width) != 0 } }
         }
@@ -113,6 +114,11 @@ final class Mask {
 
     /// Sets, in each row, the pixels whose centres lie between the given bounds.
     private func fill(_ y0: Double, _ y1: Double, _ value: UInt8, spans: (Double) -> [(Double, Double)]) {
+        paint(y0, y1, spans: spans) { _, _, _ in value }
+    }
+
+    /// The same with a value for each pixel, from its index and centre.
+    @inline(__always) private func paint(_ y0: Double, _ y1: Double, spans: (Double) -> [(Double, Double)], value: (Int, Double, Double) -> UInt8) {
         let top = Int(max(0, y0.rounded(.down))), bottom = Int(min(Double(height), y1.rounded(.up)))
         var region = Region(x0: width, y0: top, x1: 0, y1: bottom)
         data.withUnsafeMutableBufferPointer { data in
@@ -120,7 +126,7 @@ final class Mask {
                 for (left, right) in spans(Double(y) + 0.5) {
                     let from = Int(max(0, (left - 0.5).rounded(.up))), to = Int(min(Double(width) - 1, (right - 0.5).rounded(.down)))
                     guard from <= to else { continue }
-                    for x in from...to { data[y * width + x] = value }
+                    for x in from...to { data[y * width + x] = value(y * width + x, Double(x) + 0.5, Double(y) + 0.5) }
                     region.x0 = min(region.x0, from)
                     region.x1 = max(region.x1, to + 1)
                 }
@@ -129,10 +135,11 @@ final class Mask {
         if !region.isEmpty { changed?(region) }
     }
 
-    /// A round brush moved from `a` to `b`.
-    func stroke(from a: CGPoint, to b: CGPoint, size: Double, erase: Bool) {
+    /// A round brush moved from `a` to `b`. Its feather is the outer share of its radius, 0 to 1,
+    /// over which it fades. One stroke is even however often it crosses itself; the next adds to it.
+    func stroke(from a: CGPoint, to b: CGPoint, size: Double, feather: Double = 0, erase: Bool) {
         let r = max(0.5, size / 2), dx = b.x - a.x, dy = b.y - a.y, length = hypot(dx, dy)
-        fill(min(a.y, b.y) - r, max(a.y, b.y) + r, erase ? 0 : 255) { y in
+        func spans(_ y: Double) -> [(Double, Double)] {
             // The row's part of both end circles and of the band between them. The shape
             // is convex, so the outermost points bound it.
             var left = Double.infinity, right = -Double.infinity
@@ -148,29 +155,108 @@ final class Mask {
             }
             return left <= right ? [(left, right)] : []
         }
+        let top = min(a.y, b.y) - r, bottom = max(a.y, b.y) + r
+        guard feather > 0 else { return fill(top, bottom, erase ? 0 : 255, spans: spans) }
+        let old = before ?? data, fade = r * min(1, feather)
+        if soft.isEmpty { soft = [UInt8](repeating: 0, count: data.count) }
+        soft.withUnsafeMutableBufferPointer { soft in old.withUnsafeBufferPointer { old in
+            paint(top, bottom, spans: spans) { i, x, y in
+                let along = length > 0 ? min(1, max(0, ((x - a.x) * dx + (y - a.y) * dy) / (length * length))) : 0
+                let t = min(1, max(0, (r - hypot(x - a.x - along * dx, y - a.y - along * dy)) / fade))
+                soft[i] = max(soft[i], UInt8((255 * t * t * (3 - 2 * t)).rounded()))
+                let cover = Int(soft[i]), was = Int(old[i])
+                return UInt8(((erase ? 0 : 255) * cover + was * (255 - cover) + 127) / 255)
+            }
+        } }
     }
 
-    /// A closed shape through the dragged points; two points span a rectangle or ellipse.
-    func shape(_ tool: Tool, _ points: [CGPoint], erase: Bool) {
+    /// A closed shape through the dragged points; two points span a rectangle or ellipse. It
+    /// fades over `feather` pixels inside its outline.
+    func shape(_ tool: Tool, _ points: [CGPoint], feather: Double = 0, erase: Bool) {
         guard let a = points.first, let b = points.last, points.count > 1 else { return }
-        let value: UInt8 = erase ? 0 : 255
+        func fill(_ y0: Double, _ y1: Double, spans: (Double) -> [(Double, Double)]) {
+            if feather > 0 { fillSoftly(y0, y1, feather, erase: erase, spans: spans) }
+            else { self.fill(y0, y1, erase ? 0 : 255, spans: spans) }
+        }
         let x0 = min(a.x, b.x), x1 = max(a.x, b.x), y0 = min(a.y, b.y), y1 = max(a.y, b.y)
         switch tool {
         case .rectangle:
-            fill(y0, y1, value) { $0 >= y0 && $0 <= y1 ? [(x0, x1)] : [] }
+            fill(y0, y1) { $0 >= y0 && $0 <= y1 ? [(x0, x1)] : [] }
         case .ellipse:
             let cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = max((y1 - y0) / 2, 1e-9)
-            fill(y0, y1, value) { y in
+            fill(y0, y1) { y in
                 let inside = 1 - (y - cy) * (y - cy) / (ry * ry)
                 return inside >= 0 ? [(cx - rx * inside.squareRoot(), cx + rx * inside.squareRoot())] : []
             }
         case .lasso, .brush:  // Even-odd rule
             let rows = points.map { Double($0.y) }
-            fill(rows.min()!, rows.max()!, value) { y -> [(Double, Double)] in
+            fill(rows.min()!, rows.max()!) { y -> [(Double, Double)] in
                 let cuts: [Double] = Self.crossings(points, y).sorted()
                 return stride(from: 0, to: cuts.count - 1, by: 2).map { (i: Int) -> (Double, Double) in (cuts[i], cuts[i + 1]) }
             }
         }
+    }
+
+    /// As `fill`, but weaker towards the edge of the area. The image's border is no edge. An
+    /// area too narrow for the whole fade still reaches full strength in its middle.
+    private func fillSoftly(_ y0: Double, _ y1: Double, _ feather: Double, erase: Bool, spans: (Double) -> [(Double, Double)]) {
+        let top = Int(max(0, y0.rounded(.down))), bottom = Int(min(Double(height), y1.rounded(.up)))
+        guard top < bottom else { return }
+        var runs: [(y: Int, from: Int, to: Int)] = []
+        for y in top..<bottom {
+            for (left, right) in spans(Double(y) + 0.5) {
+                let from = Int(max(0, (left - 0.5).rounded(.up))), to = Int(min(Double(width) - 1, (right - 0.5).rounded(.down)))
+                if from <= to { runs.append((y, from, to)) }
+            }
+        }
+        guard !runs.isEmpty else { return }
+        // With a pixel around it, where the image has one: that is what lies outside.
+        let region = Region(x0: max(0, runs.map(\.from).min()! - 1), y0: max(0, runs[0].y - 1),
+                            x1: min(width, runs.map(\.to).max()! + 2), y1: min(height, runs.last!.y + 2))
+        let columns = region.x1 - region.x0, rows = region.y1 - region.y0, reach = Int32(feather.rounded(.up)) + 1
+        // Exact distances to the nearest pixel outside, from those along the columns.
+        var column = [Int32](repeating: 0, count: columns * rows)
+        for run in runs { for x in run.from...run.to { column[(run.y - region.y0) * columns + x - region.x0] = reach } }
+        column.withUnsafeMutableBufferPointer { column in
+            for i in stride(from: columns, to: columns * rows, by: 1) { column[i] = min(column[i], column[i - columns] + 1) }
+            for i in stride(from: columns * (rows - 1) - 1, through: 0, by: -1) { column[i] = min(column[i], column[i + columns] + 1) }
+        }
+        var distance = [Float](repeating: 0, count: columns * rows)
+        column.withUnsafeBufferPointer { column in distance.withUnsafeMutableBufferPointer { distance in
+            nonisolated(unsafe) let (column, distance) = (column, distance)
+            DispatchQueue.concurrentPerform(iterations: rows) { y in
+                let row = y * columns
+                // The lower envelope of the parabolas (x - k)² + column[k]².
+                func height(_ k: Int) -> Double { let c = Double(column[row + k]); return c * c + Double(k * k) }
+                var centre = [0], from = [0.0]
+                for k in stride(from: 1, to: columns, by: 1) {
+                    func meets() -> Double { (height(k) - height(centre[centre.count - 1])) / Double(2 * (k - centre[centre.count - 1])) }
+                    var start = meets()
+                    while centre.count > 1 && start <= from[from.count - 1] {
+                        centre.removeLast()
+                        from.removeLast()
+                        start = meets()
+                    }
+                    centre.append(k)
+                    from.append(start)
+                }
+                var k = 0
+                for x in 0..<columns where column[row + x] > 0 {
+                    while k + 1 < centre.count && from[k + 1] < Double(x) { k += 1 }
+                    // The edge runs half a pixel before the first one outside.
+                    distance[row + x] = Float(hypot(Double(x - centre[k]), Double(column[row + centre[k]])) - 0.5)
+                }
+            }
+        } }
+        let fade = min(Float(feather), distance.max()!)
+        data.withUnsafeMutableBufferPointer { data in
+            for run in runs { for x in run.from...run.to {
+                let t = min(1, distance[(run.y - region.y0) * columns + x - region.x0] / fade), i = run.y * width + x
+                let cover = Int((255 * t * t * (3 - 2 * t)).rounded())
+                data[i] = UInt8(((erase ? 0 : 255) * cover + Int(data[i]) * (255 - cover) + 127) / 255)
+            } }
+        }
+        changed?(region)
     }
 
     private static func crossings(_ points: [CGPoint], _ y: Double) -> [Double] {

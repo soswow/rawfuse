@@ -88,7 +88,7 @@ private struct ViewBar: View {
         HStack(spacing: 12) {
             if let image = model.image {
                 Button("Auto") { model.view.exposure = image.suggestedExposure }.help("Place the scene’s median at middle grey (⌘\\)")
-                Slider(value: $model.view.exposure, in: min(-12, image.suggestedExposure - 4)...max(12, image.suggestedExposure + 4)) { Text("Exposure") }
+                Slider(value: $model.view.exposure, in: image.exposures) { Text("Exposure") }
                     .labelsHidden().frame(minWidth: 90, maxWidth: 150)
                 Text(String(format: "%+.1f EV", model.view.exposure)).monospacedDigit().frame(width: 62, alignment: .trailing)
                 Picker("Channel", selection: $model.view.channel) {

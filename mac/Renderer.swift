@@ -180,7 +180,8 @@ final class Renderer {
             const uint f = flags.read(min(uint2(p / size * float2(flags.get_width(l), flags.get_height(l))), limit), l).r & u.flagMask;
             if (f) c = mix(c, linear(flagColours[ctz(f)].rgb), 0.85);
         }
-        if (mask.get_width() == image.get_width() && mask.read(uint2(p)).r) c = mix(min(c, 1.0), linear(float3(1, 0.6, 0)), 0.6);
+        if (mask.get_width() == image.get_width())
+            if (const float strength = mask.read(uint2(p)).r / 255.0; strength > 0) c = mix(min(c, 1.0), linear(float3(1, 0.6, 0)), 0.6 * strength);
         return float4(c, 1);
     }
 

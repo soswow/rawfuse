@@ -34,6 +34,7 @@ struct InputGroup {
     std::optional<RGB> ev;
     bool autoEV = false;
     bool matchOffset = true;  // "match": "offset" (default) or "none"
+    double feather = 0;       // Pixels over which the group fades in from the edge of its masks
 };
 
 struct Options {
@@ -243,6 +244,7 @@ struct Sidecars {
     DarkModel darkModel;
     std::vector<BadPixel> badPixels;
     std::vector<Mask> valid, contribution, calibration, drift;  // Per input group
+    std::vector<std::vector<float>> validStrength, contributionStrength;  // Of masks with grey; otherwise empty
 };
 Sidecars loadSidecars(const Options&, const RawFrame&);
 
@@ -372,7 +374,7 @@ struct GroupTrace {
     std::vector<FrameTrace> frames;
     Site merged;
     double gain = 1, offset = 0;
-    bool used = false;
+    double share = 0;  // Of the composite; between 0 and 1 where feathered groups blend
 };
 struct PixelTrace {
     Point at{};
@@ -484,11 +486,14 @@ struct GroupMerge {
     MergeResult mosaic;
     std::vector<uint32_t> sources;
     std::vector<GroupResult> groups;
+    size_t blendedSites = 0;  // Shared by several groups through feathering
 };
 std::vector<InputGroup> readGroups(const fs::path&);
 GroupMerge mergeGroups(const FrameGroups&, const Sidecars&, const Options&, Warnings&,
                        std::vector<PixelTrace>& traces);
-Mask readMask(const fs::path&, const RawFrame&);
+// Every value but 0 selects. `strength` receives how much, 0 to 1, if the mask has more than
+// one such value; with a single one it is a plain selection, whatever the value.
+Mask readMask(const fs::path&, const RawFrame&, std::vector<float>* strength = nullptr);
 void releaseMosaics(std::vector<RawFrame>&);
 
 struct FlatField {

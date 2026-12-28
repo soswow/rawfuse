@@ -55,6 +55,53 @@ int quality(const Site& site) {
     return 3;
 }
 
+// A group's weight at each pixel: 0 just outside the mask, rising smoothly to 1 over
+// `feather` pixels inside it. The image's border is no edge. Empty: 1 everywhere.
+std::vector<float> fade(const Mask& mask, const Layout& layout, double feather, unsigned threads) {
+    if (mask.empty() || feather <= 0) return {};
+    // Exact distances to the nearest excluded pixel, from those along the columns. They
+    // only matter up to where the weight reaches 1.
+    const double full = feather + 1;
+    const int far = int(std::ceil(full));
+    const size_t width = size_t(layout.width);
+    std::vector<int> down(layout.size());
+    for (size_t i = 0; i < down.size(); ++i)
+        down[i] = !mask[i] ? 0 : i < width ? far : std::min(far, down[i - width] + 1);
+    for (size_t i = down.size() - width; i-- > 0;) down[i] = std::min(down[i], down[i + width] + 1);
+    std::vector<float> weight(layout.size());
+    parallelRows(layout.height, threads, [&](int y) {
+        const int* column = &down[layout.index(y, 0)];
+        // The lower envelope of the parabolas (x - k)² + column[k]².
+        auto height = [&](int k) { return double(column[k]) * column[k] + double(k) * k; };
+        std::vector<int> centre(width);
+        std::vector<double> from(width);
+        size_t last = 0;
+        for (int k = 1; k < layout.width; ++k) {
+            auto meets = [&] { return (height(k) - height(centre[last])) / (2.0 * (k - centre[last])); };
+            double start = meets();
+            while (last > 0 && start <= from[last]) {
+                --last;
+                start = meets();
+            }
+            centre[++last] = k;
+            from[last] = start;
+        }
+        for (size_t x = 0, k = 0; x < width; ++x) {
+            while (k < last && from[k + 1] < double(x)) ++k;
+            const double t = std::min(1.0, std::hypot(double(x) - centre[k], column[centre[k]]) / full);
+            weight[layout.index(y, int(x))] = float(t * t * (3 - 2 * t));
+        }
+    });
+    return weight;
+}
+
+// The product of two weights, either of which may be empty for 1 everywhere.
+std::vector<float> times(std::vector<float> a, const std::vector<float>& b) {
+    if (a.empty()) return b;
+    for (size_t i = 0; i < b.size(); ++i) a[i] *= b[i];
+    return a;
+}
+
 // Offset matching works on cells of matchCell² sites, per colour.
 constexpr int matchCell = 32;
 constexpr size_t matchMinimum = 16;
@@ -277,7 +324,7 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
         for (const auto& entry : entries) {
             validateKeys(entry, {"name", "frames", "valid_mask", "contribution_mask",
                                  "calibration_mask", "drift_mask", "calibration_reference", "ev",
-                                 "match"});
+                                 "match", "feather"});
             InputGroup group;
             group.name = entry.at("name").get<std::string>();
             if (group.name.empty() || indices.count(group.name))
@@ -309,6 +356,13 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
                 if (match != "offset" && match != "none")
                     throw std::runtime_error(group.name + ": match must be offset or none");
                 group.matchOffset = match == "offset";
+            }
+            if (entry.contains("feather")) {
+                group.feather = entry.at("feather").get<double>();
+                if (!(group.feather >= 0 && group.feather <= 10000))
+                    throw std::runtime_error(group.name + ": feather must be between 0 and 10000 pixels");
+                if (group.feather > 0 && group.validMask.empty() && group.contributionMask.empty())
+                    throw std::runtime_error(group.name + ": feather needs a valid_mask or a contribution_mask");
             }
             if (group.ev)
                 for (const double ev : *group.ev)
@@ -363,6 +417,15 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
     result.sources.resize(layout.size() * channels);
     result.mosaic.sites.resize(layout.size() * channels, {0, 0, uint16_t(missing | uncovered), 0});
     Mask shadows(layout.size() * channels);
+    // How much of a site the groups so far cover. Later groups blend in for the rest.
+    // Empty without feathering or grey masks, when every group covers its sites fully.
+    std::vector<float> coverage;
+    bool blends = false;
+    for (size_t g = 0; g < frames.size(); ++g)
+        blends |= o.groups[g].feather > 0 || !sidecars.validStrength[g].empty() || !sidecars.contributionStrength[g].empty();
+    if (blends)
+        coverage.resize(layout.size() * channels);
+    auto coveredAt = [&](size_t j) { return coverage.empty() ? 1.0f : coverage[j]; };
     Options automaticReference = o;
     automaticReference.reference = 0;
     for (size_t g = 0; g < frames.size(); ++g) {
@@ -409,6 +472,10 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             trace.groups.push_back(std::move(t));
         }
         auto replacesAt = [&](size_t i) { return !g || (!contributionMask.empty() && contributionMask[i]); };
+        const auto validWeight = times(fade(selection, layout, group.feather, o.threads), sidecars.validStrength[g]);
+        const auto replaceWeight = g ? times(fade(contributionMask, layout, group.feather, o.threads), sidecars.contributionStrength[g])
+                                     : std::vector<float>();
+        auto weightAt = [&](size_t i) { return validWeight.empty() ? 1.0f : validWeight[i]; };
 
         // An additive offset between this group and the composite so far (the open
         // bracket's glare veil against a blocked bracket, for example), measured
@@ -442,8 +509,9 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                             const int colour = colourOf(y, x, channel);
                             const double signal = site.signal * (attenuated ? gain[colour] : 1);
                             auto& s = samples[x / matchCell][colour];
-                            if (quality(site) > 1 && (replaces || quality(before) < 2)) s.inserted.push_back(float(signal));
-                            if (replaces || !precise(before) || !precise(site)) continue;
+                            const bool partly = coveredAt(j) < 1;  // Not measured either: the group shows there
+                            if (quality(site) > 1 && (replaces || partly || quality(before) < 2)) s.inserted.push_back(float(signal));
+                            if (replaces || partly || !precise(before) || !precise(site)) continue;
                             s.difference.push_back(float(signal - before.signal));
                             s.brightness.push_back(float((signal + before.signal) / 2));
                         }
@@ -572,6 +640,13 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
         // could be built, so the report shows what stayed uncorrected.
         const bool matching = groupResult.match.has_value();
         std::vector<RowMatch> rowMatch(matching ? layout.height : 0);
+        struct Taken { double share = 0, signal = 0; };
+        std::unordered_map<size_t, Taken> taken;  // By the traced sites; each worker writes only its own
+        auto tracedSite = [&](const PixelTrace& trace) {
+            return layout.index(trace.at.row, trace.at.col) * channels +
+                   (channels == 1 ? 0 : size_t(layout.colour(trace.at.row, trace.at.col)));
+        };
+        for (const auto& trace : traces) taken[tracedSite(trace)];
         parallelRows(layout.height, o.threads, [&](int y) {
             for (int x = 0; x < layout.width; ++x)
             for (size_t channel = 0; channel < channels; ++channel) {
@@ -581,7 +656,8 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                 auto site = contribution.sites[j];
                 const bool replaces = replacesAt(i);
                 const int rank = quality(site), held = quality(current);
-                if (rank < held || (rank == held && rank > 1 && !replaces)) continue;
+                const float weight = weightAt(i), covered = coveredAt(j);
+                if (rank < held || (rank == held && rank > 1 && !replaces && weight <= covered)) continue;
                 if (rank == 0) {
                     current = site;
                     continue;
@@ -605,9 +681,30 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                     }
                     site.flags |= inconsistent;
                 }
-                current = site;
-                result.sources[j] = uint32_t(g + 1);
-                shadows[j] = contribution.shadowSites[j];
+                // Between measurements of equal quality a feathered edge blends: the group
+                // takes the weight it replaces with, and what the earlier ones leave uncovered.
+                double share = 1;
+                if (rank == held && rank > 1) {
+                    const double over = !replaces ? 0 : replaceWeight.empty() ? weight : std::min(weight, replaceWeight[i]);
+                    const double kept = (1 - over) * covered;
+                    const double added = over + std::max(0.0, weight - over - kept);
+                    share = added / (added + kept);
+                    if (!coverage.empty()) coverage[j] = float(added + kept);
+                } else if (!coverage.empty()) coverage[j] = weight;
+                if (!taken.empty())
+                    if (const auto at = taken.find(j); at != taken.end()) at->second = {share, site.signal};
+                if (share < 1) {
+                    current.signal = float(share * site.signal + (1 - share) * current.signal);
+                    current.variance = float(share * share * site.variance + (1 - share) * (1 - share) * current.variance);
+                    current.flags |= site.flags;
+                    current.frames = std::max(current.frames, site.frames);
+                    result.sources[j] = mixedSource;
+                    shadows[j] |= contribution.shadowSites[j];
+                } else {
+                    current = site;
+                    result.sources[j] = uint32_t(g + 1);
+                    shadows[j] = contribution.shadowSites[j];
+                }
                 if (!matching) continue;
                 auto& row = rowMatch[y];
                 if (!field) {
@@ -621,15 +718,14 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             }
         });
         for (auto& trace : traces) {
-            const int colour = layout.colour(trace.at.row, trace.at.col);
-            const size_t j = layout.index(trace.at.row, trace.at.col) * channels + (channels == 1 ? 0 : size_t(colour));
+            const size_t j = tracedSite(trace);
             trace.composite = result.mosaic.sites[j];
             auto& t = trace.groups.back();
-            if (result.sources[j] != g + 1) continue;
-            for (auto& earlier : trace.groups) earlier.used = false;
-            t.used = true;
-            if (field)
-                t.offset = double(t.merged.signal) * t.gain - trace.composite.signal;
+            const auto [share, signal] = taken.at(j);
+            if (share == 0) continue;
+            for (auto& earlier : trace.groups) earlier.share *= 1 - share;
+            t.share = share;
+            if (field) t.offset = double(t.merged.signal) * t.gain - signal;
         }
         if (matching) {
             auto& match = *groupResult.match;
@@ -655,7 +751,8 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
     }
     for (size_t i = 0; i < result.sources.size(); ++i) {
         result.mosaic.shadow += shadows[i];
-        if (result.sources[i]) {
+        if (result.sources[i] == mixedSource) ++result.blendedSites;
+        else if (result.sources[i]) {
             auto& group = result.groups[result.sources[i] - 1];
             if (result.mosaic.sites[i].flags & lowerBound) ++group.boundSites;
             else ++group.measuredSites;

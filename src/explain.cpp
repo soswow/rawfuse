@@ -101,12 +101,14 @@ void printExplanation(std::ostream& out, const PixelTrace& t, const ExplainConte
     for (size_t g = 0; g < t.groups.size(); ++g) {
         const auto& group = t.groups[g];
         out << "   " << c.options.groups[g].name << ": ";
-        if (!group.used) out << "not used (an earlier group measured this site as well or better, or it is masked)\n";
+        if (group.share == 0) out << "not used (an earlier group measured this site as well or better, or it is masked)\n";
         else {
             out << num(group.merged.signal);
             if (group.gain != 1) out << " x " << num(group.gain) << " (filter, " << num(std::log2(group.gain), 4) << " EV)";
             if (group.offset != 0) out << " - " << num(group.offset) << " (offset matched to earlier groups)";
-            out << " = " << num(group.merged.signal * group.gain - group.offset) << '\n';
+            out << " = " << num(group.merged.signal * group.gain - group.offset);
+            if (group.share < 1) out << ", " << num(100 * group.share, 3) << "% of the blend at a soft edge";
+            out << '\n';
         }
     }
     out << "\n3. Flat field: " << num(t.composite.signal) << " x " << num(t.flatGain) << " = "
@@ -169,7 +171,7 @@ Json explanationReport(const PixelTrace& t, const ExplainContext& c) {
                               {"response", f.response}, {"exposure", f.exposure}, {"fraction", finite(f.fraction)}, {"rate", finite(f.rate)},
                               {"sigma", finite(f.sigma)}, {"weight", f.weight}});
         groups.push_back({{"name", c.options.groups[g].name}, {"frames", std::move(frames)},
-                          {"merged", siteReport(group.merged)}, {"used", group.used},
+                          {"merged", siteReport(group.merged)}, {"used", group.share > 0}, {"share", group.share},
                           {"gain", group.gain}, {"offset", group.offset}});
     }
     const auto& layout = c.reference.layout;

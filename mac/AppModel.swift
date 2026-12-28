@@ -81,6 +81,8 @@ struct ColourSetup {
     private(set) var mask: Mask?
     private(set) var maskVersion = 0  // Counts edits, for what shows the mask's state
     var brush = Brush()
+    var brushFeather = 0.0  // The share of its radius over which it fades
+    var shapeFeather = 0.0  // Image pixels over which the other tools fade
     var brushSize = 80.0  // Image pixels. Apart from the rest, so that dragging its slider does not lay out the tools again
     var colour = ColourSetup()
 

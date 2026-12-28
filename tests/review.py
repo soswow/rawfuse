@@ -611,6 +611,131 @@ class ReviewTests(ReviewBase):
         # Clean blocked samples outside the mask are kept.
         self.assertEqual(rgb["source"][64 * SIZE + 20], 1)
 
+    def feathered(self, name, size, groups, *extra):
+        """Fuses flat brackets; each group is (value, selected(y, x) or None, settings).
+        A mask selects by True and False, or by its value."""
+        entries = []
+        for k, (value, selected, settings) in enumerate(groups):
+            frame = self.folder / f"{name}-{k}.dng"
+            dng(frame, (1, 10), value if callable(value) else lambda y, x, c, v=value: v, width=size, height=size)
+            entry = {"name": f"g{k}", "frames": [frame.name], "match": "none"} | settings
+            if selected:
+                path = self.folder / f"{name}-{k}.pgm"
+                path.write_bytes(f"P5\n{size} {size}\n255\n".encode() +
+                                 bytes(int(v) * (255 if isinstance(v, bool) else 1) for v in (selected(y, x) for y in range(size) for x in range(size))))
+                entry[settings.get("_mask", "valid_mask")] = path.name
+            entry.pop("_mask", None)
+            entries.append(entry)
+        manifest = self.folder / f"{name}.json"
+        manifest.write_text(json.dumps({"groups": entries}))
+        return self.fuse(name + "-fused", "--groups", manifest, "--aux", *extra)
+
+    @staticmethod
+    def fade(distance, feather):
+        t = min(1, distance / (feather + 1))
+        return t * t * (3 - 2 * t)
+
+    def test_feather_blends_over_the_exact_distance_from_the_mask(self):
+        size, feather = 128, 12
+        # Two excluded areas, so that distances run across rows, columns and corners.
+        out = lambda y, x: (y - 60) ** 2 + (x - 50) ** 2 <= 100 or (y < 20 and x >= 100)
+        holes = [(y, x) for y in range(size) for x in range(size) if out(y, x)]
+        for demosaic in ("bilinear", "splat"):
+            report, rgb = self.feathered("disc-" + demosaic, size, [
+                (0.2, lambda y, x: not out(y, x), {"feather": feather}), (0.4, None, {})], "--demosaic", demosaic)
+            blends = 0
+            for y in range(4, size - 4, 3):
+                for x in range(4, size - 4, 3):
+                    d = min(math.hypot(y - v, x - u) for v, u in holes)
+                    weight = self.fade(d, feather)
+                    # Demosaicing averages the weights of the pixels beside this one.
+                    self.assertAlmostEqual(rgb["G"][y * size + x], 0.4 - 0.2 * weight, delta=0.006)
+                    blends += 0 < weight < 1
+                    if d > feather + 4 or d == 0 and all(out(y + v, x + u) for v in (-2, 0, 2) for u in (-2, 0, 2)):
+                        self.assertEqual(rgb["source"][y * size + x], 2 if d == 0 else 1)
+                    elif 3 < d < feather - 3:
+                        self.assertEqual(rgb["source"][y * size + x], 65535)
+            self.assertGreater(blends, 50)
+            self.assertGreater(report["merge"]["blended_sites"], 500)
+            self.assertEqual(report["groups"][0]["feather"], feather)
+            self.assertEqual(report["merge"]["missing_fraction"], 0)
+
+    def test_feather_of_a_later_group_and_of_two_with_one_edge(self):
+        size, feather, at = 128, 20, lambda x: 64 * 128 + x
+        # A contribution mask fades in from its own edge.
+        _, rgb = self.feathered("replace", size, [
+            (0.2, None, {}), (0.4, lambda y, x: x >= 50, {"_mask": "contribution_mask", "feather": feather})])
+        for x in (30, 49, 55, 60, 68, 90):
+            self.assertAlmostEqual(rgb["G"][at(x)], 0.2 + 0.2 * self.fade(max(0, x - 49), feather), delta=0.003)
+        # Two blocked brackets that end at the same edge fade like one.
+        selected = lambda y, x: x >= 50
+        _, rgb = self.feathered("twice", size, [
+            (0.2, selected, {"feather": feather}), (0.2, selected, {"feather": feather}), (0.4, None, {})])
+        for x in (30, 55, 60, 68, 90):
+            self.assertAlmostEqual(rgb["G"][at(x)], 0.4 - 0.2 * self.fade(max(0, x - 49), feather), delta=0.003)
+        # Nothing to blend with: the group keeps its values up to its edge.
+        report, rgb = self.feathered("alone", size, [(0.2, selected, {"feather": feather})])
+        for x in (52, 60, 90):
+            close(rgb["G"][at(x)], 0.2)
+        self.assertEqual(report["merge"]["blended_sites"], 0)
+
+    def test_feather_does_not_blend_clipped_values(self):
+        # The open bracket clips up to column 60; there is only a bound to blend with.
+        size, feather = 128, 20
+        _, rgb = self.feathered("clipped", size, [
+            (0.3, lambda y, x: x >= 50, {"feather": feather}), (lambda y, x, c: 1 if x < 60 else 0.5, None, {})])
+        close(rgb["G"][64 * size + 54], 0.3)
+        self.assertAlmostEqual(rgb["G"][64 * size + 66], 0.5 - 0.2 * self.fade(17, feather), delta=0.004)
+
+    def test_feather_keeps_what_fades_out_of_the_glare_measurement(self):
+        # The open bracket has haze everywhere, and rays near the edge of the blocker.
+        size, feather = 320, 40
+        haze, ray = 0.05, lambda x: 0.3 * max(0, 1 - max(0, x - 100) / 40)
+        report, rgb = self.feathered("rays", size, [
+            (0.2, lambda y, x: x >= 100, {"feather": feather}),
+            (lambda y, x, c: 0.2 + haze + ray(x), None, {"match": "offset"})], "--explain", "160,120")
+        close(report["groups"][1]["offset_match"]["median_offset"]["G"], haze, 0.02)
+        for x in (110, 120, 130, 200):
+            expected = 0.2 + ray(x) * (1 - self.fade(x - 99, feather))
+            self.assertAlmostEqual(rgb["G"][160 * size + x], expected, delta=0.006)
+        shares = [g["share"] for g in report["explain"][0]["groups"]]
+        self.assertAlmostEqual(shares[0], self.fade(21, feather), places=4)
+        self.assertAlmostEqual(sum(shares), 1, places=6)
+
+    def test_grey_in_a_mask_is_the_strength_of_the_group(self):
+        size, at = 128, lambda x: 64 * 128 + x
+        grey = lambda y, x: min(255, max(0, 5 * (x - 40)))  # 0 up to column 40, 255 from 91
+        for name, groups, expected in (
+                ("valid", [(0.2, grey, {}), (0.4, None, {})], lambda w: 0.4 - 0.2 * w),
+                ("contribution", [(0.2, None, {}), (0.4, grey, {"_mask": "contribution_mask"})], lambda w: 0.2 + 0.2 * w)):
+            report, rgb = self.feathered("grey-" + name, size, groups)
+            for x in (20, 45, 60, 75, 88, 110):
+                self.assertAlmostEqual(rgb["G"][at(x)], expected(grey(0, x) / 255), delta=0.002)
+            self.assertEqual([rgb["source"][at(x)] == 65535 for x in (20, 60, 110)], [False, True, False])
+            self.assertGreater(report["merge"]["blended_sites"], 40 * size)
+        # Alone it has nothing to mix with, and a feather multiplies.
+        _, rgb = self.feathered("grey-alone", size, [(0.2, grey, {})])
+        close(rgb["G"][at(50)], 0.2)
+        _, rgb = self.feathered("grey-feather", size, [(0.2, grey, {"feather": 30}), (0.4, None, {})])
+        self.assertAlmostEqual(rgb["G"][at(60)], 0.4 - 0.2 * self.fade(20, 30) * 100 / 255, delta=0.002)
+
+    def test_a_mask_with_one_value_is_a_plain_selection(self):
+        # Some programs write 1 for true.
+        for value in (1, 128):
+            report, rgb = self.feathered(f"one-{value}", 128, [(0.2, lambda y, x: value * int(x >= 60), {}), (0.4, None, {})])
+            close(rgb["G"][64 * 128 + 80], 0.2)
+            self.assertEqual(report["merge"]["blended_sites"], 0)
+
+    def test_feather_is_checked(self):
+        frame = self.folder / "one.dng"
+        dng(frame, (1, 10), lambda y, x, c: 0.2)
+        manifest = self.folder / "groups.json"
+        for settings, message in (({"feather": 5}, "feather needs a valid_mask"), ({"feather": -1}, "between 0 and 10000")):
+            manifest.write_text(json.dumps({"groups": [{"name": "a", "frames": [frame.name]} | settings]}))
+            result = subprocess.run([EXE, "--groups", str(manifest), "-o", str(self.folder / "bad.exr")], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
     def test_alignment_measures_sub_pixel_shifts_within_and_between_groups(self):
         size = 256
         scene = textured_scene()

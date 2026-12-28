@@ -181,6 +181,7 @@ private struct TraceView: View {
         let value = g.merged.value ?? 0
         var text = g.frames.contains { $0.weight > 0 } ? "Weighted mean: \(number(value)) ± \(number(g.merged.sigma, 2))" : value > 0 ? "No clean reading; at least \(number(value))" : "Nothing usable here."
         if g.used && (g.gain != 1 || g.offset != 0) { text += "\n× \(number(g.gain)) for the filter − \(number(g.offset)) glare offset = \(number(value * g.gain - g.offset))" }
+        if let share = g.share, share > 0, share < 1 { text += "\n\(number(100 * share, 3))% of the blend at a soft edge" }
         return text
     }
 

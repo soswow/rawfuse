@@ -13,7 +13,7 @@ struct Canvas: NSViewRepresentable {
 
     // Reading the model here makes SwiftUI call this again when any of it changes.
     func updateNSView(_ view: CanvasView, context: Context) {
-        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.result?.patches.count, model.brush, model.brushSize)
+        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.result?.patches.count, model.brush, model.brushSize, model.brushFeather, model.shapeFeather)
         view.redraw()
         view.window?.invalidateCursorRects(for: view)
         view.window?.isDocumentEdited = model.isEdited
@@ -28,6 +28,7 @@ struct Canvas: NSViewRepresentable {
     /// Where the pointer is on the image, for the status bar.
     let pointer = Pointer()
     private var drag: Drag?
+    private var pan: CGPoint? { didSet { if (pan == nil) != (oldValue == nil) { updateCursor() } } }  // Where the middle button last was
     private var drawPending = false
     private var fitted = true         // Keep the whole image in view while resizing
 
@@ -55,7 +56,7 @@ struct Canvas: NSViewRepresentable {
         addSubview(marks)
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Image. Drag to move, pinch to zoom, click a pixel to read it.")
+        setAccessibilityLabel("Image. Drag to move, also with the middle button, pinch to zoom, click a pixel to read it.")
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
@@ -170,6 +171,7 @@ struct Canvas: NSViewRepresentable {
 
     override func scrollWheel(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if changesBrush(event) { return }
         // A trackpad moves the image; a mouse wheel, or ⌘ with either, zooms.
         if event.hasPreciseScrollingDeltas && !event.modifierFlags.contains(.command) {
             move(by: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY))
@@ -177,6 +179,20 @@ struct Canvas: NSViewRepresentable {
             zoom(by: exp(event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 0.01 : 0.1)), at: point)
         }
         track(point)
+    }
+
+    /// While masks are painted, ⇧ and the wheel change the tool's feather, ⌘ the brush's size. They grow the way the wheel zooms in.
+    private func changesBrush(_ event: NSEvent) -> Bool {
+        let sizes = event.modifierFlags.contains(.command)
+        guard sizes || event.modifierFlags.contains(.shift), model.panel == .masks, model.mask != nil, model.brush.tool == .brush || !sizes else { return false }
+        guard event.momentumPhase.isEmpty else { return true }  // The brush stops with the fingers
+        // With ⇧ the system turns a wheel's steps sideways.
+        let (x, y) = (event.scrollingDeltaX, event.scrollingDeltaY), delta = abs(x) > abs(y) ? x : y
+        let step = delta * (event.hasPreciseScrollingDeltas ? 0.1 : 1)
+        if sizes { model.brushSize = min(MaskPanel.brushSizes.upperBound, max(MaskPanel.brushSizes.lowerBound, model.brushSize * exp(step * 0.1))) }
+        else if model.brush.tool != .brush { model.shapeFeather = min(MaskPanel.feathers.upperBound, max(0, model.shapeFeather + step * max(1, 0.1 * model.shapeFeather))) }
+        else if drag?.paints != true { model.brushFeather = min(1, max(0, model.brushFeather + step * 0.02)) }  // One stroke has one feather
+        return true
     }
 
     override func magnify(with event: NSEvent) { zoom(by: 1 + event.magnification, at: convert(event.locationInWindow, from: nil)) }
@@ -205,10 +221,10 @@ struct Canvas: NSViewRepresentable {
         guard model.image != nil else { return }
         addCursorRect(bounds, cursor: cursor)
     }
-    private var cursor: NSCursor { isSpaceDown ? drag == nil ? .openHand : .closedHand : model.panel == .fuse ? .openHand : .crosshair }
+    private var cursor: NSCursor { pan != nil ? .closedHand : isSpaceDown ? drag == nil ? .openHand : .closedHand : model.panel == .fuse ? .openHand : .crosshair }
     private func updateCursor() {
         window?.invalidateCursorRects(for: self)
-        if hover != nil || drag != nil { cursor.set() }  // Also in the middle of a drag
+        if hover != nil || drag != nil || pan != nil { cursor.set() }  // Also in the middle of a drag
     }
 
     private func track(_ p: CGPoint?) {
@@ -225,16 +241,33 @@ struct Canvas: NSViewRepresentable {
     override func mouseMoved(with event: NSEvent) { track(convert(event.locationInWindow, from: nil)) }
     override func mouseExited(with event: NSEvent) { track(nil) }
 
+    // The middle button moves the image, whatever the left one does in this panel.
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2, drag == nil, model.image != nil else { return super.otherMouseDown(with: event) }
+        pan = convert(event.locationInWindow, from: nil)
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2, let last = pan else { return super.otherMouseDragged(with: event) }
+        let p = convert(event.locationInWindow, from: nil)
+        move(by: CGSize(width: p.x - last.x, height: p.y - last.y))
+        pan = p
+        track(p)
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2, pan != nil else { return super.otherMouseUp(with: event) }
+        pan = nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        guard model.image != nil else { return }
+        guard model.image != nil, pan == nil else { return }
         let p = convert(event.locationInWindow, from: nil), at = toImage(p)
         let paints = model.panel == .masks && model.mask != nil && !isSpaceDown && !event.modifierFlags.contains(.shift)
         drag = Drag(start: p, centre: model.view.centre, paints: paints, last: p, points: [at])
         if isSpaceDown { updateCursor() }
         if paints, let mask = model.mask {
             mask.begin()
-            if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brushSize, erase: model.brush.erase) }
+            if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brushSize, feather: model.brushFeather, erase: model.brush.erase) }
         }
     }
 
@@ -250,7 +283,7 @@ struct Canvas: NSViewRepresentable {
         } else if drag.paints {
             switch model.brush.tool {
             case .brush:
-                model.mask?.stroke(from: drag.points[0], to: at, size: model.brushSize, erase: model.brush.erase)
+                model.mask?.stroke(from: drag.points[0], to: at, size: model.brushSize, feather: model.brushFeather, erase: model.brush.erase)
                 drag.points = [at]
             case .lasso: drag.points.append(at)
             case .ellipse, .rectangle: drag.points = [drag.points[0], at]
@@ -271,7 +304,7 @@ struct Canvas: NSViewRepresentable {
         if isSpaceDown { updateCursor() }
         marks.outline = []
         if drag.paints, let mask = model.mask {
-            if model.brush.tool != .brush { mask.shape(model.brush.tool, drag.points, erase: model.brush.erase) }
+            if model.brush.tool != .brush { mask.shape(model.brush.tool, drag.points, feather: model.shapeFeather, erase: model.brush.erase) }
             mask.end(model.brush.erase ? "Erase" : "Paint", undoManager)
         } else if !drag.moved, let image = model.image {
             let at = drag.points[0]
@@ -308,10 +341,16 @@ struct Canvas: NSViewRepresentable {
                 }
             case .masks:
                 guard model.mask != nil else { return }
-                if let path = outlinePath(model.brush.tool, canvas) { stroke(path) }
+                if let path = outlinePath(model.brush.tool, canvas) {
+                    stroke(path)
+                    if let inner = innerPath(model.brush.tool, canvas, model.shapeFeather * CGFloat(model.view.zoom) / canvas.scale) { stroke(dashed(inner)) }
+                }
                 else if model.brush.tool == .brush, !canvas.isSpaceDown, let p = canvas.hover {
                     let r = model.brushSize / 2 * CGFloat(model.view.zoom) / canvas.scale
-                    stroke(NSBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)))
+                    func circle(_ r: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)) }
+                    stroke(circle(r))
+                    let full = r * (1 - model.brushFeather)  // Paints fully inside this one
+                    if model.brushFeather > 0 && full > 2 { stroke(dashed(circle(full))) }
                 }
             }
         }
@@ -330,6 +369,30 @@ struct Canvas: NSViewRepresentable {
                 path.close()
                 return path
             }
+        }
+
+        private func dashed(_ path: NSBezierPath) -> NSBezierPath {
+            path.setLineDash([4, 4], count: 2, phase: 0)
+            return path
+        }
+
+        /// Where a feathered rectangle or ellipse reaches its full strength.
+        private func innerPath(_ tool: Mask.Tool, _ canvas: CanvasView, _ feather: CGFloat) -> NSBezierPath? {
+            guard feather > 0, outline.count > 1, tool == .rectangle || tool == .ellipse else { return nil }
+            let a = canvas.toView(outline[0]), b = canvas.toView(outline[outline.count - 1])
+            let rx = abs(a.x - b.x) / 2, ry = abs(a.y - b.y) / 2, centre = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            guard min(rx, ry) > feather + 2 else { return nil }
+            if tool == .rectangle { return NSBezierPath(rect: CGRect(x: centre.x - rx, y: centre.y - ry, width: 2 * rx, height: 2 * ry).insetBy(dx: feather, dy: feather)) }
+            // An ellipse's inner parallel is none itself, and crosses itself beyond the tightest curve.
+            guard feather < min(rx * rx / ry, ry * ry / rx) else { return nil }
+            let path = NSBezierPath()
+            for i in 0..<120 {
+                let t = Double(i) / 120 * 2 * .pi, normal = CGPoint(x: cos(t) * ry, y: sin(t) * rx), length = hypot(normal.x, normal.y)
+                let p = CGPoint(x: centre.x + rx * cos(t) - feather * normal.x / length, y: centre.y + ry * sin(t) - feather * normal.y / length)
+                if i == 0 { path.move(to: p) } else { path.line(to: p) }
+            }
+            path.close()
+            return path
         }
 
         private func cross(_ at: CGPoint, _ label: String?) {

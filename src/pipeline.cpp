@@ -724,6 +724,7 @@ void fuse(Options o, Warnings& warnings) {
     auto merge = std::move(composition.mosaic);
     auto sources = std::move(composition.sources);
     const auto groupResults = std::move(composition.groups);
+    const size_t blendedSites = composition.blendedSites;
     time.mark("merge");
     double sum = 0;
     for (const auto& frame : plain) sum += std::log(frame.effective);
@@ -738,6 +739,7 @@ void fuse(Options o, Warnings& warnings) {
         warnings.push_back("luminance uses the nominal constant 1.2, which can be off by half a stop or more; "
                            "measure yours with tools/colorchecker.py and pass --luminance-constant");
     reportComposition(status, groupResults, scale, o);
+    if (blendedSites) status("soft edges: " + grouped(blendedSites) + " more sites blend several groups");
     sidecars.reset();
     const auto& ref = plain[merge.reference];
     for (auto* group : frames) releaseMosaics(*group);
@@ -824,6 +826,7 @@ void fuse(Options o, Warnings& warnings) {
     }
 
     auto stats = counts;
+    stats["blended_sites"] = blendedSites;
     stats["floored_fraction"] = output.flooredPixels / double(output.rgb.size() / 3);
     std::vector<Site>().swap(merge.sites);
     const auto size = ref.orientation.upright(ref.layout);
@@ -846,7 +849,7 @@ void fuse(Options o, Warnings& warnings) {
         for (auto& f : byInput) inputs.push_back(std::move(f));
         groupsReport.push_back({{"name", spec.name}, {"source_id", g + 1}, {"frames", storage[g].size()},
             {"valid_mask", spec.validMask.string()}, {"contribution_mask", spec.contributionMask.string()},
-            {"ev", rgbReport(result.ev)}, {"calibration_reference", spec.calibrationReference},
+            {"feather", spec.feather}, {"ev", rgbReport(result.ev)}, {"calibration_reference", spec.calibrationReference},
             {"calibration", result.calibration ?
                 calibrationReport(*result.calibration, bool(spec.ev), spec) : Json(nullptr)},
             {"exposure_steps", stepsReport(preparation.exposures.steps[g])},

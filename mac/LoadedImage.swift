@@ -61,6 +61,7 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
     let space: Space
     let report: Report?
     let median, bright: Float  // Green, of what is not black; bright is the 90th percentile
+    let peak: Float  // The brightest value of any colour
     private let handle: OpaquePointer
 
     /// RGBA floats, row by row from the top.
@@ -83,6 +84,7 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
         default: .unknown
         }
         (median, bright) = Self.levels(rf_image_pixels(handle), count: width * height)
+        peak = Self.peak(rf_image_pixels(handle), count: width * height)
     }
 
     deinit { rf_image_free(handle) }
@@ -92,6 +94,15 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
         guard let report, !report.inputs.isEmpty else { return [url.path] }
         let folder = report.workingDirectory.map { URL(filePath: $0) }
         return report.inputs.map { URL(filePath: $0.path, relativeTo: folder).standardizedFileURL.path }
+    }
+
+    private static func peak(_ pixels: UnsafePointer<Float>, count: Int) -> Float {
+        var peak: Float = 0
+        for i in 0..<count { for c in 0..<3 {
+            let value = pixels[4 * i + c]
+            if value > peak && value < .infinity { peak = value }
+        } }
+        return peak
     }
 
     private static func levels(_ pixels: UnsafePointer<Float>, count: Int) -> (Float, Float) {
@@ -110,6 +121,12 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
         guard median > 0 else { return 0 }
         let stops = min(log2(0.18 / median), log2(1.0 / bright))
         return (stops * 10).rounded() / 10
+    }
+
+    /// The stops to choose from: down to where even the sun is grey instead of white.
+    var exposures: ClosedRange<Float> { Self.exposures(suggested: suggestedExposure, peak: peak) }
+    static func exposures(suggested: Float, peak: Float) -> ClosedRange<Float> {
+        min(-12, suggested - 4, peak > 0 ? (-log2(peak) - 2).rounded(.down) : 0)...max(12, suggested + 4)
     }
 
     /// From the image's colours to linear Rec.709, the screen's extended range colour space.

@@ -3,6 +3,7 @@
 #include <OpenImageIO/imageio.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -119,7 +120,12 @@ uint8_t* rf_mask_read(const char* path, int* width, int* height, char* error, in
             throw std::runtime_error("cannot read " + std::string(path) + ": " + input->geterror());
         auto mask = std::make_unique<uint8_t[]>(size);
         for (size_t i = 0; i < size; ++i)
-            for (size_t c = 0; c < n; ++c) if (values[i * n + c] != 0) mask[i] = 255;
+            for (size_t c = 0; c < n; ++c) if (const float v = std::abs(values[i * n + c]); v != 0)
+                mask[i] = std::max(mask[i], uint8_t(std::clamp(std::lround(v * 255), 1L, 255L)));
+        // One value besides 0 is a plain selection.
+        const auto first = std::find_if(mask.get(), mask.get() + size, [](uint8_t v) { return v != 0; });
+        if (std::all_of(first, mask.get() + size, [&](uint8_t v) { return v == 0 || v == *first; }))
+            std::replace_if(first, mask.get() + size, [](uint8_t v) { return v != 0; }, uint8_t(255));
         *width = spec.width;
         *height = spec.height;
         return mask.release();

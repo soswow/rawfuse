@@ -80,6 +80,8 @@ func testCommand() throws {
     setup.brackets[1].matchGlare = false
     setup.brackets[2].reference = setup.brackets[0].id
     setup.brackets[2].masks[.drift] = URL(filePath: "/x/d.png")
+    setup.brackets[2].feather = 40
+    setup.brackets[0].feather = 7  // Has no mask to feather
     let file = folder.appending(path: "set.project.json")
     try setup.manifest!.write(to: file)
     var again = FuseSetup()
@@ -91,6 +93,7 @@ func testCommand() throws {
     check(again.white == .illuminant && again.align == .apply && !again.removeFringes, "the settings come back")
     check(String(decoding: again.manifest!, as: UTF8.self).components(separatedBy: "drift_mask").count == 2, "only the filtered bracket has a drift mask")
     equal(again.brackets.map(\.photos.count), [3, 1, 1])
+    equal(again.brackets.map(\.feather), [0, 0, 40])
     try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"], "valid_mask": "m.png"}, {"name": "b", "frames": ["q.dng"], "ev": "auto"}]}"#.utf8).write(to: file)
     try again.load(file)
     equal(again.brackets.map { $0.photos[0].path }, [folder.path + "/p.dng", folder.path + "/q.dng"])
@@ -201,6 +204,65 @@ func testMask() throws {
     edit { mask.shape(.lasso, [CGPoint(x: 10, y: 10), CGPoint(x: 60.3, y: 10), CGPoint(x: 10, y: 60.3)], erase: false) }
     check(mask.data == brute { x, y in x > 10 && y > 10 && x + y < 70.3 }, "a triangle: \(mask.selected)")
 
+    // A feathered brush fades over the outer part of its radius.
+    edit { mask.fillAll { _ in 0 } }
+    func at(_ x: Int, _ y: Int = 50) -> Int { Int(mask.data[y * 200 + x]) }
+    let left = CGPoint(x: 60.5, y: 50.5), right = CGPoint(x: 120.5, y: 50.5)
+    edit { mask.stroke(from: left, to: right, size: 40, feather: 0.5, erase: false) }
+    equal([at(50), at(60), at(90), at(90, 60)], [255, 255, 255, 255])
+    equal([at(45), at(90, 35), at(90, 65), at(135)], [128, 128, 128, 128])  // Halfway through the fade
+    equal([at(40), at(90, 30), at(141)], [0, 0, 0])
+    let once = mask.data
+    // One stroke does not add up where it crosses itself; the next one does.
+    edit { mask.fillAll { _ in 0 } }
+    edit { for _ in 0..<3 { mask.stroke(from: left, to: right, size: 40, feather: 0.5, erase: false); mask.stroke(from: right, to: left, size: 40, feather: 0.5, erase: false) } }
+    check(mask.data == once, "a stroke over itself")
+    edit { mask.stroke(from: left, to: right, size: 40, feather: 0.5, erase: false) }
+    equal(at(45), 192)
+    undo.undo()
+    check(mask.data == once, "undone")
+    let soft = folder.appending(path: "soft.png")
+    try mask.write(to: soft)
+    let reread = try Mask(url: soft)
+    check(reread.data == once && reread.selected == mask.selected, "grey is kept in the file")
+    edit { mask.stroke(from: left, to: right, size: 40, feather: 0.5, erase: true) }
+    equal([at(90), at(45)], [0, 64])
+    // The other tools fade over pixels, inside their outline.
+    func fade(_ distance: Double, _ width: Double) -> Double { let t = min(1, max(0, distance / width)); return 255 * t * t * (3 - 2 * t) }
+    func worst(_ distance: (Double, Double) -> Double, _ width: Double) -> Double {
+        mask.data.enumerated().map { abs(Double($1) - fade(distance(Double($0 % 200) + 0.5, Double($0 / 200) + 0.5), width)) }.max()!
+    }
+    func clear() { edit { mask.fillAll { _ in 0 } } }
+    clear()
+    edit { mask.shape(.rectangle, [CGPoint(x: 50, y: 20), CGPoint(x: 150, y: 80)], feather: 10, erase: false) }
+    check(worst({ x, y in min(x - 50, 150 - x, y - 20, 80 - y) }, 10) <= 1, "a soft rectangle")
+    edit { mask.shape(.rectangle, [CGPoint(x: 50, y: 20), CGPoint(x: 150, y: 80)], feather: 10, erase: true) }
+    equal([at(100), at(45)], [0, 0])
+    check(at(55) > 0, "soft edges leave something: \(at(55))")
+    clear()
+    edit { mask.shape(.ellipse, [CGPoint(x: 60, y: 10), CGPoint(x: 140, y: 90)], feather: 20, erase: false) }
+    check(worst({ x, y in 40 - hypot(x - 100, y - 50) }, 20) < 16, "a soft circle, to the pixels of its edge: \(worst({ x, y in 40 - hypot(x - 100, y - 50) }, 20))")
+    clear()
+    edit { mask.shape(.lasso, [CGPoint(x: 10, y: 10), CGPoint(x: 90, y: 10), CGPoint(x: 10, y: 90)], feather: 15, erase: false) }
+    check(worst({ x, y in min(x - 10, y - 10, (100 - x - y) / 2.0.squareRoot()) }, 15) < 20, "a soft triangle")
+    clear()  // Too narrow for the whole fade
+    edit { mask.shape(.rectangle, [CGPoint(x: 50, y: 40), CGPoint(x: 150, y: 51)], feather: 80, erase: false) }
+    equal([at(100, 45), at(100, 40) < 40 ? 1 : 0, at(100, 39)], [255, 1, 0])
+    clear()  // The image's border is no edge
+    edit { mask.shape(.rectangle, [CGPoint(x: -30, y: -30), CGPoint(x: 100, y: 130)], feather: 20, erase: false) }
+    equal([at(0, 0), at(50, 99), at(79), at(100)], [255, 255, 255, 0])
+    check(at(95) > 0 && at(95) < 128, "but the shape's own is")
+    edit { mask.shape(.rectangle, [CGPoint(x: -30, y: -30), CGPoint(x: 300, y: 130)], feather: 20, erase: false) }
+    equal(Set(mask.data), [255])
+    // One value besides 0 is a plain selection, as rawfuse has it.
+    edit { mask.fillAll { _ in 0 } }
+    edit { mask.shape(.rectangle, [CGPoint(x: 0, y: 0), CGPoint(x: 9, y: 9)], erase: false) }
+    edit { mask.fillAll { $0 / 2 } }
+    try mask.write(to: soft)
+    equal(Set(try Mask(url: soft).data), [0, 255])
+    edit { mask.fillAll { _ in 0 } }
+    edit { mask.shape(.lasso, [CGPoint(x: 10, y: 10), CGPoint(x: 60.3, y: 10), CGPoint(x: 10, y: 60.3)], erase: false) }
+
     let file = folder.appending(path: "mask.png")
     try mask.write(to: file)
     let again = try Mask(url: file)
@@ -294,6 +356,11 @@ func testFuseAndExplain() async throws -> LoadedImage {
     equal(image.sources, photos.map { $0.standardizedFileURL.path })
     check(image.report?.whiteBalance?.multipliers.count == 3 && image.report?.matrix?.values?.count == 3, "colour in the report")
     check(image.flags != nil && image.median > 0 && image.bright >= image.median, "levels and flags")
+    equal(image.peak, (0..<image.width * image.height).flatMap { i in (0..<3).map { image.pixels[4 * i + $0] } }.max())
+    // The exposure slider reaches down to where the brightest pixel is grey.
+    equal(LoadedImage.exposures(suggested: 2, peak: 1), -12...12)
+    equal(LoadedImage.exposures(suggested: 2, peak: 13_445), -16...12)  // The sun through a filter
+    equal(LoadedImage.exposures(suggested: -10, peak: 0), -14...12)
     let pixel = try image.read(row: 9, col: 13), shown = image.rgb(row: 9, col: 13)
     for c in 0..<3 { equal(Float(pixel.rgb[c]), shown[c]) }
     check(pixel.noise?.allSatisfy { $0 > 0 } == true && (pixel.values["frames"] ?? 0) >= 1, "noise and frames: \(pixel.values)")
@@ -321,6 +388,7 @@ func testFuseAndExplain() async throws -> LoadedImage {
     mask.fillAll { _ in 255 }
     try mask.write(to: folder.appending(path: "valid.png"))
     setup.brackets[1].masks[.valid] = folder.appending(path: "valid.png")
+    setup.brackets[1].feather = 5
     setup.chart = .init(photos: photos.map { $0.standardizedFileURL.path }, width: 96, height: 64, kind: "classic", corners: Array(repeating: CGPoint(x: 1, y: 2), count: 4))
     let grouped = folder.appending(path: "grouped.exr")
     try await fuse(setup, grouped)
@@ -584,8 +652,14 @@ func testRendering(_ image: LoadedImage) throws {
     let plain = ViewState(centre: SIMD2(Float(image.width) / 2, Float(image.height) / 2))
     var tinted = plain
     tinted.showMask = true
-    let changed = zip(drawn(plain), drawn(tinted)).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+    let drawnPlain = drawn(plain)
+    let changed = zip(drawnPlain, drawn(tinted)).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
     equal(changed, mask.data.indices.filter { mask.data[$0] > 0 })
+    // Half selected, half the tint.
+    let full = drawn(tinted)
+    mask.fillAll { $0 / 2 }
+    let half = drawn(tinted)
+    check(changed.allSatisfy { half[$0] != full[$0] && half[$0] != drawnPlain[$0] }, "grey has a weaker tint")
 }
 
 /// Space moves the image while a mask is painted, also in the middle of a shape.
@@ -657,6 +731,80 @@ func testRendering(_ image: LoadedImage) throws {
     mouse(.leftMouseDragged, -60, 10)
     mouse(.leftMouseUp, -60, 10)
     check(mask.data[37 * mask.width + 20] == 255 && mask.data[37 * mask.width + 50] == 0, "the stroke goes on")
+
+    // The wheel changes the brush with ⌘ and ⇧, and only the brush.
+    func scroll(_ flags: CGEventFlags, _ x: Int32, _ y: Int32) throws {
+        let event = try requireValue(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0))
+        event.flags = flags
+        canvas.scrollWheel(with: try requireValue(NSEvent(cgEvent: event)))
+    }
+    let view = model.view
+    model.brushSize = 100
+    try scroll(.maskCommand, 0, 1)
+    check(model.brushSize > 100 && model.brushFeather == 0, "⌘ grows the brush: \(model.brushSize)")
+    try scroll(.maskCommand, 0, -1)
+    check(abs(model.brushSize - 100) < 1e-6, "and back: \(model.brushSize)")
+    for _ in 0..<200 { try scroll(.maskCommand, 0, 5) }
+    equal(model.brushSize, 1000)
+    for _ in 0..<200 { try scroll(.maskCommand, 0, -5) }
+    equal(model.brushSize, 1)
+    try scroll(.maskShift, 1, 0)  // As the system turns it
+    check(model.brushFeather > 0 && model.brushSize == 1, "⇧ grows the feather")
+    let feather = model.brushFeather
+    try scroll(.maskShift, 0, 1)
+    check(model.brushFeather > feather, "also if it does not")
+    for _ in 0..<200 { try scroll(.maskShift, 5, 0) }
+    equal(model.brushFeather, 1)
+    for _ in 0..<200 { try scroll(.maskShift, -5, 0) }
+    equal(model.brushFeather, 0)
+    mouse(.leftMouseDown, 0, 0)
+    try scroll(.maskShift, 5, 0)
+    equal(model.brushFeather, 0)  // Not within a stroke
+    mouse(.leftMouseUp, 0, 0)
+    equal(model.view, view)
+    model.brush.tool = .lasso
+    try scroll(.maskCommand, 0, 1)
+    check(model.view.zoom > view.zoom && model.brushSize == 1, "without the brush the wheel zooms")
+    try scroll(.maskShift, 3, 0)
+    check(model.shapeFeather > 0 && model.brushFeather == 0, "⇧ grows a shape's own feather")
+    for _ in 0..<200 { try scroll(.maskShift, 5, 0) }
+    equal(model.shapeFeather, 500)
+    for _ in 0..<200 { try scroll(.maskShift, -5, 0) }
+    equal(model.shapeFeather, 0)
+    model.shapeFeather = 4
+    model.brush.tool = .rectangle
+    model.view = view
+    model.editMask("Clear") { $0.fillAll { _ in 0 } }
+    mouse(.leftMouseDown, -10, -10)
+    mouse(.leftMouseDragged, 10, 10)
+    mouse(.leftMouseUp, 10, 10)
+    check(mask.data.contains(255) && mask.data.contains { $0 > 0 && $0 < 255 }, "a soft rectangle by hand")
+    model.brush.tool = .brush
+
+    // The middle button moves the image in every panel, and does nothing else.
+    func middle(_ type: CGEventType, _ x: Double, _ y: Double) throws {
+        let event = try requireValue(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: 100 + x, y: 100 + y), mouseButton: .center))
+        let sent = try requireValue(NSEvent(cgEvent: event))
+        switch type {
+        case .otherMouseDown: canvas.otherMouseDown(with: sent)
+        case .otherMouseDragged: canvas.otherMouseDragged(with: sent)
+        default: canvas.otherMouseUp(with: sent)
+        }
+    }
+    let painted = mask.data, picked = model.pixel?.row, corners = model.colour.corners
+    for panel in Panel.allCases {
+        model.panel = panel
+        model.view.centre = SIMD2(48, 32)
+        try middle(.otherMouseDown, 0, 0)
+        try middle(.otherMouseDragged, 6, 2)
+        try middle(.otherMouseDragged, 10, 5)
+        try middle(.otherMouseUp, 10, 5)
+        equal(model.view.centre, SIMD2(38, 27))
+        try middle(.otherMouseDragged, 20, 20)  // Released
+        equal(model.view.centre, SIMD2(38, 27))
+    }
+    check(mask.data == painted && model.pixel?.row == picked && model.colour.corners == corners, "only the view changes")
+    model.view.centre = SIMD2(80, 32)
 
     // Elsewhere the key does nothing.
     model.panel = .inspect

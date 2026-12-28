@@ -141,19 +141,29 @@ void turnUpright(Output& output, const Layout& sensor, const Orientation& by, un
     turn(output.sources, 1);
 }
 
-Mask readMask(const fs::path& path, const RawFrame& frame) {
+Mask readMask(const fs::path& path, const RawFrame& frame, std::vector<float>* strength) {
     if (path.empty()) return {};
     const auto& layout = frame.layout;
     int channels;
     const auto image = readImage(path, frame, channels, true);
     Mask mask(layout.size());
+    std::vector<float> values(strength ? layout.size() : 0);
+    float only = 0;  // The first value that selects
+    bool grey = false;
     for (size_t i = 0; i < layout.size(); ++i) {
+        float brightest = 0;
         for (int c = 0; c < (channels >= 3 ? 3 : 1); ++c) {
             const float value = image[i * channels + c];
             if (!std::isfinite(value)) throw std::runtime_error(path.string() + ": non-finite mask value");
             mask[i] |= value != 0;
+            brightest = std::max(brightest, std::abs(value));
         }
+        if (!strength || !mask[i]) continue;
+        values[i] = std::min(brightest, 1.0f);
+        if (only == 0) only = values[i];
+        grey |= values[i] != only;
     }
+    if (grey) *strength = std::move(values);
     return mask;
 }
 

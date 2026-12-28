@@ -206,6 +206,7 @@ private struct BracketBox: View {
                             else { Button("Choose…") { if let url = model.chooseFile(role.label, ["png", "tif", "tiff", "exr"]) { bracket.masks[role] = url } } }
                         }
                     }
+                    if bracket.canFeather { FeatherWidth(feather: $bracket.feather) }
                 }
             }
         }
