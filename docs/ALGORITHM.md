@@ -278,11 +278,11 @@ Prints, for a zero-based pixel of the output, every number between the files and
 
 ### Colour accuracy (`tools/colorchecker.py`)
 
-Compares a fused photograph of a built-in or custom chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports three figures: as rendered, with the remaining grey cast removed, and with glare removed too. A large first and small second figure means the white balance is off, and the tool prints the `--wb custom:` that corrects it. A large second and small third means the chart mirrors a bright surface: glare adds the same light to every patch, so it is the offset of a line through the greys. A large third figure means the matrix or the light is.
+Compares a fused photograph of a built-in or custom chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports three figures: as rendered, with the remaining grey cast removed, and with glare removed too. A large first and small second figure means the white balance is off, and the tool prints the `--wb custom:` that corrects it. A large second and small third means the chart mirrors a bright surface: glare adds the same light to every patch, so it is the offset of a line through the greys. With a chart you measured yourself, the black patch is left out of this line if there are three other greys and one of them reflects less than 10%. Patches have some sheen, so how dark black looks depends on the angles of the light and the camera, and a spectrophotometer measures at angles of its own. A large third figure means the matrix or the light is.
 
 - `--chart classic` uses the published D50 colours of the ColorChecker Classic. Under any other light these are only adapted, which adds an error of its own.
 - `--chart spydercheckr24` uses Datacolor's published D50 colours of the SpyderCheckr 24. When another published chart, or another order of the corners, fits much better than what was asked for, the tool says so.
-- `--chart FILE.csv --light FILE.csv` uses the chart's measured reflectances and the light's measured spectrum. This is the reference to trust. The reference XYZ is adapted to the ACES white with CAT02, as rawtoaces' spectral solver does.
+- `--chart FILE.csv --light FILE.csv` uses the chart's measured reflectances and the light's measured spectrum. This is the reference to trust. The reference XYZ is adapted to the ACES white with CAT02, as rawtoaces' spectral solver does. [`charts/spydercheckr24-measured.csv`](../charts/spydercheckr24-measured.csv) holds the reflectances of one SpyderCheckr 24, measured with an X-Rite ColorMunki; every patch is the mean of 6 to 26 readings. The ColorMunki does not measure below about 400 nm, so the values there repeat the first measured one.
 - `--lux` with the illuminance measured at the chart prints the `--luminance-constant`. It assumes matte patches lit evenly.
 
 Measured on a SpyderCheckr 24 with a Canon EOS R6 and a fisheye lens, mean ΔE00 with the greys balanced and glare removed (the light was not measured, so the reference is only adapted from D50):
@@ -295,7 +295,7 @@ Measured on a SpyderCheckr 24 with a Canon EOS R6 and a fisheye lens, mean ΔE00
 | Covered veranda | 1.8% | 2.5 | 3.6 |
 | Amber lamp, about 1700 K | 2.6% | 5.7 | 6.1 |
 
-Datacolor's sheet and ArgyllCMS's own measurement of this chart differ by 1.4, and the best matrix fitted to the chart itself scores no better than `spectral` in sun and shade. `spectral` was the better of the two in every light. Three single photos without clipped patches, developed with rawtoaces, agree with `rawfuse` within 0.04 ΔE00 on every patch.
+With the measured reflectances of that card as the reference, the mean over eight sets of photos in different light falls from 2.9 to 2.3. The measured card differs from Datacolor's sheet by 1.8. The black, blue and white patches differ most, and the greys in the sheet are slightly pink and yellow where the measured ones are nearly neutral. The card differs by 0.9 from the values that come with ArgyllCMS, which were measured on one 48-patch SpyderCheckr in 2011. The best matrix fitted to the chart itself scores no better than `spectral` in sun and shade. `spectral` was the better of the two in every light. Three single photos without clipped patches, developed with rawtoaces, agree with `rawfuse` within 0.04 ΔE00 on every patch.
 
 ## Errors and warnings
 

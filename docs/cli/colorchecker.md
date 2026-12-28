@@ -50,6 +50,10 @@ patch_name,chart_row,chart_col,400,410,420,…
 dark skin,0,0,0.055,0.058,0.061,…
 ```
 
+The repository has a complete example: `charts/spydercheckr24-measured.csv` holds one SpyderCheckr 24, measured with a [spectrophotometer](https://en.wikipedia.org/wiki/Spectrophotometry). Two cards of the same model differ slightly, so measure your own card if you can.
+
+With your own measurements, the black patch is not used to calculate the glare if the chart has at least three other greys and one of them reflects less than 10% of the light. How dark a black patch looks depends on the angle of the light, and a spectrophotometer lights the patch at a different angle than your scene does.
+
 ### `--light D55|3200K|CSV`
 
 The light on the chart. It is used only with your own measurements, to calculate the colours of the patches from their reflectances. The default is the light for which the image's colour matrix was made, or D50 if that is not known. A CSV file holds a measured spectrum with one column per wavelength.

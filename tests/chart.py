@@ -128,6 +128,29 @@ class ColorCheckerTests(unittest.TestCase):
         self.assertGreater(result["summary"]["with_greys_made_neutral"]["mean"], 2)
         self.assertLess(result["summary"]["and_glare_removed"]["max"], 0.1)
 
+    def test_glare_of_a_measured_chart_does_not_depend_on_its_black(self):
+        measured = ROOT / "charts" / "spydercheckr24-measured.csv"
+        try:
+            args = type("Args", (), {"chart": str(measured), "light": "D50", "light_row": 1, "database": None})
+            names, grid, reference, _ = cc.references(args, None)
+        except SystemExit:
+            self.skipTest("no rawtoaces database")
+        self.assertEqual((names, grid), ([p[0] for p in cc.SPYDER24], (6, 4)))
+        # The same chart as the published one, with its patches in the same places.
+        self.assertLess(cc.delta_e_2000(cc.lab(reference, cc.ACES_WHITE),
+                                        cc.lab(cc.published("spydercheckr24"), cc.ACES_WHITE)).max(), 5)
+        photographed = reference.copy()
+        photographed[names.index("card black")] *= 0.75  # Seen from another angle than the spectrometer's
+        image, corners = self.chart(photographed + 0.02 * cc.ACES_WHITE, grid)
+        result = self.check(image, "--corners", *corners, "--chart", measured, "--light", "D50")
+        for value in result["glare"]:
+            self.assertAlmostEqual(value, 0.02, delta=0.002)
+        # Without another dark grey, black is still better than no estimate.
+        few = [names.index(n) for n in ("card white", "40% grey", "60% grey", "card black", "primary red", "aqua")]
+        found = cc.evaluate((reference[few] + 0.02 * cc.ACES_WHITE) @ np.linalg.inv(cc.AP0_TO_XYZ).T, reference[few], True)
+        for value in found["glare"]:
+            self.assertAlmostEqual(value, 0.02, delta=0.001)
+
     def test_suggested_white_balance_makes_the_greys_neutral(self):
         reference = cc.published("classic")
         image, corners = self.chart(reference, (4, 6), cast=(1.1, 1, 1))

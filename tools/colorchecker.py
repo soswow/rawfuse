@@ -251,8 +251,9 @@ def measure(image, grid, corners):
     return result
 
 
-def evaluate(measured, reference):
-    """Compares measured AP0 (N x 3) with reference XYZ under the ACES white."""
+def evaluate(measured, reference, spectrometer=False):
+    """Compares measured AP0 (N x 3) with reference XYZ under the ACES white. With spectrometer,
+    the reference was measured from the chart itself."""
     xyz = measured @ AP0_TO_XYZ.T
     target = lab(reference, ACES_WHITE)
     # Near-neutral patches between black and paper white set the exposure and the cast.
@@ -270,6 +271,11 @@ def evaluate(measured, reference):
     # Light mirrored by the chart's surface adds the same amount to every patch, which shows most on
     # the dark ones: fit the greys, now with the black one, as gain * reference + offset.
     greys = np.hypot(target[:, 1], target[:, 2]) < 5
+    # Patches have some sheen, so how dark black looks depends on the angles of light and camera. A
+    # spectrometer has angles of its own, and its black can differ from the photographed one by as much as
+    # the glare: leave black out if another dark grey can take its place.
+    if spectrometer and neutral.sum() >= 3 and reference[neutral, 1].min() < 0.1:
+        greys = neutral
     wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
     glare, clean = None, np.full(len(measured), np.nan)
     if greys.sum() >= 3 and reference[greys, 1].min() < 0.1:
@@ -442,7 +448,7 @@ def main():
 
     names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
     patches = measure(image, grid, args.corners)
-    result = evaluate(np.array([p[0] for p in patches]), reference)
+    result = evaluate(np.array([p[0] for p in patches]), reference, args.chart not in CHARTS)
 
     print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
     rows = []

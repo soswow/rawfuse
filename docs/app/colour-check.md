@@ -46,7 +46,7 @@ The app remembers the marks for the photos of this bracket and for every image f
 If you choose *My measured patches*, two more fields appear:
 
 **Patches**
-: A CSV file with your measured reflectances. [The format](../cli/colorchecker.md#measured-patches) is explained with the command-line tool.
+: A CSV file with your measured reflectances. [The format](../cli/colorchecker.md#measured-patches) is explained with the command-line tool. The file `charts/spydercheckr24-measured.csv` in the source code of rawfuse is a complete example for the SpyderCheckr 24.
 
 **Light**
 : The light on the chart, which is needed to calculate the colours of the patches from their reflectances. *As the image assumed* uses the light that the colour matrix was made for. *Named* takes a [standard illuminant](https://en.wikipedia.org/wiki/Standard_illuminant) or colour temperature, such as `D55` or `3200K`. *My measured spectrum* reads a CSV file; *Row in the file* selects the spectrum.
