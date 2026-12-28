@@ -28,7 +28,7 @@ A project keeps everything about one stack in `….project.json`, beside the res
 
 The app saves the project before the fuse starts and adds the result after it succeeds. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
 
-**File › Open Project…** restores the brackets, the settings and the finished image. When the project opens, the app checks the saved settings and the dates of the image, photos and masks. A missing input or one newer than the EXR makes the result out of date. If you change an input outside the app while the project is open, reopen the project or fuse again.
+**File › Open Project…** restores the brackets, the settings and the finished image. The image counts as changed if you saved other settings since, if a photo or mask is missing, or if a mask is newer than the image. The app checks this when it opens the project. If you replace a photo with another one of the same name, fuse again yourself.
 
 ![The project's image is up to date](../img/p-uptodate.webp){.panel}
 

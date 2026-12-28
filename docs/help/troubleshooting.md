@@ -12,7 +12,7 @@
 : The line below it says what is missing, such as *“nd” has no photos* or *Two brackets have the same name*.
 
 **The image is almost black, or all white.**
-: Press **Auto** below the image to adjust the display exposure. If detail is still missing, check for clipping in the shortest photo and for gaps in the masks.
+: Usually only the display exposure is wrong, not the file. Press the **Auto** button below the image. If detail is still missing, check for clipping in the shortest photo and for gaps in the masks.
 
 **The disc that covers the sun is still in the picture, and everything else comes from the wrong bracket.**
 : The mask is inverted. *Usable area* must be orange where the bracket is *usable*, not where the disc is. Open the mask, press the **Invert** button and then **Save**, and fuse again.

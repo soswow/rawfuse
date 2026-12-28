@@ -12,7 +12,7 @@ Use the command line on macOS or Linux, or the **Rawfuse** Mac app to preview ex
 
 Use photos of one view from the same camera, with the same active area and Bayer pattern. Keep the aperture and focus fixed and vary the shutter speed. Make sure the shortest exposure captures the highlights you need. If every photo clips the sun, rawfuse can only estimate its colour and give a lower bound on its brightness.
 
-In the **Mac app**, drop the photos or their folder on the window, check **Save as** and press **Fuse … Photos & Save**. The EXR opens in *Inspect*. The adjacent `NAME.project.json` holds settings, paths and the report. Keep it with the image, photos and masks when [moving a project](docs/app/projects.md#moving-a-project).
+In the **Mac app**, drop the photos or their folder on the window, check **Save as** and press the **Fuse … Photos & Save** button. The EXR opens in *Inspect*. The adjacent `NAME.project.json` holds settings, paths and the report. Keep it with the image, photos and masks when [moving a project](docs/app/projects.md#moving-a-project).
 
 On the **command line**, run this in a folder containing one bracket. Change the extension to match your camera.
 

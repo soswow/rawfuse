@@ -567,6 +567,10 @@ func testProject() async throws {
     check(!opened.isResultCurrent, "a missing photo")
     opened.brackets[0].photos.removeLast()
     opened.result = setup.result
+    let photo = opened.brackets[0].photos[0], shot = try FileManager.default.attributesOfItem(atPath: photo.path)[.modificationDate]!
+    try FileManager.default.setAttributes([.modificationDate: Date.now + 3600], ofItemAtPath: photo.path)
+    check(opened.isResultCurrent, "a camera whose clock is ahead")
+    try FileManager.default.setAttributes([.modificationDate: shot], ofItemAtPath: photo.path)
     opened.white = .reference
     try opened.save(to: file)
     var again = FuseSetup()

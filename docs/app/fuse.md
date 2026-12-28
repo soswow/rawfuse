@@ -67,7 +67,7 @@ The other fields appear on every bracket but the first:
 : When this is on, which is the default, rawfuse measures the strength of the filter by comparing these photos with another bracket. Turn it off to type the strength yourself.
 
 **Strength in stops**
-: For a manual strength, enter a number from 0 to 64, such as `9.8`, or three values in that range as `R,G,B`. Complete the field before saving or fusing.
+: For a manual strength, enter a number from 0 to 64, such as `9.8`, or three as `R,G,B`, because dark filters are rarely equally dark for all three colours. Complete the field before saving or fusing.
 
 **Compare with**
 : The bracket without a filter that this one is compared with to measure the filter. It is shown when there is more than one to choose from. By default it is the nearest one above. If the sun is in the picture, choose a bracket in which the sun is visible too, because both then contain the same proportion of glare.
@@ -156,7 +156,7 @@ The defaults suit most brackets. Click the heading *Settings* to show or hide th
 
 ![The command that the app runs](../img/p-command.webp){.panel}
 
-Click this heading to see the equivalent command for the current settings. In Terminal, change the output name to avoid replacing the existing image. The CLI writes a separate JSON report. If there are several brackets or a mask, the command reads them from the project file with [`--groups`](#opt-groups), so save the project before you run it.
+Click this heading to see the equivalent command for the current settings. In Terminal, change the output name so that the existing image is not replaced. The command line writes its report to a separate JSON file. If there are several brackets or a mask, the command reads them from the project file with [`--groups`](#opt-groups), so save the project before you run it.
 
 (app-bar)=
 ## The Fuse button

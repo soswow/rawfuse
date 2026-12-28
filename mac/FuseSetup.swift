@@ -499,9 +499,10 @@ struct FuseSetup: Equatable {
         guard let result, [digest(for: result.url), digest()].contains(result.digest) else { return false }
         func date(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
         guard let made = date(result.url) else { return false }
+        // A photo's date comes from the camera, whose clock may be ahead, so only its presence counts.
         return brackets.allSatisfy { bracket in
-            let masks = roles(for: bracket).compactMap { bracket.masks[$0] }
-            return (bracket.photos + masks).allSatisfy { date($0).map { $0 <= made } ?? false }
+            bracket.photos.allSatisfy { date($0) != nil } &&
+                roles(for: bracket).compactMap { bracket.masks[$0] }.allSatisfy { date($0).map { $0 <= made } ?? false }
         }
     }
 

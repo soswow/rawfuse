@@ -124,7 +124,7 @@ Raise every value below F to F. F must be positive. This is off by default: in d
 (opt-response)=
 ### `--response auto|linear|REPORT.json`
 
-Real sensors are not perfectly linear: in bright tones, many read a few percent too high or too low. **`auto`** measures this deviation from the photos and corrects it if the measurement is reliable. `linear` corrects nothing. The path of a report or project uses the deviation measured in another bracket from the same camera at the same ISO. This helps with scenes full of moving water or leaves. Supply a `.json` file with at least one applied response fit. For an ISO missing from that report, rawfuse warns and assumes a linear response.
+Real sensors are not perfectly linear: in bright tones, many read a few percent too high or too low. **`auto`** measures this deviation from the photos and corrects it if the measurement is reliable. `linear` corrects nothing. The path of a report or project uses the deviation measured in another bracket from the same camera at the same ISO. This helps with scenes full of moving water or leaves, in which it cannot be measured. Supply a `.json` file with at least one applied response fit. For an ISO missing from that report, rawfuse warns and assumes a linear response.
 
 (opt-saturation)=
 ### `--saturation auto|metadata|DN`
