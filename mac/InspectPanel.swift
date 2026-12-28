@@ -21,7 +21,7 @@ struct InspectPanel: View {
                                 }
                             }.toggleStyle(.checkbox).help(flag.name)
                         }
-                    } else { Text("This file has no flags. Fuse with “Save noise, flags and sources too” to record them.").foregroundStyle(.secondary) }
+                    } else { Text("This file has no flags. Fuse with “Save flags and sources too” to record them.").foregroundStyle(.secondary) }
                 }
                 if let warnings = image.report?.warnings, !warnings.isEmpty {
                     Section("Warnings from the fuse") { ForEach(Array(warnings.enumerated()), id: \.offset) { Text($0.element).font(.callout).textSelection(.enabled) } }

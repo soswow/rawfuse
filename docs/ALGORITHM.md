@@ -229,7 +229,8 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 **Luminance.** The scene luminance behind a rate is `C · N² · L` cd/m². From ISO 12232's saturation-based speed (`S = 78 / H`) and the usual sensor exposure `H = 0.65 · Lv · t / N²`, the nominal constant is `C = 78 / (100 · 0.65) = 1.2`. Cameras rate their ISO differently and lenses lose light, so the nominal value can be half a stop or more off. `tools/colorchecker.py --lux` measures `C` for a camera and lens; pass it with `--luminance-constant`. With either option the report's `white_luminance` and the EXR's standard `whiteLuminance` give the cd/m² of a neutral 1.0 under any `--normalize`, so a `geomean` file can be converted later. An ND or manual lens that records no aperture needs `--f-number`. Vignetting without a flat field, and light loss the f-number does not describe, stay in the values.
 
 - Signed linear output is preserved. `--floor F` applies a positive minimum to every channel after the flat field, colour and normalization, and counts affected pixels.
-- The EXR is float32 (half overflows for bright light sources), ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
+- R, G and B are half floats when every value is within ±65504, the largest half, and float32 otherwise: a bright light source can overflow half, mostly with `--normalize none` or `luminance`. A `--floor` below 6.1e-5, where half loses precision, also keeps float32. Half rounds by at most 1 part in 2048. The report's `pixel_type` is `half` or `float`. Variances are always float32, since most are too small for half.
+- The EXR is ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
 - Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published atomically with hard links, or by renaming on file systems without them.
 
 ## Outputs
@@ -254,9 +255,11 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 
 A non-DNG capture date is LibRaw's local wall-clock timestamp, formatted as local time. For dated bad-pixel entries that wall-clock time becomes UTC through the DNG's `OffsetTimeOriginal` (or `OffsetTime`), else `--camera-timezone`; with neither, the capture time counts as unknown and every dated entry applies. The report gives `capture_utc` and `capture_time_source` per input.
 
-### Auxiliary channels (`--aux`)
+### Auxiliary channels (`--flags`, `--variance`)
 
-- `var.R`, `var.G`, `var.B`: variance of the output values.
+`--variance` adds the first, `--flags` the others and `--aux` all of them.
+
+- `var.R`, `var.G`, `var.B`: variance of the output values (float32).
 - `frames`: number of frames that contributed (half float).
 - `flags` (UINT bit field): bit 0 `LOWER_BOUND`, 1 `FROM_ND`, 2 `MOVING`, 3 `FILLED`, 4 `MISSING`, 5 `INCONSISTENT`, 6 `FLOORED`, 7 `ADJACENT_CLIP_FALLBACK`, 8 `UNCOVERED`, 9 `RECONSTRUCTED`, 10 `EDGE_RATIO`. `FROM_ND` marks any attenuated group's contribution. Repair, highlight and demosaic donors are included, and for `EDGE_RATIO` pixels every site the log-space estimate read.
 - `source` (UINT): 1-based group ID in manifest order (1 for positional frames), 0 for no source, 65535 for mixed sources. RGB source IDs include repair, highlight and demosaic dependencies, including the rim behind a reconstructed highlight and the wider window of a steep-edge estimate.

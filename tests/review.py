@@ -13,7 +13,7 @@ import sys
 import tempfile
 import unittest
 
-from synthetic import BLACK, SIZE, WHITE, close, dng, opcode, read_exr
+from synthetic import BLACK, SIZE, WHITE, as_half, close, dng, opcode, read_exr
 
 
 EXE = str(Path(sys.argv.pop(1)).resolve())
@@ -176,7 +176,7 @@ class ReviewTests(ReviewBase):
         _, rgb = self.fuse("highlight", "--groups", manifest, "--aux", "--space", "aces",
                            "--wb", "custom:1,2,1", "--matrix", "custom:" + str(matrix))
         i = 10 * SIZE + 10
-        close(rgb["R"][i], 0.8)  # Custom WB 1,2,1 is applied as 0.5,1,0.5
+        close(rgb["R"][i], 0.8, 5e-4)  # Custom WB 1,2,1 is applied as 0.5,1,0.5
         self.assertEqual(rgb["source"][i], 65535)
         self.assertEqual(rgb["flags"][i] & (1 | 2), 1 | 2)
 
@@ -409,6 +409,39 @@ class ReviewTests(ReviewBase):
         self.assertTrue(any("levels differ between frames" in w for w in report["warnings"]))
         self.assertEqual([i["black_level"][0] for i in report["inputs"]], [4096, 4596])
 
+    def test_flags_and_variance_are_separate(self):
+        frame = self.folder / "extras.dng"
+        dng(frame, (1, 1), lambda y, x, c: 1 if x < SIZE // 2 else 0.1)
+        flags, variance = {"flags", "frames"}, {"var.R", "var.G", "var.B"}
+        for demosaic in ("bilinear", "splat"):
+            with self.subTest(demosaic=demosaic):
+                images = {name: self.fuse(f"{demosaic}-{name}", frame, "--demosaic", demosaic, *([f"--{name}"] if name != "none" else []))[1]
+                          for name in ("none", "flags", "variance", "aux")}
+                every = images["aux"]
+                sources = set(every) & {"source"}
+                for name, extra in (("none", set()), ("flags", flags | sources), ("variance", variance), ("aux", flags | sources | variance)):
+                    self.assertEqual(set(images[name]), set("RGB") | extra)
+                    for channel, values in images[name].items():
+                        self.assertEqual(values, every[channel])
+                self.assertTrue(any(every["flags"]) and any(every["var.G"]))
+
+    def test_colour_is_half_when_it_fits(self):
+        # A rate of 0.1 at 1/1000000 s is 100000, more than half can hold.
+        frame = self.folder / "short.dng"
+        dng(frame, (1, 1000000), lambda y, x, c: 0.1 if x < SIZE // 2 else 0.01)
+        for name, half, *args in (("fits", True), ("overflows", False, "--normalize", "none"),
+                                  ("tiny-floor", False, "--floor", "1e-8"), ("floor", True, "--floor", "1e-4")):
+            with self.subTest(name=name):
+                report, rgb = self.fuse(name, frame, "--aux", *args)
+                attributes, _ = read_exr(self.folder / (name + ".exr"))
+                channels = attributes["channels"][1]
+                self.assertIn(b"\0G\0" + bytes([1 if half else 2, 0, 0, 0]), channels)
+                self.assertIn(b"\0var.G\0" + bytes([2, 0, 0, 0]), channels)
+                self.assertEqual(report["pixel_type"], "half" if half else "float")
+                scale = 1e6 if name == "overflows" else 1
+                for x, value in ((8, 0.1), (SIZE - 8, 0.01)):
+                    close(rgb["G"][40 * SIZE + x] / (value * scale), 1, 3e-3)
+
     def test_later_group_without_contribution_mask_only_fills(self):
         base, nd = self.folder / "base.dng", self.folder / "nd.dng"
         dng(base, (1, 10), lambda y, x, c: 1 if x < 64 else 0.2)
@@ -422,7 +455,7 @@ class ReviewTests(ReviewBase):
         (self.folder / "app.groups.json").write_text(json.dumps(kept))
         self.assertEqual(self.fuse("kept", "--groups", self.folder / "app.groups.json", "--aux")[1]["R"], rgb["R"])
         row = 40 * SIZE
-        close(rgb["G"][row + 20], 1.2)  # The clipped base is filled from the filtered group.
+        close(rgb["G"][row + 20], 1.2, 5e-4)  # The clipped base is filled from the filtered group.
         close(rgb["G"][row + 100], 0.2)  # Clean base sites are kept.
         self.assertEqual([rgb["source"][row + x] for x in (20, 100)], [2, 1])
 
@@ -767,7 +800,7 @@ class ReviewTests(ReviewBase):
         self.assertEqual(report["merge"]["missing_fraction"], 0)
         for c in "RGB":
             for i in range(size * size):
-                close(splat[c][i], mosaic[c][i], 1e-5 * mosaic[c][i])
+                close(splat[c][i], mosaic[c][i], 1e-3 * mosaic[c][i])  # Both are rounded to half
                 self.assertEqual(splat["frames"][i], 3)
 
     def test_splat_reads_each_colour_where_a_moved_frame_measured_it(self):
@@ -1500,7 +1533,7 @@ class ColourTests(ReviewBase):
                 for trace in report["explain"]:
                     i = trace["row"] * SIZE + trace["col"]
                     for value, channel in zip(trace["output_rgb"], "RGB"):
-                        self.assertEqual(value, rgb[channel][i])
+                        self.assertEqual(as_half(value), rgb[channel][i])
                     # The printed steps reproduce the pixel.
                     balanced = [v * w for v, w in zip(trace["camera_rgb"], report["white_balance"]["multipliers"])]
                     for value, expected in zip(times(report["matrix"]["values"], balanced), trace["output_rgb"]):

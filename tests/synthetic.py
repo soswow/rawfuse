@@ -195,6 +195,10 @@ def read_exr(path):
     return attrs, channels
 
 
+def as_half(value):
+    return struct.unpack("<e", struct.pack("<e", value))[0]
+
+
 def close(actual, expected, tolerance=1e-4):
     if not math.isclose(actual, expected, rel_tol=tolerance, abs_tol=tolerance):
         raise AssertionError(f"{actual} differs from {expected} (tolerance {tolerance})")
@@ -262,7 +266,7 @@ def main(exe, folder):
     assert not signed["flags"][1000] & 64
     report, (_, floor) = fuse("floor", shadow, "--floor", "0.0005", "--aux")
     for channel in "RGB":
-        close(floor[channel][1000], 0.0005, 1e-7)
+        assert floor[channel][1000] == as_half(0.0005)
     assert report["merge"]["floored_fraction"] == 1
     assert floor["flags"][1000] & 64
     fuse("invalid-floor", a, "--floor", "0", error="--floor requires a positive float32 value")
@@ -275,28 +279,28 @@ def main(exe, folder):
     fuse("hardlinked", a, linked, error="duplicate input frame")
 
     _, (_, clipped) = fuse("clip", a, "--high", "0.65", "--highlights", "bound")
-    close(clipped["R"][1000], 0.7)  # The sole near-white reading remains available.
+    close(clipped["R"][1000], 0.7, 5e-4)  # The sole near-white reading remains available.
     matrix = folder / "matrix.txt"
     matrix.write_text("0 1 0\n1 0 0\n0 0 1\n")
     report, (header, transformed) = fuse("colour", a, "--space", "aces", "--wb", "custom:2,1,3",
                                          "--matrix", f"custom:{matrix}", "--demosaic", "mhc")
     assert "chromaticities" in header and report["matrix"]["values"][0] == [0, 1, 0]
     for c, expected in zip("RGB", (0.4, 1.4, 1.2)):
-        close(transformed[c][1000], expected)
+        close(transformed[c][1000], expected, 5e-4)
 
     sat = folder / "saturated.dng"
     dng(sat, (1, 5), lambda y, x, c: 1 if x < 8 else 0.5)
     _, (_, highlight) = fuse("highlight", sat, "--space", "aces", "--wb", "custom:2,1,3",
                               "--matrix", f"custom:{matrix}", "--aux", "--highlights", "neutral")
     for c in "RGB":
-        close(highlight[c][2 * SIZE + 2], 3 * 0.999)  # The clipping threshold, at the default margin
+        close(highlight[c][2 * SIZE + 2], 3 * 0.999, 5e-4)  # The clipping threshold, at the default margin
     assert highlight["flags"][2 * SIZE + 2] & 1
     # Reconstruction gives the fully clipped area the rim's colour (equal raw
     # values) at the lowest level its bounds allow.
     _, (_, highlight) = fuse("highlight-rim", sat, "--space", "aces", "--wb", "custom:2,1,3",
                               "--matrix", f"custom:{matrix}", "--aux")
     for c, expected in zip("RGB", (1, 2, 3)):
-        close(highlight[c][2 * SIZE + 2], expected * 0.999)
+        close(highlight[c][2 * SIZE + 2], expected * 0.999, 5e-4)
     assert highlight["flags"][2 * SIZE + 2] & 1
 
     edge_short = folder / "edge-short.dng"

@@ -106,7 +106,8 @@ class ColorCheckerTests(unittest.TestCase):
     def test_spydercheckr_and_a_mistaken_chart(self):
         image, corners = self.chart(cc.published("spydercheckr24"), (6, 4))
         result = self.check(image, "--corners", *corners, "--chart", "spydercheckr24")
-        self.assertLess(result["summary"]["as_rendered"]["max"], 0.05)
+        # Flat patches without noise show the rounding to half floats.
+        self.assertLess(result["summary"]["as_rendered"]["max"], 0.1)
         self.assertIsNone(result["warning"])
         # Taken for the other chart, or marked from another corner, it is recognized.
         wrong = self.check(image, "--corners", *corners)
@@ -116,7 +117,7 @@ class ColorCheckerTests(unittest.TestCase):
         self.assertEqual(turned["suggestion"]["chart"], "spydercheckr24")
         fixed = [f"{y},{x}" for y, x in turned["suggestion"]["corners"]]
         self.assertLess(self.check(image, "--corners", *fixed, "--chart", "spydercheckr24")["summary"]
-                        ["as_rendered"]["max"], 0.05)
+                        ["as_rendered"]["max"], 0.1)
 
     def test_glare_is_measured_and_removed(self):
         reference = cc.published("classic")

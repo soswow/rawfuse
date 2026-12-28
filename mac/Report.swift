@@ -58,6 +58,7 @@ struct Report: Decodable {
     let rawfuseVersion: String
     let command: [String]?
     let workingDirectory: String?
+    let pixelType: String?  // Of the colour: half or float
     let inputs: [Input]
     let groups: [Group]
     let width, height: Int

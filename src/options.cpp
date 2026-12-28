@@ -93,7 +93,9 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --allow-scene-drift                 Keep a manual group ev despite measured scene drift
   --write-cfa PATH                    Diagnostic mosaic EXR
   --explain ROW,COL                   Print how one pixel got its value; repeatable
-  --aux                               Include variance, frame count and flags
+  --flags                             Include flags, frame count and source channels
+  --variance                          Include each colour's noise variance; doubles the size or more
+  --aux                               Both --flags and --variance
   --threads N                         Worker limit (all logical cores)
   -v                                  Also list each frame as it is read
   -q, --quiet                         Print only warnings and errors
@@ -174,7 +176,9 @@ Options parseOptions(int argc, char** argv) {
             if (!o.cameraOffset) throw std::runtime_error("--camera-timezone expects +HH:MM or -HH:MM, got " + value);
         }
         else if (key == "--no-deghost") o.deghost = false;
-        else if (key == "--aux") o.aux = true;
+        else if (key == "--aux") o.flags = o.variance = true;
+        else if (key == "--flags") o.flags = true;
+        else if (key == "--variance") o.variance = true;
         else if (key == "--force") o.force = true;
         else if (key == "-v") o.verbose = true;
         else if (key == "-q" || key == "--quiet") o.quiet = true;

@@ -820,7 +820,7 @@ void fuse(Options o, Warnings& warnings) {
         t.camera = probe.camera;
         t.edge = probe.edge;
         for (size_t c = 0; c < 3; ++c) t.output[c] = output.rgb[i * 3 + c];
-        t.flags = o.aux ? output.flags[i] : t.aligned.flags | (t.edge ? edgeRatio : 0);
+        t.flags = o.flags ? output.flags[i] : t.aligned.flags | (t.edge ? edgeRatio : 0);
         printExplanation(std::cout, t, context);
         explained.push_back(explanationReport(t, context));
     }
@@ -832,7 +832,7 @@ void fuse(Options o, Warnings& warnings) {
     const auto size = ref.orientation.upright(ref.layout);
     turnUpright(output, ref.layout, ref.orientation, o.threads);
     StagedFile imageFile(o.output), reportFile(o.report);
-    writeImage(imageFile.path(), size, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
+    const bool half = writeImage(imageFile.path(), size, output, ref, colour, scale, referenceAperture, whiteLuminance, o);
     time.mark("write_exr");
 
     Json inputs = Json::array();
@@ -862,6 +862,7 @@ void fuse(Options o, Warnings& warnings) {
         {"rawfuse_version", RAWFUSE_VERSION}, {"command", o.command},
         {"working_directory", fs::current_path().string()}, {"inputs", std::move(inputs)},
         {"reference_frame", ref.inputIndex + 1}, {"width", size.width}, {"height", size.height},
+        {"pixel_type", half ? "half" : "float"},
         // Positions of calibration blocks, lenses, shutter bands and motion are the sensor's.
         {"orientation", {{"method", o.orientation}, {"exif", ref.orientation.exif()}, {"recorded_exif", ref.recorded.exif()},
                          {"sensor_width", ref.layout.width}, {"sensor_height", ref.layout.height}}},
@@ -915,7 +916,8 @@ void fuse(Options o, Warnings& warnings) {
             << percent(stats["moving_fraction"].get<double>()) << " motion-rejected samples, "
             << percent(stats["inconsistent_fraction"].get<double>()) << " inconsistent";
     status.done(outcome.str());
-    status.done("wrote " + o.output.string() + " (" + (o.space == "aces" ? "ACES AP0" : "camera RGB") + ") and " +
+    status.done("wrote " + o.output.string() + " (" + (o.space == "aces" ? "ACES AP0" : "camera RGB") +
+           (half ? ", half float" : ", 32-bit float") + ") and " +
            o.report.string() + (o.writeCfa.empty() ? "" : " and " + o.writeCfa.string()) + " in " +
            fixed(time.values["total"].get<double>(), 1) + " s" +
            (warnings.empty() ? "" : "; " + std::to_string(warnings.size()) +

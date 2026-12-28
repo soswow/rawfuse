@@ -43,14 +43,15 @@ func testCommand() throws {
     equal(name("a_1.dng", "b_2.dng"), "a_1-b_2")
     equal(setup.problem, nil)
     let out = URL(filePath: "/x/o.exr")
-    equal(setup.arguments(output: out, force: false), ["-o", "/x/o.exr", "--aux"] + photos.map(\.path))
+    equal(setup.arguments(output: out, force: false), ["-o", "/x/o.exr", "--flags"] + photos.map(\.path))
+    check(!setup.noise && setup.recipe.contains("--aux"), "no noise unless asked, and images of earlier versions stay valid")
     setup.white = .illuminant
     check(setup.problem != nil, "a light needs a name")
     setup.whiteText = " D55 "
     setup.align = .apply
     setup.other = "--noise '3e-5,2e-8' --threads 2"
     setup.removeFringes = false
-    equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--ca", "off", "--align", "apply", "--aux", "--noise", "3e-5,2e-8", "--threads", "2"])
+    equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--ca", "off", "--align", "apply", "--flags", "--noise", "3e-5,2e-8", "--threads", "2"])
 
     setup.addBracket()
     equal(setup.problem, "“bracket 2” has no photos.")
@@ -347,6 +348,12 @@ func testFuseAndExplain() async throws -> LoadedImage {
     setup.add(photos)
     let output = folder.appending(path: "it's fused.exr")
     try await fuse(setup, output)
+    let plain = try LoadedImage(url: output)
+    check(try plain.flags != nil && plain.read(row: 9, col: 13).noise == nil, "flags without the noise")
+    let without = setup.recipe
+    setup.noise = true
+    check(setup.recipe != without, "the noise needs another fuse")
+    try await fuse(setup, output)
     let image = try LoadedImage(url: output)
     equal(image.space, .aces)
     equal(image.report?.inputs.count, 3)
@@ -572,12 +579,16 @@ func testOldProject() async throws {
     try await fuse(setup, output)
     var root = try JSONSerialization.jsonObject(with: Data(contentsOf: new)) as! [String: Any]
     root["result"] = ["file": "old project.exr", "made_from": setup.digest]
+    var settings = root["settings"] as! [String: Any]
+    settings["noise"] = nil  // It came with aux
+    root["settings"] = settings
     try JSONSerialization.data(withJSONObject: root).write(to: old)
     try FileManager.default.removeItem(at: new)
     check(setup.recipe.starts(with: ["--groups", "/.groups.json", "-o", "/"]), "the digests of earlier versions stay valid")
     var opened = FuseSetup()
     try opened.load(old)
     check(opened.isResultCurrent && !opened.isEdited && opened.file == nil && opened.isKnown, "opened")
+    check(opened.aux && !opened.noise, "the noise stays off")
     equal(opened.projectURL?.path, new.path)
     try opened.save(to: new)
     for file in [old, FuseSetup.oldReport(of: output)] { try FileManager.default.removeItem(at: file) }

@@ -842,8 +842,8 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
     Output output;
     output.rgb.resize(layout.size() * 3);
     for (const auto& p : o.explain) output.probes[layout.index(p.row, p.col)];
-    if (o.aux) {
-        output.variance.resize(layout.size() * 3);
+    if (o.variance) output.variance.resize(layout.size() * 3);
+    if (o.flags) {
         output.frames.resize(layout.size());
         output.flags.resize(layout.size());
         if (!sources.empty()) output.sources.resize(layout.size());
@@ -858,7 +858,7 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                 const float floor = float(o.outputFloor);
                 std::fill_n(output.rgb.data() + i * 3, 3, floor);
                 flooredRow += floor > 0;
-                if (o.aux) output.flags[i] = pixel[0].flags | (floor > 0 ? floored : 0);
+                if (o.flags) output.flags[i] = pixel[0].flags | (floor > 0 ? floored : 0);
                 continue;
             }
             RGB camera{};
@@ -883,7 +883,7 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                     anyFloor = true;
                 }
                 output.rgb[i * 3 + c] = float(value);
-                if (!o.aux) continue;
+                if (!o.flags && !o.variance) continue;
                 double variance = 0;
                 for (size_t k = 0; k < 3; ++k) {
                     const double weight = transform[c][k] * scale;
@@ -896,11 +896,12 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                     const uint32_t contributor = sources.empty() ? 0 : sources[i * 3 + k];
                     if (contributor) source = !source || source == contributor ? contributor : mixedSource;
                 }
+                if (!o.variance) continue;
                 if (!std::isfinite(float(variance))) throw std::runtime_error("output variance overflows float32");
                 output.variance[i * 3 + c] = float(variance);
             }
             flooredRow += anyFloor;
-            if (o.aux) {
+            if (o.flags) {
                 output.frames[i] = frames;
                 output.flags[i] = flags | (anyFloor ? floored : 0);
                 if (!sources.empty()) output.sources[i] = source;
@@ -919,8 +920,8 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
     Output output;
     output.rgb.resize(layout.size() * 3);
     for (const auto& p : o.explain) output.probes[layout.index(p.row, p.col)];
-    if (o.aux) {
-        output.variance.resize(layout.size() * 3);
+    if (o.variance) output.variance.resize(layout.size() * 3);
+    if (o.flags) {
         output.frames.resize(layout.size());
         output.flags.resize(layout.size());
         if (!sources.empty()) output.sources.resize(layout.size());
@@ -944,7 +945,7 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 const float floor = float(o.outputFloor);
                 std::fill_n(output.rgb.data() + i * 3, 3, floor);
                 flooredRow += floor > 0;
-                if (o.aux) output.flags[i] = sites[i].flags | (floor > 0 ? floored : 0);
+                if (o.flags) output.flags[i] = sites[i].flags | (floor > 0 ? floored : 0);
                 continue;
             }
             std::array<Kernel, 3> kernels;
@@ -1015,7 +1016,7 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                     anyFloor = true;
                 }
                 output.rgb[i * 3 + c] = float(value);
-                if (!o.aux) continue;
+                if (!o.flags && !o.variance) continue;
                 std::array<std::pair<size_t, double>, 48> combined{};
                 int count = 0;
                 for (int k = 0; k < 3; ++k) {
@@ -1050,11 +1051,12 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 for (int k = 0; k < 3; ++k)
                     if (transform[c][k] != 0)
                         for (int j = 0; j < edgeUsed[k].size; ++j) depend(edgeUsed[k].index[j]);
+                if (!o.variance) continue;
                 if (!std::isfinite(float(variance))) throw std::runtime_error("output variance overflows float32");
                 output.variance[i * 3 + c] = float(variance);
             }
             flooredRow += anyFloor;
-            if (o.aux) {
+            if (o.flags) {
                 output.frames[i] = frames;
                 output.flags[i] = flags | (anyFloor ? floored : 0) | (edge ? edgeRatio : 0);
                 if (!sources.empty()) output.sources[i] = source;

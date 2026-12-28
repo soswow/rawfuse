@@ -61,7 +61,7 @@ struct Options {
     double fNumber = 0;  // For frames that record none
     std::vector<struct Point> explain;
     std::optional<int> cameraOffset;  // --camera-timezone, seconds east of UTC
-    bool deghost = true, aux = false, force = false, verbose = false, quiet = false, allowSceneDrift = false;
+    bool deghost = true, flags = false, variance = false, force = false, verbose = false, quiet = false, allowSceneDrift = false;
 };
 
 struct Rect { int top, left, bottom, right; };
@@ -579,7 +579,8 @@ std::vector<float> readImage(const fs::path&, const RawFrame&, int& channels, bo
 int imageChannels(const fs::path&, const RawFrame&);
 // Turns the output from sensor order to upright.
 void turnUpright(Output&, const Layout& sensor, const Orientation&, unsigned threads);
-void writeImage(const fs::path&, const Layout&, const Output&, const RawFrame&, const Colour&,
+// Colour is written as half floats when they hold every value, else as 32-bit; returns whether they do.
+bool writeImage(const fs::path&, const Layout&, const Output&, const RawFrame&, const Colour&,
                 double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options&);
 void writeCfa(const fs::path&, const Layout&, const std::vector<Site>&, const Options&,
               const std::vector<uint32_t>& sources);

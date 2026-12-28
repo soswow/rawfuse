@@ -118,7 +118,8 @@ struct FuseSetup: Equatable {
     var luminanceConstant = "", fNumber = ""
     var demosaic = Demosaic.bilinear
     var removeFringes = true
-    var aux = true
+    var aux = true     // Flags, frame counts and sources
+    var noise = false  // Its three channels take more space than the image
     var other = ""
 
     static let rawExtensions: Set<String> = ["dng", "cr2", "cr3", "nef", "nrw", "arw", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "raw"]
@@ -323,13 +324,13 @@ struct FuseSetup: Equatable {
         var space: String?, white: SavedWhite?
         var luminance_constant, f_number, other_options: String?
         var matrix: MatrixChoice?, brightness: Brightness?, demosaic: Demosaic?, align: Align?
-        var remove_fringes, aux: Bool?
+        var remove_fringes, aux, noise: Bool?  // Earlier versions saved the noise with aux
     }
     private var settings: Settings {
         let typed = brightness == .luminance
         return Settings(space: space, white: .parts(WhiteSetting(self)), luminance_constant: typed ? luminanceConstant : nil, f_number: typed ? fNumber : nil,
                         other_options: other.isEmpty ? nil : other, matrix: matrix, brightness: brightness, demosaic: demosaic, align: align,
-                        remove_fringes: removeFringes, aux: aux)
+                        remove_fringes: removeFringes, aux: aux, noise: noise)
     }
     /// Takes over a file's settings. What it leaves out goes back to the default.
     private mutating func apply(_ settings: Settings) throws {
@@ -347,7 +348,8 @@ struct FuseSetup: Equatable {
         (space, matrix, brightness) = (settings.space ?? standard.space, settings.matrix ?? standard.matrix, settings.brightness ?? standard.brightness)
         (luminanceConstant, fNumber) = (settings.luminance_constant ?? "", settings.f_number ?? "")
         (demosaic, align) = (settings.demosaic ?? standard.demosaic, settings.align ?? standard.align)
-        (removeFringes, aux, other) = (settings.remove_fringes ?? standard.removeFringes, settings.aux ?? standard.aux, settings.other_options ?? "")
+        (removeFringes, other) = (settings.remove_fringes ?? standard.removeFringes, settings.other_options ?? "")
+        (aux, noise) = (settings.aux ?? standard.aux, settings.noise ?? standard.noise)
     }
 
     private var options: [String] {
@@ -364,7 +366,8 @@ struct FuseSetup: Equatable {
         add("--demosaic", demosaic.rawValue, unless: "bilinear")
         if !removeFringes { args += ["--ca", "off"] }
         add("--align", align.rawValue, unless: "off")
-        if aux { args.append("--aux") }
+        if aux { args.append("--flags") }
+        if noise { args.append("--variance") }
         return args + Self.words(other)
     }
 
@@ -448,7 +451,9 @@ struct FuseSetup: Equatable {
             if let i = command.firstIndex(of: "--groups"), i + 1 < command.count { command.remove(at: i + 1) }  // Its name has changed
             return command
         }
-        return FusedResult(url: url, digest: command.map(plain) == plain(arguments(output: url, force: false)) ? digest : "", report: report)
+        let wanted = plain(arguments(output: url, force: false))
+        let isSame = command.map(plain).map { $0 == wanted || $0.map { $0 == "--aux" ? "--flags" : $0 } == wanted } ?? false  // Saving the noise too made no other image
+        return FusedResult(url: url, digest: isSame ? digest : "", report: report)
     }
     private var groups: [[String: Any]] {
         brackets.enumerated().map { index, bracket in
@@ -572,7 +577,7 @@ struct FuseSetup: Equatable {
     var recipe: [String] {
         let brackets = needsManifest ? try? JSONSerialization.data(withJSONObject: groups, options: .sortedKeys) : nil
         // The words of the first version, so that its projects still fit their images.
-        return (needsManifest ? ["--groups", "/.groups.json"] : []) + ["-o", "/"] + options + plainPhotos + [brackets.map { String(decoding: $0, as: UTF8.self) } ?? ""]
+        return (needsManifest ? ["--groups", "/.groups.json"] : []) + ["-o", "/"] + options.map { $0 == "--flags" ? "--aux" : $0 } + plainPhotos + [brackets.map { String(decoding: $0, as: UTF8.self) } ?? ""]
     }
 
     /// Names the recipe in a project file.

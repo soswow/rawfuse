@@ -44,7 +44,7 @@ struct PixelReading: Equatable {
         let bits = UInt32(values["flags"] ?? 0)
         return Flag.all.filter { bits & (1 << UInt32($0.id)) != 0 }
     }
-    /// One standard deviation per colour, when the file was fused with --aux.
+    /// One standard deviation per colour, when the file was fused with --variance.
     var noise: [Double]? {
         let variance = ["var.R", "var.G", "var.B"].compactMap { values[$0] }
         return variance.count == 3 ? variance.map { $0.squareRoot() } : nil

@@ -104,7 +104,11 @@ struct Explanation {
         let report = try Report.decode(Data(contentsOf: output.deletingPathExtension().appendingPathExtension("json")))
         guard let trace = report.explain?.first else { throw Failure("rawfuse returned no explanation.") }
         let shown = image.rgb(row: row, col: col)
-        let same = (0..<3).allSatisfy { abs(trace.outputRgb[$0] - Double(shown[$0])) <= 1e-5 * max(1e-6, abs(trace.outputRgb[$0])) }
+        let isHalf = image.report?.pixelType == "half"  // Rounded to 11 bits, or to steps of 2^-24
+        let same = (0..<3).allSatisfy {
+            let value = trace.outputRgb[$0], rounding = isHalf ? max(0x1p-11 * abs(value), 0x1p-25) : 0
+            return abs(value - Double(shown[$0])) <= rounding + 1e-5 * max(1e-6, abs(value))
+        }
         return Explanation(trace: trace, report: report, matchesImage: same)
     }
 }

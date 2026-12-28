@@ -14,6 +14,8 @@
 #include <OpenEXR/ImfVecAttribute.h>
 #include <OpenImageIO/imageio.h>
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace rawfuse {
@@ -167,7 +169,7 @@ Mask readMask(const fs::path& path, const RawFrame& frame, std::vector<float>* s
     return mask;
 }
 
-void writeImage(const fs::path& path, const Layout& layout, const Output& output,
+bool writeImage(const fs::path& path, const Layout& layout, const Output& output,
                 const RawFrame& ref, const Colour& colour,
                 double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options& o) {
     exr::Header header(layout.width, layout.height);
@@ -176,13 +178,20 @@ void writeImage(const fs::path& path, const Layout& layout, const Output& output
     exr::FrameBuffer buffer;
     constexpr const char* rgbNames[] = {"R", "G", "B"};
     constexpr const char* varNames[] = {"var.R", "var.G", "var.B"};
-    std::vector<imath::half> frameCounts;
+    // Half rounds by at most 1 part in 2048, below the noise, and takes a third of the space.
+    // Variances stay float: most are too small for half, as a tiny --floor is, which must not become 0.
+    std::vector<imath::half> frameCounts, rgb;
+    const bool fits = (o.outputFloor <= 0 || o.outputFloor >= HALF_NRM_MIN) &&
+        std::all_of(output.rgb.begin(), output.rgb.end(),
+                    [](float value) { return std::abs(value) <= HALF_MAX; });
+    if (fits) rgb.assign(output.rgb.begin(), output.rgb.end());
     for (int c = 0; c < 3; ++c) {
-        addChannel(header, buffer, rgbNames[c], exr::FLOAT, output.rgb.data() + c, 3 * sizeof(float), layout.width);
-        if (o.aux)
+        if (fits) addChannel(header, buffer, rgbNames[c], exr::HALF, rgb.data() + c, 3 * sizeof(imath::half), layout.width);
+        else addChannel(header, buffer, rgbNames[c], exr::FLOAT, output.rgb.data() + c, 3 * sizeof(float), layout.width);
+        if (o.variance)
             addChannel(header, buffer, varNames[c], exr::FLOAT, output.variance.data() + c, 3 * sizeof(float), layout.width);
     }
-    if (o.aux) {
+    if (o.flags) {
         frameCounts.reserve(output.frames.size());
         for (const auto count : output.frames) frameCounts.emplace_back(float(std::min(int(count), 65504)));
         addChannel(header, buffer, "frames", exr::HALF, frameCounts.data(), sizeof(imath::half), layout.width);
@@ -193,6 +202,7 @@ void writeImage(const fs::path& path, const Layout& layout, const Output& output
     exr::OutputFile file(path.string().c_str(), header, int(o.threads));
     file.setFrameBuffer(buffer);
     file.writePixels(layout.height);
+    return fits;
 }
 
 void writeCfa(const fs::path& path, const Layout& layout, const std::vector<Site>& sites,
