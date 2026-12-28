@@ -52,7 +52,7 @@ If no bracket measured a pixel properly, a reading next to a clipped pixel is pr
 
 ## Rules
 
-- Relative paths start from the folder of the brackets file, not from the folder in which you run the program. The projects of the Mac app contain full paths.
+- Relative paths start from the folder of the brackets file, not from the folder in which you run the program. The projects of the Mac app use relative paths for files in or below their own folder, and full paths for all others.
 - `name` and `frames` are required for each group.
 - An unknown key is an error, so that typing mistakes are noticed.
 - The file may also hold `chart`, `settings` and `result`, which the Mac app writes. The program ignores them: give the settings as [options](options.md).

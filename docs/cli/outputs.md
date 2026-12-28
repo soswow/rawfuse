@@ -84,7 +84,7 @@ The header of the EXR file records how the image was made. Attributes that do no
 
 | Key | Content |
 |---|---|
-| `command`, `working_directory` | the command line and the folder in which it was run, so that you can repeat it |
+| `command`, `working_directory` | the command line and the folder in which it was run, so that you can repeat it. In a project of the Mac app, the folder is given relative to the project's folder |
 | `inputs` | for each photo: path, exposure, ISO, aperture, black and white level, noise and metadata |
 | `groups` | for each bracket: filter strength, how each exposure step was measured, glare offset, and how many pixels it supplied |
 | `white_balance`, `matrix` | what was used |

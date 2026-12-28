@@ -26,7 +26,7 @@ A project keeps everything about one stack in `….project.json`, beside the res
 - the marks on the colour chart
 - the name of the finished image and the full report about it
 
-Each fuse saves it. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks, only their full paths. If you move or rename their folder, the project no longer finds them.
+Each fuse saves it. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
 
 **File › Open Project…** restores the brackets, the settings and the finished image. The line above the **Fuse** button says whether anything has changed since that image was made:
 
@@ -35,6 +35,14 @@ Each fuse saves it. *Save* (⌘S) saves it without fusing. The project does not 
 The project is also a [brackets file](../cli/groups.md): `rawfuse --groups NAME.project.json` reads the brackets and masks from it. It does not read the settings, so give those as options. The app shows them under *The same on the command line*.
 
 Projects of earlier versions, called `….groups.json`, open too and are saved under the new name.
+
+### Moving a project
+
+Keep the photos, the masks, the image and the project in one folder. You can then move or rename the folder, or copy it to another drive, and the project still opens. The photos and masks may also be in subfolders.
+
+- **Files outside the project's folder** are saved with their full path. If you move them, the project no longer finds them.
+- **Files named under *Other options*** are saved as you typed them. If you move them, correct the path there.
+- **Projects of earlier versions** contain only full paths. Open and save them once *before* you move their folder.
 
 ## What is saved, and when
 
