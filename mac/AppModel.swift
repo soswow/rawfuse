@@ -43,12 +43,25 @@ struct ColourSetup {
     }
     var corners: [CGPoint] = []  // Image x, y: top left, top right, bottom right, bottom left
     var kind = Chart(rawValue: ChartMemory.saved.kind ?? "") ?? .classic
-    var chart: URL?              // Measured reflectances, for Chart.file
+    var bend = CGPoint.zero      // How far a fisheye lens moved the middle of the chart, in pixels
+    var chart: URL? { didSet { if chart != oldValue { fileSize = chart.flatMap(ChartGrid.size) } } }  // Measured reflectances, for Chart.file
+    private var fileSize: ChartGrid.Size?
     var light = Light.image
     var lightName = "", lightRow = "1", lux = ""
     var lightFile: URL?
     var result: ColourResult?
     var measuring = false
+
+    /// Where the patches are, once all corners are marked.
+    var grid: ChartGrid? {
+        let size: ChartGrid.Size? = switch kind {
+        case .classic: .init(rows: 4, cols: 6)
+        case .spydercheckr24: .init(rows: 6, cols: 4)
+        case .file: fileSize
+        }
+        return size.flatMap { ChartGrid(corners, $0, bend: bend) }
+    }
+    mutating func startOver() { (corners, bend, result) = ([], .zero, nil) }
 }
 
 /// A running or finished fuse.
@@ -584,7 +597,7 @@ struct ColourSetup {
             colour.kind = kind
             if let patches = mark.patches { colour.chart = URL(filePath: patches) }
         }
-        (colour.corners, colour.result) = (mark?.corners ?? [], nil)
+        (colour.corners, colour.bend, colour.result) = (mark?.corners ?? [], mark?.bend ?? .zero, nil)
         recalled = chartState
         if let mark, fuse.chart == nil {
             let isEdited = fuse.isEdited
@@ -593,10 +606,10 @@ struct ColourSetup {
         }
     }
 
-    private struct ChartState: Equatable { let kind: ColourSetup.Chart, patches: URL?, corners: [CGPoint] }
-    private var chartState: ChartState { ChartState(kind: colour.kind, patches: colour.chart, corners: colour.corners) }
+    private struct ChartState: Equatable { let kind: ColourSetup.Chart, patches: URL?, corners: [CGPoint], bend: CGPoint }
+    private var chartState: ChartState { ChartState(kind: colour.kind, patches: colour.chart, corners: colour.corners, bend: colour.bend) }
 
-    /// Called when the chart or its corners change, by the user or by opening another image.
+    /// Called when the chart, its corners or its bend change, by the user or by opening another image.
     func rememberChart() {
         guard let image, chartState != recalled else { return }
         recalled = chartState
@@ -605,7 +618,7 @@ struct ColourSetup {
         let photos = fuse.sameView(as: image.sources)
         if colour.corners.count == 4 {
             let mark = ChartMemory.Mark(photos: photos, width: image.width, height: image.height, kind: colour.kind.rawValue,
-                                        patches: colour.kind == .file ? colour.chart?.path : nil, corners: colour.corners)
+                                        patches: colour.kind == .file ? colour.chart?.path : nil, corners: colour.corners, bend: colour.bend == .zero ? nil : colour.bend)
             memory.remember(mark)
             keepChart(mark, photos)
         } else if colour.corners.isEmpty {
@@ -627,23 +640,24 @@ struct ColourSetup {
         guard let python = Tool.python else { error = "The colour check needs Homebrew’s Python: brew install python numpy openimageio"; return }
         let result = scratch.appending(path: "colourcheck.json")
         try? FileManager.default.removeItem(at: result)
-        var arguments = [script.path, image.url.path, "--json", result.path, "--corners"] + colour.corners.map { "\($0.y),\($0.x)" }
+        var arguments = [script.path, image.url.path, "--json", result.path, "--corners"] + colour.corners.map { "\($0.y - 0.5),\($0.x - 0.5)" }  // The tool counts from the middle of the first pixel
         func add(_ name: String, _ value: String) { if !value.isEmpty { arguments.append("--\(name)=\(value)") } }
         if colour.kind != .file { add("chart", colour.kind.rawValue) } else if let chart = colour.chart {
             add("chart", chart.path)
             if colour.light == .named { add("light", colour.lightName.trimmingCharacters(in: .whitespaces)) }
             if colour.light == .file, let file = colour.lightFile { add("light", file.path); add("light-row", colour.lightRow) }
         }
+        if colour.bend != .zero { add("bend", "\(colour.bend.y),\(colour.bend.x)") }
         add("lux", colour.lux.trimmingCharacters(in: .whitespaces))
         colour.measuring = true
-        let tool = helper()
+        let tool = helper(), measuredState = chartState
         Task {
             defer { colour.measuring = false; helpers.removeAll { $0 === tool } }
             do {
                 let log = Lines(), status = try await tool.run(python, arguments) { log.add($0) }
                 guard status == 0 else { throw Failure(log.all.last { !$0.isEmpty } ?? "The colour check failed.") }
                 let measured = try Report.decoder.decode(ColourResult.self, from: Data(contentsOf: result))
-                if self.image === image { colour.result = measured }
+                if self.image === image && chartState == measuredState { colour.result = measured }
             } catch { self.error = error.localizedDescription }
         }
     }

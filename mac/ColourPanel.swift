@@ -24,11 +24,12 @@ struct ColourPanel: View {
         Picker("Chart", selection: $model.colour.kind) { ForEach(ColourSetup.Chart.allCases, id: \.self) { Text($0.name).tag($0) } }
             .onChange(of: model.colour.kind) { model.colour.result = nil }
         let marked = model.colour.corners.count
-        Text(marked < 4 ? "Click the centre of the \(model.colour.kind.corners[marked]), \(marked + 1) of 4." : "All four corners are marked.")
+        Text(marked < 4 ? "Click the centre of the \(model.colour.kind.corners[marked]), \(marked + 1) of 4." : "Every box must lie inside its patch. If a fisheye lens bows the chart, drag the ring in the middle until the boxes are centred.")
         if marked > 0 {
             HStack {
-                Button("Undo Last") { model.colour.corners.removeLast(); model.colour.result = nil }
-                Button("Start Over") { model.colour.corners = []; model.colour.result = nil }
+                Button("Undo Last") { model.colour.corners.removeLast(); (model.colour.bend, model.colour.result) = (.zero, nil) }
+                Button("Start Over") { model.colour.startOver() }
+                if model.colour.bend != .zero { Button("Remove Bend") { (model.colour.bend, model.colour.result) = (.zero, nil); model.rememberChart() } }
             }
         }
     }
@@ -70,7 +71,7 @@ struct ColourPanel: View {
                     Label(kind == model.colour.kind ? "The corners seem to be marked in another order." : "This looks like a \(kind.name).", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                     Button("Measure It That Way") {
                         model.colour.kind = kind
-                        model.colour.corners = suggestion.corners.map { CGPoint(x: $0[1], y: $0[0]) }
+                        model.colour.corners = suggestion.corners.map { CGPoint(x: $0[1] + 0.5, y: $0[0] + 0.5) }
                         model.measureColour()
                     }
                 }

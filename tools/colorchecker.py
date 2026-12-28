@@ -211,8 +211,12 @@ def references(args, illuminant):
     return names, grid, xyz @ adaptation(white / white[1], ACES_WHITE, CAT02).T, f"measured spectra under {light}"
 
 
-def patch_centres(corners, grid):
-    """Centres of the patches by the perspective transform through the four corners."""
+def patch_outlines(corners, grid, bend=(0, 0)):
+    """The four corners of the box in every patch, by the perspective transform through the four corner
+    patches, so that a box is turned and distorted like its patch. A fisheye lens
+    also bows the chart: bend is how far its middle lies from where perspective puts it, in rows and
+    columns. That falls to nothing at the corners with the square of the distance from the middle,
+    the first term of the distortion of any lens, wherever its centre is in the image."""
     rows, cols = grid
     ideal = ((0, 0), (0, cols - 1), (rows - 1, cols - 1), (rows - 1, 0))
     a, b = [], []
@@ -224,31 +228,45 @@ def patch_centres(corners, grid):
     except np.linalg.LinAlgError:
         raise SystemExit("--corners must be four different points that form a quadrilateral")
 
-    def at(r, c):
+    def flat(r, c):
         p = h @ (r, c, 1)
         return p[:2] / p[2]
-    # Boxes cover 40% of the distance to the nearest neighbour, away from patch edges.
-    boxes = []
-    for r in range(rows):
-        for c in range(cols):
-            centre = at(r, c)
-            steps = [np.linalg.norm(at(r + dr, c + dc) - centre) for dr, dc in ((0, .5), (0, -.5), (.5, 0), (-.5, 0))]
-            boxes.append((centre, 0.4 * min(steps) / math.sqrt(2) * 1.4))
-    return boxes
+    middle = (rows - 1) / 2, (cols - 1) / 2
+    height = np.sum((flat(rows - 1, middle[1]) - flat(0, middle[1])) ** 2)
+    width = np.sum((flat(middle[0], cols - 1) - flat(middle[0], 0)) ** 2)
+
+    def at(r, c):
+        away = (height * (r / middle[0] - 1) ** 2 + width * (c / middle[1] - 1) ** 2) / (height + width)
+        return flat(r, c) + (1 - away) * np.array(bend)
+    # Boxes cover 40% of the distance between patches, away from the edges.
+    return [np.array([at(r + dr, c + dc) for dr, dc in ((-.2, -.2), (-.2, .2), (.2, .2), (.2, -.2))])
+            for r in range(rows) for c in range(cols)]
 
 
-def measure(image, grid, corners):
-    """Mean AP0 of every patch, its relative spread, and its box."""
-    height, width = image.shape[:2]
+def covered(outline, shape):
+    """The rows and columns around a box, and which of their pixels are in it."""
+    if not np.all(np.isfinite(outline)):
+        raise SystemExit("--corners must be four different points that form a quadrilateral")
+    if outline.min() < 0 or np.any(outline.max(0) > np.array(shape[:2]) - 1):
+        raise SystemExit("--corners put a patch outside the image")
+    top, left = np.ceil(outline.min(0)).astype(int)
+    bottom, right = np.floor(outline.max(0)).astype(int) + 1
+    y, x = np.mgrid[top:bottom, left:right]
+    sides = np.array([(q[1] - p[1]) * (y - p[0]) - (q[0] - p[0]) * (x - p[1])
+                      for p, q in zip(outline, np.roll(outline, -1, 0))])
+    return (slice(top, bottom), slice(left, right)), np.all(sides >= 0, 0) | np.all(sides <= 0, 0)
+
+
+def measure(image, grid, corners, bend=(0, 0)):
+    """Mean AP0 of every patch, its relative spread, its outline and the pixels in it."""
     result = []
-    for (y, x), half in patch_centres(corners, grid):
-        top, left, bottom, right = (int(round(v)) for v in (y - half, x - half, y + half + 1, x + half + 1))
-        if top < 0 or left < 0 or bottom > height or right > width:
-            raise SystemExit("--corners put a patch outside the image")
-        if min(bottom - top, right - left) < 4:
+    for outline in patch_outlines(corners, grid, bend):
+        where, mask = covered(outline, image.shape)
+        # The area over the longest side is how wide the box is at least.
+        if mask.sum() < 3 * max(np.linalg.norm(outline - np.roll(outline, -1, 0), axis=1).max(), 3):
             raise SystemExit("the patches are only a few pixels wide; photograph the chart larger")
-        box = image[top:bottom, left:right, :3].reshape(-1, 3)
-        result.append((box.mean(0), box[:, 1].std() / max(abs(box[:, 1].mean()), 1e-12), (top, left, bottom, right)))
+        box = image[where][mask][:, :3]
+        result.append((box.mean(0), box[:, 1].std() / max(abs(box[:, 1].mean()), 1e-12), outline, (where, mask)))
     return result
 
 
@@ -364,7 +382,7 @@ def brightness(report, measured, reference, neutral, glare_greys):
     return float(result) if math.isfinite(result) and result > 0 else None
 
 
-def better_match(image, corners, chart, mean):
+def better_match(image, corners, bend, chart, mean):
     """A built-in chart, or another order of the corners, that fits the image far better than
     what was asked for: its key, the corners and a description. None if there is none."""
     best = None
@@ -376,7 +394,7 @@ def better_match(image, corners, chart, mean):
                 if (key, clockwise, first) == (chart, True, 0):
                     continue
                 try:
-                    found = evaluate(np.array([p[0] for p in measure(image, grid, order)]), reference)
+                    found = evaluate(np.array([p[0] for p in measure(image, grid, order, bend)]), reference)
                 except SystemExit:
                     continue
                 error = float(found["balanced_delta"].mean())
@@ -398,14 +416,15 @@ def to_srgb(xyz):
     return np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055)
 
 
-def overlay(path, image, boxes, gain):
+def overlay(path, image, outlines, gain):
     import OpenImageIO as oiio
     picture = to_srgb(image[:, :, :3] @ AP0_TO_XYZ.T * gain)
     line = max(1, round(max(image.shape) / 1500))
-    for top, left, bottom, right in boxes:
-        for ys, xs in ((slice(top, top + line), slice(left, right)), (slice(bottom - line, bottom), slice(left, right)),
-                       (slice(top, bottom), slice(left, left + line)), (slice(top, bottom), slice(right - line, right))):
-            picture[ys, xs] = (1, 0, 1)
+    for outline in outlines:
+        for p, q in zip(outline, np.roll(outline, -1, 0)):
+            steps = np.linspace(0, 1, int(np.abs(q - p).max()) + 2)[:, None]
+            for y, x in np.round(p + steps * (q - p)).astype(int):
+                picture[y:y + line, x:x + line] = (1, 0, 1)
     out = oiio.ImageOutput.create(str(path))
     if not out or not out.open(str(path), oiio.ImageSpec(picture.shape[1], picture.shape[0], 3, "uint8")):
         raise SystemExit(f"cannot write {path}")
@@ -425,6 +444,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("image", type=Path, help="ACES EXR written by rawfuse")
     parser.add_argument("--corners", type=point, nargs=4, required=True, metavar="ROW,COL")
+    parser.add_argument("--bend", type=point, default=(0, 0), metavar="ROWS,COLS",
+                        help="how far a fisheye lens moved the middle of the chart from where straight lines between "
+                             "the corners put it, as --bend=ROWS,COLS (default: 0,0)")
     parser.add_argument("--chart", default="classic", metavar="classic|spydercheckr24|CSV",
                         help="built-in ColorChecker Classic or SpyderCheckr 24 colours, or a CSV of measured patch reflectances with "
                              "chart_row, chart_col and wavelength columns (default: classic)")
@@ -471,22 +493,22 @@ def main():
         raise SystemExit("the image is in camera colours; fuse it with --space aces")
 
     names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
-    patches = measure(image, grid, args.corners)
+    patches = measure(image, grid, args.corners, args.bend)
     result = evaluate(np.array([p[0] for p in patches]), reference, args.chart == "classic")
 
     print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
     rows = []
     shown = to_srgb(reference), to_srgb(np.array([p[0] for p in patches]) @ AP0_TO_XYZ.T * result["gain"])
-    for i, (name, (_, spread, box)) in enumerate(zip(names, patches)):
+    for i, (name, (_, spread, _, (where, mask))) in enumerate(zip(names, patches)):
         notes = []
         if spread > 0.05:
             notes.append(f"uneven ({100 * spread:.0f}%)")
-        if flags is not None and np.any(flags[box[0]:box[2], box[1]:box[3]] & 1):
+        if flags is not None and np.any(flags[where][mask] & 1):
             notes.append("clipped")
         rows.append({"patch": name, "reference_lab": result["target"][i].tolist(), "measured_lab": result["lab"][i].tolist(),
                      "reference_srgb": shown[0][i].tolist(), "measured_srgb": shown[1][i].tolist(),
                      "delta_e_2000": float(result["delta"][i]), "delta_e_2000_greys_balanced": float(result["balanced_delta"][i]),
-                     "relative_spread": float(spread), "box": box, "notes": notes})
+                     "relative_spread": float(spread), "notes": notes})
         numbers = ["".join(f"{v:8.2f}" for v in result[k][i]) for k in ("target", "lab")]
         print(f"{name:18}{numbers[0]}{numbers[1]}{result['delta'][i]:7.2f}{result['balanced_delta'][i]:16.2f}  {', '.join(notes)}")
     summary = {}
@@ -511,7 +533,7 @@ def main():
               (" (much: the chart mirrors a bright surface, so trust only the last dE00 line)" if share > 2 else ""))
 
     # Built-in colours only: a chart measured by its owner is known to be the right one.
-    hint = args.chart in CHARTS and better_match(image, args.corners, args.chart, result["balanced_delta"].mean()) or None
+    hint = args.chart in CHARTS and better_match(image, args.corners, args.bend, args.chart, result["balanced_delta"].mean()) or None
     if hint:
         print(f"\nwarning: {hint[2]}")
 

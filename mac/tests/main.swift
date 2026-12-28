@@ -469,6 +469,27 @@ func testStopping() async throws {
     check(status != nil && status != 0, "a program stopped before it starts does not run")
 }
 
+/// The boxes drawn while a chart is marked are those that colorchecker.py measures: tests/chart.py has the same numbers.
+func testChartGrid() throws {
+    let corners = [CGPoint(x: 80, y: 60), CGPoint(x: 500, y: 50), CGPoint(x: 520, y: 340), CGPoint(x: 60, y: 300)]
+    let size = ChartGrid.Size(rows: 4, cols: 6), bend = CGPoint(x: -10, y: 24)
+    let grid = try requireValue(ChartGrid(corners, size, bend: bend)), outlines = grid.outlines
+    for (patch, expected) in [(9, [287.198, 143.370, 323.051, 142.372, 322.851, 178.296, 286.564, 178.781]),
+                              (23, [494.789, 321.334, 541.441, 319.173, 546.138, 358.939, 498.808, 360.319])] {
+        check(zip(outlines[patch].flatMap { [$0.x, $0.y] }, expected).allSatisfy { abs($0 - $1) < 1e-3 }, "patch \(patch): \(outlines[patch])")
+    }
+    check(abs(outlines.joined().reduce(0) { $0 + $1.x + $1.y } - 45201.793) < 1e-2, "all patches")
+    let middle = try requireValue(ChartGrid(corners, size, bend: .zero)).middle
+    check(abs(grid.middle.x - middle.x + 10) < 1e-9 && abs(grid.middle.y - middle.y - 24) < 1e-9, "the middle moves by the bend")
+    check(ChartGrid(Array(repeating: .zero, count: 4), size, bend: .zero) == nil, "four different corners")
+    check(ChartGrid(Array(corners.prefix(3)), size, bend: .zero) == nil, "all four corners")
+    let file = folder.appending(path: "patches.csv")
+    try Data("\u{FEFF}patch_name,chart_row,chart_col,400\r\n\"red, dark\",0,0,1\r\nb,0,1,1\r\nc,2,1,1\r\n".utf8).write(to: file)
+    equal(ChartGrid.size(of: file), .init(rows: 3, cols: 2))
+    try Data("a,b\n1,2\n".utf8).write(to: file)
+    equal(ChartGrid.size(of: file), nil)
+}
+
 /// A chart stays marked when its photos are fused again, in part or as an image of the same size.
 func testChartMemory() throws {
     let corners = [CGPoint(x: 1.5, y: 2), CGPoint(x: 9, y: 2), CGPoint(x: 9, y: 7), CGPoint(x: 1, y: 7)]
@@ -498,6 +519,12 @@ func testChartMemory() throws {
     try opened.save(to: file)
     equal(opened.isEdited, false)
     check(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("3957.76"), "saved with short numbers")
+    opened.chart = chart
+    opened.chart?.bend = CGPoint(x: -1.5, y: 12.25)
+    try opened.save(to: file)
+    equal(ChartMemory.mark(in: file), opened.chart)
+    let old = #"{"marks": [{"photos": ["/a"], "width": 9, "height": 6, "kind": "classic", "corners": [[1, 2]]}]}"#
+    equal(try JSONDecoder().decode(ChartMemory.self, from: Data(old.utf8)).marks.first?.bend, nil)  // Saved by an earlier version
     opened.chart = chart
     try opened.save(to: file)
     equal(ChartMemory.mark(in: file), chart)
@@ -969,6 +996,28 @@ func testRendering(_ image: LoadedImage) throws {
     check(mask.data == painted && model.pixel?.row == picked && model.colour.corners == corners, "only the view changes")
     model.view.centre = SIMD2(80, 32)
 
+    // The ring in the middle of a chart bends the grid; beside it the image moves.
+    let saved = model.colour
+    model.panel = .colour
+    model.colour.kind = .classic
+    (model.colour.corners, model.colour.bend) = ([CGPoint(x: 60, y: 12), CGPoint(x: 100, y: 12), CGPoint(x: 100, y: 52), CGPoint(x: 60, y: 52)], .zero)
+    let still = model.view, step = canvas.toImage(CGPoint(x: 9, y: -6)), zero = canvas.toImage(.zero)
+    let start = canvas.toView(CGPoint(x: 80, y: 32)), x = start.x - canvas.bounds.midX, y = start.y - canvas.bounds.midY
+    mouse(.leftMouseDown, x + 2, y)
+    mouse(.leftMouseUp, x + 2, y)
+    equal(model.colour.bend, .zero)  // A click
+    mouse(.leftMouseDown, x + 2, y)
+    mouse(.leftMouseDragged, x + 4, y - 1)
+    mouse(.leftMouseDragged, x + 11, y - 6)
+    mouse(.leftMouseUp, x + 11, y - 6)
+    let bend = model.colour.bend
+    check(abs(bend.x - (step.x - zero.x)) < 1e-6 && abs(bend.y - (step.y - zero.y)) < 1e-6 && bend.x > 0, "the ring follows the pointer: \(bend)")
+    equal(model.view, still)
+    model.colour.startOver()
+    check(model.colour.grid == nil && model.colour.bend == .zero, "nothing is left")
+    model.colour = saved
+    model.view.centre = SIMD2(80, 32)
+
     // Elsewhere the key does nothing.
     model.panel = .inspect
     space(.keyDown)
@@ -983,6 +1032,7 @@ do {
     try testCommand()
     try testMask()
     try testStacks()
+    try testChartGrid()
     try testChartMemory()
     try await testProject()
     try await testMovedProject()

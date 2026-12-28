@@ -15,7 +15,7 @@ function(rawfuse_swift target)
 endfunction()
 
 # All but the start of the app, for the tests too.
-set(sources LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift ChartMemory.swift Renderer.swift
+set(sources LoadedImage.swift Report.swift FuseSetup.swift Tool.swift Mask.swift ChartGrid.swift ChartMemory.swift Renderer.swift
     Stacks.swift AppModel.swift Canvas.swift ContentView.swift FusePanel.swift InspectPanel.swift MaskPanel.swift ColourPanel.swift)
 
 # Homebrew's libraries run only on the macOS they were built on, or newer.

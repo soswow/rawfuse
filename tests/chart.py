@@ -57,13 +57,22 @@ class ColorCheckerTests(unittest.TestCase):
             for value, expected in zip(xyz[:2] / xyz.sum(), xy):
                 self.assertAlmostEqual(value, expected, places=3)
 
-    def chart(self, reference, grid, *args, cast=(1, 1, 1)):
-        """Fuses a synthetic photograph of patches with the given XYZ."""
+    def chart(self, reference, grid, *args, cast=(1, 1, 1), bow=0):
+        """Fuses a synthetic photograph of patches with the given XYZ, its middle bow pixels too low."""
         to_ap0 = np.array([reference_ap0(e, NEUTRAL) for e in np.eye(3)]).T
         raw = (0.6 * reference @ np.linalg.inv(cc.AP0_TO_XYZ).T) @ np.linalg.inv(to_ap0).T * cast
         rows, cols = grid
         frame, output = self.folder / "chart.dng", self.folder / "chart.exr"
-        dng(frame, (1, 1), lambda y, x, c: float(raw[min(max(y - MARGIN, 0) // PITCH, rows - 1) * cols +
+        spans = [(n - 1) * PITCH / 2 for n in grid]
+        middle = [MARGIN + n * PITCH / 2 for n in grid]
+
+        def straight(y, x):
+            row = y
+            for _ in range(20 if bow else 0):
+                away = ((row - middle[0]) ** 2 + (x - middle[1]) ** 2) / (spans[0] ** 2 + spans[1] ** 2)
+                row = y - bow * (1 - away)
+            return int(row)
+        dng(frame, (1, 1), lambda y, x, c: float(raw[min(max(straight(y, x) - MARGIN, 0) // PITCH, rows - 1) * cols +
                                                      min(max(x - MARGIN, 0) // PITCH, cols - 1)][c]),
             neutral=tuple((round(n * 1000), 1000) for n in NEUTRAL),
             width=cols * PITCH + 2 * MARGIN, height=rows * PITCH + 2 * MARGIN)
@@ -118,6 +127,46 @@ class ColorCheckerTests(unittest.TestCase):
         fixed = [f"{y},{x}" for y, x in turned["suggestion"]["corners"]]
         self.assertLess(self.check(image, "--corners", *fixed, "--chart", "spydercheckr24")["summary"]
                         ["as_rendered"]["max"], 0.1)
+
+    def test_bend_follows_a_bowed_chart(self):
+        image, corners = self.chart(cc.built_in("spydercheckr24"), (6, 4), bow=10)
+        args = image, "--corners", *corners, "--chart", "spydercheckr24"
+        straight = self.check(*args)
+        self.assertTrue(any(p["notes"] for p in straight["patches"]))
+        bent = self.check(*args, "--bend=10,0")
+        self.assertLess(bent["summary"]["as_rendered"]["max"], 0.1)
+        self.assertFalse(any(p["notes"] for p in bent["patches"]))
+        # Marked from another corner, the suggestion still knows about the bend.
+        turned = self.check(image, "--corners", *corners[2:], *corners[:2], "--chart", "spydercheckr24", "--bend=10,0")
+        self.assertIn("another order", turned["warning"])
+        # The app draws the boxes itself: mac/tests/main.swift expects the same numbers.
+        marks = [(60, 80), (50, 500), (340, 520), (300, 60)]
+        outlines = np.array(cc.patch_outlines(marks, (4, 6), (24, -10)))
+        np.testing.assert_allclose(outlines[9], ((143.370, 287.198), (142.372, 323.051), (178.296, 322.851), (178.781, 286.564)), atol=1e-3)
+        np.testing.assert_allclose(outlines[23], ((321.334, 494.789), (319.173, 541.441), (358.939, 546.138), (360.319, 498.808)), atol=1e-3)
+        self.assertAlmostEqual(outlines.sum(), 45201.793, delta=1e-2)
+        # The middle moves by the bend, the corners not at all.
+        straight, bowed = (np.array(cc.patch_outlines(marks, (3, 3), bend)).mean(1) for bend in ((0, 0), (24, -10)))
+        np.testing.assert_allclose((bowed - straight)[4], (24, -10), atol=1.5)
+        np.testing.assert_allclose((bowed - straight)[[0, 2, 6, 8]], 0, atol=1.5)
+
+    def test_boxes_are_shaped_like_the_patches(self):
+        # A chart turned and seen at an angle: every pixel knows its place on the chart.
+        rows, cols, marks = 4, 6, [(60, 200), (190, 520), (330, 400), (240, 60)]
+        ideal = np.array(((0, 0), (0, 5), (3, 5), (3, 0)), float)
+        a = [line for (r, c), (y, x) in zip(ideal, marks) for line in
+             ((y, x, 1, 0, 0, 0, -r * y, -r * x), (0, 0, 0, y, x, 1, -c * y, -c * x))]
+        back = np.append(np.linalg.solve(a, ideal.ravel()), 1).reshape(3, 3)
+        y, x = np.mgrid[:400, :600]
+        place = np.tensordot(back, np.stack((y, x, np.ones_like(y))), 1)
+        image = np.stack((place[0] / place[2], place[1] / place[2], np.ones_like(y)), 2)
+        patches = cc.measure(image, (rows, cols), marks)
+        for i, (_, _, _, (where, mask)) in enumerate(patches):
+            away = np.abs(image[where][:, :, :2] - divmod(i, cols)).max(2)
+            self.assertTrue(np.all((away <= 0.2 + 1e-9) == mask), f"patch {i}")
+            self.assertGreater(mask.sum(), 100)
+        with self.assertRaises(SystemExit):
+            cc.measure(image[:, :510], (rows, cols), marks)
 
     def test_glare_is_measured_and_removed(self):
         reference = cc.built_in("classic")

@@ -10,6 +10,7 @@ struct ChartMemory: Codable, Equatable {
         var kind: String
         var patches: String?  // The file of the user's own patches
         var corners: [CGPoint]
+        var bend: CGPoint?  // None if the chart is not bowed
 
         func isIn(_ others: [String]) -> Bool { !Set(photos).isDisjoint(with: others) }
 
@@ -17,6 +18,7 @@ struct ChartMemory: Codable, Equatable {
         func json(in folder: URL?) -> [String: Any] {
             func round(_ x: Double) -> NSDecimalNumber { NSDecimalNumber(string: String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), x)) }
             var result: [String: Any] = ["type": kind, "width": width, "height": height, "corners": corners.map { [round($0.y), round($0.x)] }]
+            if let bend { result["bend"] = [round(bend.y), round(bend.x)] }
             if let patches { result["patches"] = folder.map { ProjectPath.relative(patches, to: $0) } ?? patches }
             return result
         }
@@ -56,7 +58,8 @@ struct ChartMemory: Codable, Equatable {
               corners.count == 4, corners.allSatisfy({ $0.count == 2 }) else { return nil }
         let folder = file.deletingLastPathComponent()
         let patches = (chart["patches"] as? String).map { $0.hasPrefix("/") ? $0 : folder.appending(path: $0).path }
-        return Mark(photos: photos, width: width, height: height, kind: kind, patches: patches, corners: corners.map { CGPoint(x: $0[1], y: $0[0]) })
+        let bend = (chart["bend"] as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[1], y: $0[0]) : nil }
+        return Mark(photos: photos, width: width, height: height, kind: kind, patches: patches, corners: corners.map { CGPoint(x: $0[1], y: $0[0]) }, bend: bend)
     }
 
     /// Kept in the app's preferences.

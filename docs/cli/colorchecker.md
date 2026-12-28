@@ -17,11 +17,11 @@ The image written by `--overlay`. Every box must lie completely inside its patch
 The tool prints one line per patch and then a summary. `dE00` is the [CIEDE2000 colour difference](https://en.wikipedia.org/wiki/Color_difference); about 1 is barely visible:
 
 ```text
-dE00 as rendered              mean 3.71  median 3.51  max 7.08 (classic dark skin)
-dE00 with greys made neutral  mean 2.85  median 2.71  max 6.83 (card black)
-dE00 and glare removed        mean 2.01  median 1.92  max 6.10 (primary orange)
-remaining cast on greys: R x 1.0267, B x 0.9304 would make them neutral
-for this light, fuse with --wb custom:1.9641,1.0000,1.4727
+dE00 as rendered              mean 3.72  median 3.50  max 7.09 (classic dark skin)
+dE00 with greys made neutral  mean 2.85  median 2.72  max 6.81 (card black)
+dE00 and glare removed        mean 2.01  median 1.91  max 6.06 (primary orange)
+remaining cast on greys: R x 1.0268, B x 0.9306 would make them neutral
+for this light, fuse with --wb custom:1.9642,1.0000,1.4729
 and with --normalize custom:0.01339, which gives a surface that reflects all light the value 1
 glare on the chart: 4.2% of a white surface (much: the chart mirrors a bright surface, so trust only the last dE00 line)
 ```
@@ -38,6 +38,12 @@ The centres of the four corner patches: top left, top right, bottom right and bo
 |---|---|
 | ColorChecker Classic | dark brown, blue-green, black, white |
 | SpyderCheckr 24, logo top right | white, blue-green, brown, black |
+
+### `--bend ROWS,COLS`
+
+A [fisheye lens](https://en.wikipedia.org/wiki/Fisheye_lens) shows straight lines as curves, so the patches between the corners are not where straight lines put them. Give the distance in pixels by which the middle of the chart is shifted, first down and then to the right. Write it with an equals sign, because a negative number would look like an option: `--bend=12.8,-0.9`. The shift is largest in the middle of the chart and zero at the corners. The default is `0,0`.
+
+In the app you drag the middle of the chart instead. A saved project holds the numbers as `bend`, below `chart`.
 
 ### `--chart classic|spydercheckr24|CSV`
 
@@ -69,7 +75,7 @@ The [illuminance](https://en.wikipedia.org/wiki/Illuminance) in lux that you mea
 
 ### `--overlay OVERLAY`
 
-Write a PNG or JPEG with the measured boxes. Always look at it once.
+Write a PNG or JPEG with the measured boxes. They are turned and distorted like the chart. Always look at it once.
 
 ### `--json JSON`
 

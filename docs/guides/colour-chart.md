@@ -23,7 +23,8 @@ The example is a SpyderCheckr 24, a chart with 24 colour patches, held by hand o
 
    ![Marking the corners](../img/colour-marks.webp)
 
-4. Press the **Measure** button. The app draws a box where it read each patch. Check that every box lies completely inside its patch.
+4. The app draws a box where it will read each patch. Check that every box lies completely inside its patch. If a fisheye lens bows the chart, drag the ring in the middle of the chart until the boxes are centred.
+5. Press the **Measure** button.
 
    ![The result](../img/colour-result.webp)
 
@@ -33,7 +34,7 @@ The numbers are [ΔE00](https://en.wikipedia.org/wiki/Color_difference) (CIEDE20
 
 | Row | Mean ΔE00 | Meaning |
 |---|---|---|
-| As rendered | 3.71 | the image as it is, apart from its overall brightness |
+| As rendered | 3.72 | the image as it is, apart from its overall brightness |
 | Greys made neutral | 2.85 | with the correct white balance |
 | And glare removed | 2.01 | also without the light that the chart reflected |
 
@@ -45,9 +46,9 @@ As a guide, a mean of 1 to 2 in the last row is about the best that a 3 × 3 col
 
 ## Use the white balance
 
-Press the **Use in Fuse** button beside *White for this light*. The app returns to the *Fuse* panel, sets *White* to *My multipliers* and fills in the three factors for red, green and blue, here `1.9641,1.0000,1.4727`. Fuse again to apply them.
+Press the **Use in Fuse** button beside *White for this light*. The app returns to the *Fuse* panel, sets *White* to *My multipliers* and fills in the three factors for red, green and blue, here `1.9642,1.0000,1.4729`. Fuse again to apply them.
 
-In the example, the mean ΔE00 in the row *As rendered* falls from 3.71 to 2.59, and the greys are neutral.
+In the example, the mean ΔE00 in the row *As rendered* falls from 3.72 to 2.60, and the greys are neutral.
 
 Use the same three numbers for **every image in that light**, not only for the one with the chart.
 
@@ -84,7 +85,7 @@ The image written by `--overlay`. Every box must lie completely inside its patch
 The tool prints the options for the next fuse:
 
 ```bash
-rawfuse *.CR3 -o chart-neutral.exr --wb custom:1.9641,1.0000,1.4727 --normalize custom:0.01339
+rawfuse *.CR3 -o chart-neutral.exr --wb custom:1.9642,1.0000,1.4729 --normalize custom:0.01339
 ```
 
 The tool can also use your own measurements of the chart and of the light: see [all its options](../cli/colorchecker.md).

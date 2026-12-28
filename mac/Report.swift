@@ -139,12 +139,11 @@ struct ColourResult: Decodable {
         let patch: String
         let referenceSrgb, measuredSrgb: [Double]
         let deltaE2000, deltaE2000GreysBalanced: Double
-        let box: [Int]  // top, left, bottom, right
         let notes: [String]
         var id: String { patch }
 
         enum CodingKeys: String, CodingKey {
-            case patch, referenceSrgb, measuredSrgb, box, notes
+            case patch, referenceSrgb, measuredSrgb, notes
             case deltaE2000 = "deltaE2000", deltaE2000GreysBalanced = "deltaE2000GreysBalanced"
         }
     }

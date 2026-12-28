@@ -30,8 +30,14 @@ brew install python numpy openimageio
 
   Zoom in first, and lower the exposure if the patches look washed out. Drag still moves the image.
 
+**The boxes and the ring**
+: After the fourth click the app shows where it will read each patch. The boxes are turned and distorted like the chart. Every box must lie inside its patch. A [fisheye lens](https://en.wikipedia.org/wiki/Fisheye_lens) shows straight lines as curves, and then the boxes in the middle of the chart are off centre. Drag the ring in the middle of the chart until they are centred. The corners stay where they are. This works for each picture of a [dual-fisheye camera](../guides/dual-fisheye.md) too.
+
 **Undo Last**, **Start Over**
-: Take back the last click, or all of them.
+: Take back the last click, or all of them. Both also remove the bend.
+
+**Remove Bend**
+: Put the boxes back on straight lines.
 
 ```{figure} ../img/colour-marks.webp
 :alt: Two of four corners marked
@@ -39,7 +45,7 @@ brew install python numpy openimageio
 Two corners marked, two to go.
 ```
 
-The app remembers the marks for the photos of this bracket and for every image fused from them, so you do not have to mark the chart again after the next fuse. They are also saved in the project.
+The app remembers the marks and the bend for the photos of this bracket and for every image fused from them, so you do not have to mark the chart again after the next fuse. They are also saved in the project.
 
 ## Reference
 
