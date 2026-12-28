@@ -57,7 +57,9 @@ Merge Bayer raw exposures into a linear OpenEXR. Use --align apply for hand-held
   --wb reference|median|frame:N|custom:R,G,B|illuminant:NAME  (median)
                                       Scene white: NAME is D55, 3200K or a rawtoaces illuminant
   --matrix auto|metadata|spectral|adobe|custom:FILE  (auto)
-  --normalize geomean|none|luminance  Output scale (geomean); luminance is cd/m²
+  --normalize geomean|none|luminance|custom:K  (geomean)
+                                      Output scale: luminance is cd/m², and K comes from a chart
+                                      photographed in the same light
   --luminance-constant C              Measured cd/m² per unit rate at f/1 (nominal 1.2)
   --f-number N                        Aperture of frames that record none (manual lenses)
   --orientation auto|sensor           Turn the output upright as the camera recorded, or keep the
@@ -210,7 +212,10 @@ Options parseOptions(int argc, char** argv) {
         throw std::runtime_error("frame count or reference is out of range");
     if (o.report.empty()) o.report = fs::path(o.output).replace_extension(".json");
     oneOf("--space", o.space, {"aces", "camera"});
-    oneOf("--normalize", o.normalize, {"geomean", "none", "luminance"});
+    if (o.normalize.rfind("custom:", 0) == 0) {
+        o.brightness = number(o.normalize.substr(7));
+        if (!(*o.brightness > 0)) throw std::runtime_error("--normalize custom: needs a positive number");
+    } else oneOf("--normalize", o.normalize, {"geomean", "none", "luminance"});
     oneOf("--highlights", o.highlights, {"reconstruct", "neutral", "bound"});
     oneOf("--demosaic", o.demosaic, {"bilinear", "mhc", "splat"});
     oneOf("--orientation", o.orientation, {"auto", "sensor"});

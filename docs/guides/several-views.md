@@ -10,7 +10,7 @@ Three views of a patio with a fisheye lens, all with the same white balance.
 
 ## Shoot
 
-Use the same exposure times, aperture and ISO for every view. With the default *Brightness*, the value 1 stands for the bracket's middle exposure, so brackets with different exposures give images of different brightness. If the exposure times must differ, set **Brightness** to *Rate per second* (`--normalize none`) for all views. Keep the aperture the same even then.
+Use the same exposure times, aperture and ISO for every view. With the default *Brightness*, the value 1 stands for the bracket's middle exposure, so brackets with different exposures give images of different brightness. If the exposure times must differ, set **Brightness** to *Rate per second* (`--normalize none`) for all views, or to *My number* with the number from a [colour chart](colour-chart.md#use-the-brightness). Keep the aperture the same even then.
 
 ## Fuse them as tabs
 

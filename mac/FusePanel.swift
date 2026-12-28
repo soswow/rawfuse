@@ -324,6 +324,10 @@ private struct Settings: View {
             Text("Like a middle photo").tag(Brightness.geomean)
             Text("cd/m²").tag(Brightness.luminance)
             Text("Rate per second").tag(Brightness.none)
+            Text("My number").tag(Brightness.custom)
+        }
+        if model.fuse.brightness == .custom {
+            TextField("Number", text: $model.fuse.brightnessText, prompt: Text("0.0138")).help("Measure it in Colour check and use it for every image in the same light")
         }
         if model.fuse.brightness == .luminance {
             TextField("Constant", text: $model.fuse.luminanceConstant, prompt: Text("nominal 1.2")).help("Measure it in Colour check for true cd/m²")

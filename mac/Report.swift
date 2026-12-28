@@ -161,7 +161,7 @@ struct ColourResult: Decodable {
     let reference: String
     let patches: [Patch]
     let summary: Summary
-    let luminanceConstant: Double?
+    let brightness, luminanceConstant: Double?
     let whiteBalance, glare: [Double]?
     let warning: String?
     let suggestion: Suggestion?

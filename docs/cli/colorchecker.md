@@ -22,6 +22,7 @@ dE00 with greys made neutral  mean 2.85  median 2.71  max 6.83 (card black)
 dE00 and glare removed        mean 2.01  median 1.92  max 6.10 (primary orange)
 remaining cast on greys: R x 1.0267, B x 0.9304 would make them neutral
 for this light, fuse with --wb custom:1.9641,1.0000,1.4727
+and with --normalize custom:0.01339, which gives a surface that reflects all light the value 1
 glare on the chart: 4.2% of a white surface (much: the chart mirrors a bright surface, so trust only the last dE00 line)
 ```
 
@@ -76,7 +77,7 @@ Write the measurements, summary and suggestions to a separate file, such as `--j
 
 ### `--report REPORT`
 
-The report or project that belongs to the image. The tool first looks beside the image for the file named in its header, then tries `NAME.project.json` and `NAME.json`. Give the path explicitly if the report is in another folder. Without a report you can compare colours, but the tool cannot suggest camera white balance or calculate the luminance constant.
+The report or project that belongs to the image. The tool first looks beside the image for the file named in its header, then tries `NAME.project.json` and `NAME.json`. Give the path explicitly if the report is in another folder. Without a report you can compare colours, but the tool cannot suggest a white balance and brightness or calculate the luminance constant.
 
 ### `--database DATABASE`
 

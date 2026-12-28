@@ -87,13 +87,23 @@ struct ColourPanel: View {
                 }
                 if result.suggestion == nil, let white = result.whiteBalance {
                     LabeledContent("White for this light") {
-                        Text(white.map { String(format: "%.3f", $0) }.joined(separator: ", "))
+                        Text(white.map { String(format: "%.3f", $0) }.joined(separator: ", ")).textSelection(.enabled)
                         Button("Use in Fuse") {
                             model.fuse.white = .custom
                             model.fuse.whiteText = white.map { String(format: "%.4f", $0) }.joined(separator: ",")
                             model.panel = .fuse
                         }
                     }
+                }
+                if result.suggestion == nil, let brightness = result.brightness.map({ String(format: "%.4g", $0) }) {
+                    LabeledContent("Brightness for this light") {
+                        Text(brightness).textSelection(.enabled)
+                        Button("Use in Fuse") {
+                            model.fuse.brightness = .custom
+                            model.fuse.brightnessText = brightness
+                            model.panel = .fuse
+                        }
+                    }.help("With this number, a surface that reflects all light has the value 1 in the image")
                 }
                 if let constant = result.luminanceConstant {
                     LabeledContent("Luminance constant") {

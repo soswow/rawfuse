@@ -58,6 +58,7 @@ struct Options {
     std::vector<double> noiseOverride;  // Parsed --noise S,O
     std::string illuminant;  // Parsed --wb illuminant:NAME, lower case
     std::optional<double> luminanceConstant;  // cd/m² per unit rate at f/1
+    std::optional<double> brightness;  // Parsed --normalize custom:K, output per unit rate at f/1
     double fNumber = 0;  // For frames that record none
     std::vector<struct Point> explain;
     std::optional<int> cameraOffset;  // --camera-timezone, seconds east of UTC

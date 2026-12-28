@@ -61,7 +61,7 @@ struct Bracket: Identifiable, Equatable {
 enum Align: String, CaseIterable, Codable { case off, apply, report }
 enum White: String, CaseIterable, Codable { case median, reference, frame, illuminant, custom }
 enum MatrixChoice: String, CaseIterable, Codable { case auto, spectral, metadata, adobe }
-enum Brightness: String, CaseIterable, Codable { case geomean, luminance, none }
+enum Brightness: String, CaseIterable, Codable { case geomean, luminance, none, custom }
 enum Demosaic: String, CaseIterable, Codable { case bilinear, mhc, splat }
 
 /// The paths in a project start at its folder, so that the folder can be moved or renamed.
@@ -161,7 +161,7 @@ struct FuseSetup: Equatable {
     var whiteText = ""
     var matrix = MatrixChoice.auto
     var brightness = Brightness.geomean
-    var luminanceConstant = "", fNumber = ""
+    var brightnessText = "", luminanceConstant = "", fNumber = ""
     var demosaic = Demosaic.bilinear
     var removeFringes = true
     var aux = true     // Flags, frame counts and sources
@@ -199,6 +199,7 @@ struct FuseSetup: Equatable {
         case .frame where Int(trimmedWhite).map((1...brackets[0].photos.count).contains) != true: return "Give the number of the photo with the right white, from 1 to \(brackets[0].photos.count)."
         default: break
         }
+        if brightness == .custom && brightnessNumber == nil { return "Give the brightness as a number above 0, such as 0.0138. Colour check measures it on a chart." }
         return output == nil ? "Choose where to save the result." : nil
     }
 
@@ -336,6 +337,8 @@ struct FuseSetup: Equatable {
     }
     private var trimmedWhite: String { whiteText.trimmingCharacters(in: .whitespaces) }
     private var multipliers: [Double]? { Self.numbers(whiteText).flatMap { $0.count == 3 && $0.allSatisfy { $0 > 0 && $0.isFinite } ? $0 : nil } }
+    private var trimmedBrightness: String { brightnessText.trimmingCharacters(in: .whitespaces) }
+    private var brightnessNumber: Double? { Double(trimmedBrightness).flatMap { $0 > 0 && $0.isFinite ? $0 : nil } }
     /// Always the same text for the same multipliers, however they were typed.
     private static func text(_ multipliers: [Double]) -> String {
         multipliers.map { let short = String(format: "%.4f", $0); return Double(short) == $0 ? short : "\($0)" }.joined(separator: ",")
@@ -381,13 +384,13 @@ struct FuseSetup: Equatable {
     /// What a brackets file keeps besides the brackets and the chart. Only the app reads it.
     private struct Settings: Codable {
         var space: String?, white: SavedWhite?
-        var luminance_constant, f_number, other_options: String?
+        var brightness_number, luminance_constant, f_number, other_options: String?
         var matrix: MatrixChoice?, brightness: Brightness?, demosaic: Demosaic?, align: Align?
         var remove_fringes, aux, noise: Bool?  // Earlier versions saved the noise with aux
     }
     private var settings: Settings {
         let typed = brightness == .luminance
-        return Settings(space: space, white: .parts(WhiteSetting(self)), luminance_constant: typed ? luminanceConstant : nil, f_number: typed ? fNumber : nil,
+        return Settings(space: space, white: .parts(WhiteSetting(self)), brightness_number: brightness == .custom ? trimmedBrightness : nil, luminance_constant: typed ? luminanceConstant : nil, f_number: typed ? fNumber : nil,
                         other_options: other.isEmpty ? nil : other, matrix: matrix, brightness: brightness, demosaic: demosaic, align: align,
                         remove_fringes: removeFringes, aux: aux, noise: noise)
     }
@@ -405,6 +408,7 @@ struct FuseSetup: Equatable {
             (white, whiteText) = (choice, parts.count > 1 ? String(parts[1]) : "")
         }
         (space, matrix, brightness) = (settings.space ?? standard.space, settings.matrix ?? standard.matrix, settings.brightness ?? standard.brightness)
+        brightnessText = settings.brightness_number ?? ""
         (luminanceConstant, fNumber) = (settings.luminance_constant ?? "", settings.f_number ?? "")
         (demosaic, align) = (settings.demosaic ?? standard.demosaic, settings.align ?? standard.align)
         (removeFringes, other) = (settings.remove_fringes ?? standard.removeFringes, settings.other_options ?? "")
@@ -417,7 +421,7 @@ struct FuseSetup: Equatable {
         add("--space", space, unless: "aces")
         add("--wb", whiteChoice, unless: "median")
         add("--matrix", matrix.rawValue, unless: "auto")
-        add("--normalize", brightness.rawValue, unless: "geomean")
+        add("--normalize", brightness == .custom ? "custom:\(trimmedBrightness)" : brightness.rawValue, unless: "geomean")
         if brightness == .luminance {
             add("--luminance-constant", luminanceConstant.trimmingCharacters(in: .whitespaces), unless: "")
             add("--f-number", fNumber.trimmingCharacters(in: .whitespaces), unless: "")

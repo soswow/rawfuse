@@ -129,13 +129,14 @@ The defaults suit most brackets. Click the heading *Settings* to show or hide th
 : The 3 × 3 matrix that converts the camera's colours to ACES. *Best available* computes it from the measured [spectral sensitivities](https://en.wikipedia.org/wiki/Spectral_sensitivity) of your camera model if [the database](../start/install.md#camera-data) contains them, and otherwise uses the matrices in the raw file. *From measured sensitivities*, *From the file* and *LibRaw's* always use that one source.
 
 **Brightness** ([`--normalize`](#opt-normalize))
-: What the value 1 stands for in the file. The three choices differ only by a factor.
+: What the value 1 stands for in the file. The choices differ only by a factor.
 
   | Choice | The value 1 stands for |
   |---|---|
   | Like a middle photo | a white object that just reaches the clipping level at the first bracket's middle exposure (the [geometric mean](https://en.wikipedia.org/wiki/Geometric_mean) of its exposures) |
   | cd/m² | a [luminance](../guides/luminance.md) of one candela per square metre. Two more fields appear: *Constant*, which *Colour check* can measure, and *f-number*, for lenses that do not report their aperture |
   | Rate per second | a white object that just reaches the clipping level in one second at ISO 100 and the first bracket's aperture |
+  | My number | a white object that reflects all the light it gets. *Colour check* measures the number on a [colour chart](../guides/colour-chart.md#use-the-brightness), and you can copy it into every tab with the same light |
 
 **Demosaic** ([`--demosaic`](#opt-demosaic))
 : How the two missing colours of each pixel are calculated ([demosaicing](https://en.wikipedia.org/wiki/Demosaicing)). *Bilinear* averages the nearest neighbours of each colour. It is slightly softer, but reliable. *Sharper (mhc)* shows finer detail and leaves fewer false colours in foliage. *Merge each colour (splat)* measures all three colours at every pixel from all photos together, and is made for hand-held brackets.

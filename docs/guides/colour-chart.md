@@ -1,6 +1,6 @@
 # Colour that matches a chart
 
-With automatic white balance the camera estimates the colour of the light, and its estimate changes with what is in the picture. A [colour chart](https://en.wikipedia.org/wiki/ColorChecker) photographed in the same light shows how accurate the colours are. It also gives a white balance that you can use for every image shot in that light.
+With automatic white balance the camera estimates the colour of the light, and its estimate changes with what is in the picture. A [colour chart](https://en.wikipedia.org/wiki/ColorChecker) photographed in the same light shows how accurate the colours are. It also gives a white balance and a brightness that you can use for every image shot in that light.
 
 The example is a SpyderCheckr 24, a chart with 24 colour patches, held by hand on a covered veranda.
 
@@ -51,6 +51,18 @@ In the example, the mean ΔE00 in the row *As rendered* falls from 3.71 to 2.59,
 
 Use the same three numbers for **every image in that light**, not only for the one with the chart.
 
+## Use the brightness
+
+By default, the brightness of an image depends on the exposure times of its bracket. The chart can fix it to the scene instead: a surface that reflects 18% of the light then has the value 0.18, and a surface that reflects all of it has the value 1.
+
+1. Press the **Use in Fuse** button beside *Brightness for this light*. The app sets *Brightness* to *My number* and fills in the number, here `0.01339`.
+2. For a bracket without a chart, set *Brightness* to *My number* in its tab and paste the same number, together with the three factors of the white balance.
+3. Fuse again.
+
+The number belongs to the light, the camera and the lens. Measure it again when the light changes, for example when a cloud covers the sun. The brackets can have different exposure times. The brightness then differs by a few percent, because the real times of a shutter are not exactly the ones it reports. If the lens does not report its aperture, use the same aperture for all brackets.
+
+The patches of the chart itself can be a little brighter than their reflectance, because the glare on the chart is still in the image. In the example, the 60% grey patch reflects 18.4% of the light and has the value 0.225, because the chart also reflected the sky. In a photo without that reflection it has the value 0.184. "60%" is the name of its shade in print, not the share of light that it reflects.
+
 ## On the command line
 
 Fuse the bracket of the chart. Then find the row and column of the centre of each corner patch in an image viewer that shows pixel positions. Many viewers show the column (x) first; the tool expects the row first. Run these commands from the folder with the photos. Replace `/path/to/rawfuse` with the path to the source checkout.
@@ -69,10 +81,10 @@ python3 /path/to/rawfuse/tools/colorchecker.py chart.exr --chart spydercheckr24 
 The image written by `--overlay`. Every box must lie completely inside its patch.
 ```
 
-The tool prints the option for the next fuse:
+The tool prints the options for the next fuse:
 
 ```bash
-rawfuse *.CR3 -o chart-neutral.exr --wb custom:1.9641,1.0000,1.4727
+rawfuse *.CR3 -o chart-neutral.exr --wb custom:1.9641,1.0000,1.4727 --normalize custom:0.01339
 ```
 
 The tool can also use your own measurements of the chart and of the light: see [all its options](../cli/colorchecker.md).

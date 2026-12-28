@@ -11,7 +11,7 @@ import unittest
 
 try:
     import numpy as np
-    import OpenImageIO  # noqa: F401
+    import OpenImageIO
 except ImportError:
     print("numpy and OpenImageIO are not installed")
     sys.exit(77)  # CTest's SKIP_RETURN_CODE
@@ -161,6 +161,26 @@ class ColorCheckerTests(unittest.TestCase):
         result = self.check(image, "--corners", *corners)
         for value in result["grey_cast"]:
             self.assertAlmostEqual(value, 1, delta=0.002)
+
+    def test_brightness_gives_patches_their_reflectance(self):
+        # Neither glare nor the white balance of the measured image may change the number.
+        reference, numbers = cc.built_in("spydercheckr24"), []
+        for glare, args in ((0, ()), (0.04, ()), (0.04, ("--wb", "custom:1,1,1"))):
+            image, corners = self.chart(reference + glare * cc.ACES_WHITE, (6, 4), "--force", *args)
+            numbers.append(self.check(image, "--corners", *corners, "--chart", "spydercheckr24")["brightness"])
+        for number in numbers:
+            self.assertAlmostEqual(number / (1 / 0.6 / 2.2 ** 2), 1, delta=0.003)
+        image, corners = self.chart(reference, (6, 4), "--force", "--normalize", f"custom:{numbers[1]}")
+        grid = [[float(v) for v in c.split(",")] for c in corners]
+        values = np.array([p[0] for p in cc.measure(OpenImageIO.ImageBuf(str(image)).get_pixels("float"), (6, 4), grid)])
+        grey = [p[0] for p in cc.SPYDER24].index("60% grey")
+        self.assertAlmostEqual((values @ cc.AP0_TO_XYZ.T)[grey, 1] / reference[grey, 1], 1, delta=0.004)
+        # Without a dark grey the glare is unknown, but the greys still set the number.
+        report = json.loads(image.with_suffix(".json").read_text())
+        wanted = reference @ np.linalg.inv(cc.AP0_TO_XYZ).T
+        neutral = np.arange(len(reference)) == grey
+        self.assertAlmostEqual(cc.brightness(report, 2 * wanted, reference, neutral, None), numbers[1] / 2, delta=1e-6)
+        self.assertIsNone(cc.brightness({}, wanted, reference, neutral, None))
 
     def test_cast_is_separated_from_the_matrix(self):
         reference = cc.lab_to_xyz(np.array([p[1:] for p in cc.CLASSIC]), cc.D50) @ \

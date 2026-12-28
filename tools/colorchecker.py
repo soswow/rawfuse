@@ -252,6 +252,12 @@ def measure(image, grid, corners):
     return result
 
 
+def line(reference, measured):
+    """Slope and offset of measured = slope * reference + offset, with relative errors."""
+    return np.linalg.lstsq(np.stack((reference, np.ones(len(reference))), 1) / reference[:, None],
+                           measured / reference, rcond=None)[0]
+
+
 def evaluate(measured, reference, black_shows_glare=True):
     """Compares measured AP0 (N x 3) with reference XYZ under the ACES white."""
     xyz = measured @ AP0_TO_XYZ.T
@@ -277,16 +283,16 @@ def evaluate(measured, reference, black_shows_glare=True):
     if not black_shows_glare and neutral.sum() >= 3 and reference[neutral, 1].min() < 0.1:
         greys = neutral
     wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
-    glare, clean = None, np.full(len(measured), np.nan)
+    glare, clean, lit = None, np.full(len(measured), np.nan), None
     if greys.sum() >= 3 and reference[greys, 1].min() < 0.1:
-        fit = np.array([np.linalg.lstsq(np.stack((wanted[greys, k], np.ones(greys.sum())), 1) / wanted[greys, k][:, None],
-                                        measured[greys, k] / wanted[greys, k], rcond=None)[0] for k in range(3)])
+        fit = np.array([line(wanted[greys, k], measured[greys, k]) for k in range(3)])
         if np.all(fit[:, 0] > 0):
+            lit = greys
             glare = fit[:, 1] / fit[:, 0]
             clean = delta_e_2000(target, lab((measured - fit[:, 1]) / fit[:, 0] @ AP0_TO_XYZ.T, ACES_WHITE))
     return {"gain": gain, "neutral": neutral, "target": target, "lab": scaled, "delta": delta_e_2000(target, scaled),
             "balanced_delta": delta_e_2000(target, balanced), "cast": cast / cast[1],
-            "glare": glare, "clean_delta": clean}
+            "glare": glare, "clean_delta": clean, "glare_greys": lit}
 
 
 def check_outputs(args, reports):
@@ -338,6 +344,24 @@ def white_balance(report, measured, reference, neutral):
         return None
     result = (wanted / camera).mean(0)
     return result / result[1] if np.all(np.isfinite(result)) and np.all(result > 0) else None
+
+
+def brightness(report, measured, reference, neutral, glare_greys):
+    """The --normalize custom: number that gives a surface its reflectance as the value: 1 for one that
+    reflects all light. Glare on the chart is left out if the greys show it."""
+    try:
+        # The camera's green does not depend on the white balance, so the number fits any.
+        green = np.linalg.inv(np.array(report["matrix"]["values"], float).reshape(3, 3))[1]
+        scale, f_number = float(report["exposure_reference"]), float(report["reference_f_number"])
+    except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+        return None
+    camera, wanted = measured @ green, reference @ np.linalg.inv(AP0_TO_XYZ).T @ green
+    if glare_greys is None:
+        slope = np.mean(camera[neutral] / wanted[neutral])
+    else:
+        slope = line(wanted[glare_greys], camera[glare_greys])[0]
+    result = scale / slope / f_number ** 2 if slope > 0 and f_number > 0 else 0
+    return float(result) if math.isfinite(result) and result > 0 else None
 
 
 def better_match(image, corners, chart, mean):
@@ -478,6 +502,9 @@ def main():
     multipliers = white_balance(report, np.array([p[0] for p in patches]), reference, result["neutral"])
     if multipliers is not None:
         print("for this light, fuse with --wb custom:" + ",".join(f"{v:.4f}" for v in multipliers))
+    level = brightness(report, np.array([p[0] for p in patches]), reference, result["neutral"], result["glare_greys"])
+    if level is not None:
+        print(f"and with --normalize custom:{level:.4g}, which gives a surface that reflects all light the value 1")
     if result["glare"] is not None:
         share = 100 * float(result["glare"][1])
         print(f"glare on the chart: {share:.1f}% of a white surface" +
@@ -501,7 +528,7 @@ def main():
         args.json.write_text(json.dumps({"reference": basis, "patches": rows, "summary": summary, "warning": hint and hint[2],
                                          "suggestion": hint and {"chart": hint[0], "corners": hint[1]},
                                          "grey_cast": result["cast"].tolist(),
-                                         "white_balance": None if multipliers is None else multipliers.tolist(),
+                                         "white_balance": None if multipliers is None else multipliers.tolist(), "brightness": level,
                                          "glare": None if result["glare"] is None else result["glare"].tolist(), "luminance_constant": constant}, indent=2) + "\n")
     if args.overlay:
         overlay(args.overlay, image, [p[2] for p in patches], result["gain"])

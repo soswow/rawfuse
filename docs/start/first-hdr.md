@@ -65,7 +65,7 @@
 ## Use it in another program
 
 - **Colour space:** set the file's colour space to *ACES2065-1* (*ACES AP0*, linear). In Blender, for example, this is the *Color Space* of an [Environment Texture](https://docs.blender.org/manual/en/latest/render/shader_nodes/textures/environment.html) or Image Texture node.
-- **Brightness:** the value 1 is a white object that just reaches the clipping level of the sensor at the bracket's middle exposure. The sun and lamps have much higher values. If the image is too dark or too bright for your scene, change the exposure in the other program. [`--normalize`](#opt-normalize) offers other scales.
+- **Brightness:** the value 1 is a white object that just reaches the clipping level of the sensor at the bracket's middle exposure. The sun and lamps have much higher values. If the image is too dark or too bright for your scene, change the exposure in the other program. [`--normalize`](#opt-normalize) offers other scales, and a [colour chart](../guides/colour-chart.md#use-the-brightness) can fix the brightness to the scene.
 - **Projection:** the image keeps the projection of the lens, for example that of a [fisheye](https://en.wikipedia.org/wiki/Fisheye_lens). rawfuse does not correct distortion. To make a panorama from several views, use a [stitching](https://en.wikipedia.org/wiki/Image_stitching) program.
 
 ## If it looks wrong

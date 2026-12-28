@@ -1,6 +1,6 @@
 # Colour check
 
-The Colour check panel compares a photographed [colour chart](https://en.wikipedia.org/wiki/ColorChecker) with its reference colours. It shows how accurate the colours of the image are, and calculates the white balance for the light. It needs a finished image in ACES AP0, the default. [Colour that matches a chart](../guides/colour-chart.md) goes through the whole job.
+The Colour check panel compares a photographed [colour chart](https://en.wikipedia.org/wiki/ColorChecker) with its reference colours. It shows how accurate the colours of the image are, and calculates the white balance and the brightness for the light. It needs a finished image in ACES AP0, the default. [Colour that matches a chart](../guides/colour-chart.md) goes through the whole job.
 
 ```{figure} ../img/colour-result.webp
 :alt: A chart with measuring boxes and the result
@@ -80,6 +80,9 @@ The numbers are **ΔE00**, the [CIEDE2000 colour difference](https://en.wikipedi
 
 **White for this light** → *Use in Fuse*
 : The three multipliers that make the greys neutral. The button enters them as *White: My multipliers* in the Fuse panel. Fuse again to apply them.
+
+**Brightness for this light** → *Use in Fuse*
+: The number that makes a surface that reflects all light have the value 1 in the image. The glare on the chart is left out of it. The button enters it as *Brightness: My number* in the Fuse panel. Copy it from there into other tabs whose photos were taken in the same light.
 
 **Luminance constant** → *Use in Fuse*
 : Shown when you gave the lux. The button sets *Brightness* to cd/m² with this constant.

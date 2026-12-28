@@ -87,7 +87,7 @@ The 3 × 3 matrix that converts the white-balanced camera RGB to ACES AP0.
 In a test with a Canon EOS R6 and a SpyderCheckr 24 chart under five different lights, `spectral` was more accurate than `metadata` every time. In direct sun, for example, the mean [colour difference ΔE00](https://en.wikipedia.org/wiki/Color_difference) was 1.6 instead of 2.2. [Installing the database](#camera-data) explains where it must be.
 
 (opt-normalize)=
-### `--normalize geomean|none|luminance`
+### `--normalize geomean|none|luminance|custom:K`
 
 What the value 1 stands for in the file.
 
@@ -96,8 +96,11 @@ What the value 1 stands for in the file.
 | **`geomean`** | a white object that just reaches the clipping level at the middle exposure of the first bracket (the [geometric mean](https://en.wikipedia.org/wiki/Geometric_mean) of its exposures) |
 | `none` | a white object that just reaches the clipping level in one second at ISO 100 and the first known aperture of the first bracket |
 | `luminance` | a [luminance](https://en.wikipedia.org/wiki/Luminance) of 1 cd/m². Needs `--space aces` and a known aperture ([`--f-number`](#opt-f-number)) |
+| `custom:K` | a white object that reflects all the light it gets, in the light for which you measured K on a [colour chart](../guides/colour-chart.md#use-the-brightness). For example, `custom:0.01339` |
 
-The three differ only by a constant factor. rawtoaces multiplies its images by a headroom factor of 6 by default. To get the same scale from it as from `geomean` with a single photo, use `rawtoaces --headroom 1`.
+K is the output for a reading of 1 per second at ISO 100 and f/1. It belongs to a light, a camera and a lens. The exposure times, the ISO and the aperture of a bracket do not change it. If the lens does not report its aperture, rawfuse calculates with f/1, so use the same aperture for all brackets that share a number.
+
+All four differ only by a constant factor. rawtoaces multiplies its images by a headroom factor of 6 by default. To get the same scale from it as from `geomean` with a single photo, use `rawtoaces --headroom 1`.
 
 (opt-luminance-constant)=
 ### `--luminance-constant C`

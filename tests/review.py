@@ -1402,6 +1402,14 @@ class ColourTests(ReviewBase):
         report, rgb = self.ap0("recorded", raw, neutral, "--luminance-constant", 2)
         close(rgb[1] * report["white_luminance"], 2 * 2.2 ** 2 * 0.2, 1e-3)
 
+        # So does a number measured on a chart, whatever the exposure.
+        report, rgb = self.ap0("chosen", raw, neutral, "--normalize", "custom:0.5", "--luminance-constant", 2)
+        close(rgb[1], 0.5 * 2.2 ** 2 * 0.2, 1e-3)
+        close(report["exposure_reference"], 0.5 * 2.2 ** 2)
+        close(report["white_luminance"], 4)
+        for wrong in ("custom:", "custom:0", "custom:-1", "custom:nan", "custom:1,2", "custom"):
+            self.fuse("wrong", self.folder / "chosen.dng", "--normalize", wrong, error="rawfuse: ")
+
         manual = self.folder / "manual.dng"
         dng(manual, (1, 1), lambda y, x, c: raw[c], aperture=(0, 1))
         aces = ("--space", "aces", "--normalize", "luminance")

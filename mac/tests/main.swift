@@ -130,6 +130,20 @@ func testCommand() throws {
     check(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("2.0137,"), "short numbers")
     try again.load(file)
     check(again.arguments(output: file, force: false).contains("custom:2.0137,1.0000,1.4634") && !again.isEdited, "the same white")
+    // A brightness measured on a chart is typed or pasted, and saved.
+    again.brightness = .custom
+    for wrong in ["", "0", "-1", "nan", "1,2"] {
+        again.brightnessText = wrong
+        check(again.problem != nil, "invalid brightness \(wrong)")
+    }
+    again.brightnessText = " 0.01377 "
+    equal(again.problem, nil)
+    check(again.arguments(output: file, force: false).contains("custom:0.01377"), "the brightness is passed on")
+    try again.save(to: file)
+    again.brightness = .geomean
+    try again.load(file)
+    check(again.brightness == .custom && again.brightnessText == "0.01377", "the brightness comes back")
+    again.brightness = .geomean
     // Only another choice in the menu starts without the text of the last one.
     again.chosenWhite = .custom
     equal(again.whiteText, "2.0137,1.0000,1.4634")

@@ -735,7 +735,9 @@ void fuse(Options o, Warnings& warnings) {
     // 78 / (100 · 0.65) N² = 1.2 N² cd/m². Cameras rate their ISO differently, so a
     // measured constant replaces the nominal one.
     const double perRate = o.luminanceConstant.value_or(1.2) * referenceAperture * referenceAperture;
-    const double scale = o.normalize == "none" ? 1 : o.normalize == "luminance" ? perRate : std::exp(sum / plain.size());
+    // Like the luminance, a brightness measured on a chart holds for other exposures and apertures.
+    const double scale = o.brightness ? *o.brightness * referenceAperture * referenceAperture :
+        o.normalize == "none" ? 1 : o.normalize == "luminance" ? perRate : std::exp(sum / plain.size());
     const std::optional<double> whiteLuminance = luminance ? std::optional<double>(perRate / scale) : std::nullopt;
     if (luminance && !o.luminanceConstant)
         warnings.push_back("luminance uses the nominal constant 1.2, which can be off by half a stop or more; "

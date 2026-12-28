@@ -78,7 +78,7 @@ The header of the EXR file records how the image was made. Attributes that do no
 | `rawfuse:space` | `aces-ap0` or `camera` |
 | `rawfuse:whiteBalance` | the multipliers used |
 | `rawfuse:matrix`, `rawfuse:matrixMethod`, `rawfuse:illuminant` | the matrix, where it came from and for which light |
-| `rawfuse:exposureReference` | the factor by which the light per second was multiplied. With the default brightness, this is the first bracket's geometric mean effective exposure in seconds at ISO 100. With `--normalize none` it is 1 |
+| `rawfuse:exposureReference` | the factor by which the light per second was multiplied. With the default brightness, this is the first bracket's geometric mean effective exposure in seconds at ISO 100. With `--normalize none` it is 1, and with `custom:K` it is K times the square of the reference aperture |
 | `rawfuse:referenceFNumber` | the f-number to which the exposures refer. 1 if no photo records one |
 | `rawfuse:orientation` | how the image was turned |
 | `rawfuse:report` | the report file name, without its directory. In the Mac app this names the project |
