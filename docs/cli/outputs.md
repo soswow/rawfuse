@@ -1,27 +1,29 @@
-# What it writes
+# Output files
+
+rawfuse writes an image and a report. This page describes both.
 
 ## The image
 
-An OpenEXR file with the channels `R`, `G` and `B`, ZIP-compressed, in the full size of the sensor's active area.
+The image is an [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.html) file with the channels `R`, `G` and `B`, compressed with ZIP (lossless). It has the full size of the sensor's active area, which can be slightly larger than the camera's JPEG files.
 
 | | |
 |---|---|
 | Colours | linear ACES AP0, with matching `chromaticities`, or the camera's RGB with [`--space camera`](#opt-space) |
-| Number format | 16-bit half floats when every value fits, up to 65,504. Otherwise 32-bit floats, as can happen with the sun in cd/m² |
-| Values below zero | are kept. They are normal noise around black |
-| Orientation | turned upright; viewers need not turn it again |
+| Number format | 16-bit [half floats](https://en.wikipedia.org/wiki/Half-precision_floating-point_format) if no value is above 65,504, the largest a half float can hold. Otherwise 32-bit floats, as can happen with the sun in cd/m² |
+| Values below zero | Kept. Noise around black makes some values slightly negative |
+| Orientation | Upright, so no viewer needs to turn it |
 
-Half floats round by at most 0.05%, which is far below the noise, and take about a third of the space.
+Half floats round each value by at most 0.05%, which is far below the noise. The file is about a third of the size of one with 32-bit floats.
 
 (extra-channels)=
 ## Extra channels
 
 | Channel | Option | Type | Content |
 |---|---|---|---|
-| `flags` | `--flags` | 32-bit integer | what is special about the pixel, as bits. The table below lists them |
-| `frames` | `--flags` | half | how many photos were merged |
-| `source` | `--flags` | 32-bit integer | which bracket it came from: 1 for the first in the file. 0 is none and 65535 is several |
-| `var.R`, `var.G`, `var.B` | `--variance` | 32-bit float | the variance of each value. The square root is its noise |
+| `flags` | `--flags` | 32-bit unsigned integer | a bit field. The table below lists the bits |
+| `frames` | `--flags` | half float | the number of photos merged for this pixel |
+| `source` | `--flags` | 32-bit unsigned integer | the bracket that supplied the pixel: 1 is the first bracket, 2 the second and so on. 0 means none, and 65535 means several |
+| `var.R`, `var.G`, `var.B` | `--variance` | 32-bit float | the [variance](https://en.wikipedia.org/wiki/Variance) of the noise in each value. Its square root is the standard deviation |
 
 (flag-bits)=
 ### Flags
@@ -40,11 +42,11 @@ Half floats round by at most 0.05%, which is far below the noise, and take about
 | 9 | `RECONSTRUCTED` | the colour of a clipped spot was estimated |
 | 10 | `EDGE_RATIO` | on a steep edge, colour found by ratio |
 
-A pixel's flags include those of the neighbours that gave it its missing colours.
+The flags of a pixel also include those of the neighbouring pixels from which its two missing colours were calculated. A single clipped sensor pixel therefore marks several pixels in the image.
 
 ### Reading them in Python
 
-OpenImageIO turns integers into fractions when asked for floats, so ask for the channel's own type:
+By default, OpenImageIO converts integer channels to floats between 0 and 1, which destroys the bits. Read the `flags` channel as `uint` instead. This example uses OpenImageIO's [Python module](https://openimageio.readthedocs.io/en/latest/pythonbindings.html):
 
 ```python
 import OpenImageIO as oiio
@@ -59,7 +61,7 @@ print(f"{clipped.mean():.4%} of the image is clipped")
 
 ## The header
 
-The file also carries how it was made:
+The header of the EXR file records how the image was made. Attributes that do not start with `rawfuse:` are [standard OpenEXR attributes](https://openexr.com/en/latest/StandardAttributes.html):
 
 | Attribute | Content |
 |---|---|
@@ -67,12 +69,13 @@ The file also carries how it was made:
 | `rawfuse:space` | `aces-ap0` or `camera` |
 | `rawfuse:whiteBalance` | the multipliers used |
 | `rawfuse:matrix`, `rawfuse:matrixMethod`, `rawfuse:illuminant` | the matrix, where it came from and for which light |
-| `rawfuse:exposureReference` | the exposure that the value 1 stands for, in seconds at ISO 100 |
-| `rawfuse:referenceFNumber` | the aperture it is for |
+| `rawfuse:exposureReference` | the factor by which the light per second was multiplied. With the default brightness, this is the bracket's middle exposure in seconds at ISO 100. With `--normalize none` it is 1 |
+| `rawfuse:referenceFNumber` | the f-number to which the exposures refer. 1 if no photo records one |
 | `rawfuse:orientation` | how the image was turned |
 | `rawfuse:report` | the name of the report |
 | `whiteLuminance` | the cd/m² of the value 1, when known |
-| `capDate`, `expTime`, `isoSpeed`, `aperture` | when it was taken, and the equivalent exposure |
+| `capDate` | when the reference photo was taken |
+| `expTime`, `isoSpeed`, `aperture` | the exposure that the image corresponds to: the middle exposure time at ISO 100 and the reference aperture. Only with `--normalize geomean` |
 
 (the-report)=
 ## The report
@@ -81,7 +84,7 @@ The file also carries how it was made:
 
 | Key | Content |
 |---|---|
-| `command`, `working_directory` | how the program was called, to repeat it |
+| `command`, `working_directory` | the command line and the folder in which it was run, so that you can repeat it |
 | `inputs` | for each photo: path, exposure, ISO, aperture, black and white level, noise and metadata |
 | `groups` | for each bracket: filter strength, how each exposure step was measured, glare offset, and how many pixels it supplied |
 | `white_balance`, `matrix` | what was used |
@@ -90,7 +93,7 @@ The file also carries how it was made:
 | `alignment` | how each photo moved, with `--align` |
 | `merge` | shares of missing, clipped, moved and contradicting readings |
 | `explain` | the pixels asked for with [`--explain`](#opt-explain) |
-| `warnings` | the warnings, once more |
+| `warnings` | the warnings that were printed |
 
 For example, the measured strength of a filter:
 

@@ -8,12 +8,12 @@ hide-toc: true
 :alt: Sunset over a valley, fused from fourteen raw photos
 :width: 100%
 
-One view, fourteen raw photos: seven exposures as they are and seven through a dark filter for the sun. The sun reaches about 40,000 in this file, where 1 is white in the middle exposure.
+One view, fourteen raw photos: seven exposures as they are and seven through a dark filter for the sun. The sun reaches a value of about 40,000 in the fused file. The value 1 is the brightest white that the bracket's middle exposure could record.
 ```
 
-**rawfuse turns a bracket of raw photos into one linear HDR image**, an OpenEXR file whose numbers are proportional to the light that reached the camera. It is made for work where that matters: HDRIs that light a 3D scene, measurements of light, and colour that has to match.
+**rawfuse turns a bracket of raw photos into one linear HDR image**, an [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.html) file whose pixel values are proportional to the light that reached the camera. Use it where that proportion matters: for HDRIs that light a 3D scene, for measuring light, and for colours that must match between images.
 
-It comes as a command-line program, `rawfuse`, and as a Mac app, *Rawfuse*, that puts a window around the same program. Both give the same result.
+It comes as a command-line program, `rawfuse`, and as a Mac app, *Rawfuse*, which runs the same program from a graphical window. Both give the same result.
 
 ::::{grid} 1 1 2 2
 :gutter: 3
@@ -49,10 +49,10 @@ Every option, the brackets file and the files it writes.
 
 ## What it does differently
 
-- **It merges before it develops.** Most HDR programs develop each photo to colour first and merge the results. rawfuse merges the sensor's own readings, one by one, and makes colour from them once, at the end.
-- **It measures instead of trusting labels.** A shutter set to 1/125 s may really open for 1/131 s. rawfuse compares the photos with each other to find the real exposures, the noise, how straight the sensor's response is, and how far the lens spreads its colours.
+- **It merges before it develops.** Most HDR programs first convert each raw photo to a colour image and then merge those images. rawfuse merges the raw sensor readings pixel by pixel and converts the result to colour once, at the end.
+- **It measures exposures instead of trusting the camera's settings.** A shutter set to 1/125 s may really open for 1/131 s. rawfuse compares the photos with each other to measure the real exposure ratios, the noise and the linearity of the sensor. It also measures the [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration) of the lens in the merged image.
 - **It takes several brackets of one view.** One may be shot through a dark filter to record the sun, another with the sun covered to keep its glare out. Masks say where each can be trusted.
-- **It says what it does not know.** Pixels that were clipped, moved or filled in are flagged, and any pixel can be traced back to the raw numbers.
+- **It says what it does not know.** Pixels that were clipped, affected by movement or filled in are flagged, and the value of any pixel can be traced back to the raw readings.
 
 ```{toctree}
 :hidden:

@@ -2,37 +2,43 @@
 
 :::{glossary}
 ACES AP0
-  A wide, linear colour space for film and 3D work, also called ACES2065-1. What rawfuse writes by default.
+  A linear colour space of the [Academy Color Encoding System](https://en.wikipedia.org/wiki/Academy_Color_Encoding_System) that covers all visible colours, also called ACES2065-1. rawfuse writes it by default.
+
+Blooming
+  Charge that spills over from a full sensor pixel to its neighbours. See `--clip-dilate`.
 
 Bracket
-  A set of photos of the same view at different exposure times. The command line calls it a *group*.
+  A set of photos of the same view, taken one after another with different exposure times. The command line calls it a *group*.
 
 Chromatic aberration
-  A lens images the colours at slightly different sizes, which gives edges coloured fringes.
+  An error of the lens. *Lateral* [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration), the kind that rawfuse corrects, images red, green and blue at slightly different sizes, so that edges get coloured fringes.
 
 Clipped
-  So bright that the sensor was full. The true value is higher, but unknown.
+  Too bright to be recorded: the sensor pixel was full. The true value is at least as high as the recorded one, but unknown.
 
-Demosaic
-  Finding the two colours that each sensor pixel did not measure from its neighbours.
+Demosaicing
+  Calculating, from the neighbouring pixels, the two colours that each sensor pixel did not measure.
 
 EV, stop
-  A step of twice or half as much light. Ten stops are about a thousand times.
+  A factor of two in the amount of light. *n* stops are a factor of 2ⁿ, so ten stops are a factor of 1,024.
 
 EXR
   OpenEXR, a file format for images with values far above white.
 
 Flags
-  Marks on pixels that were clipped, moved, filled or otherwise special.
+  Marks that rawfuse stores for each pixel, for example that it was clipped, affected by movement or filled in from its neighbours.
 
 Frame
-  One raw photo.
+  One raw photo. The command line uses this word.
+
+Geometric mean
+  The *n*-th root of the product of *n* values. For exposures in equal steps, it is the middle one. The value 1 refers to it by default.
 
 Glare
-  Light scattered in the lens, for example a veil over the picture when the sun is in it.
+  Light that is scattered or reflected inside the lens, for example as a veil over the whole picture when the sun is in it. Also called [lens flare](https://en.wikipedia.org/wiki/Lens_flare).
 
 Ghost
-  A doubled image of something that moved between the photos.
+  A second, faint image of something that moved between the photos. Avoiding such ghosts is called *deghosting*. In a photo with the sun, *ghost* can also mean a coloured spot of lens flare.
 
 HDRI
   An image with the full range of light of a place, often a panorama that lights a 3D scene.
@@ -41,7 +47,7 @@ Linear
   Values proportional to light: twice the value is twice the light.
 
 Lower bound
-  The least value that a clipped pixel can have.
+  The lowest value that a clipped pixel can really have. The program reports pixels that were clipped in every photo as *clipped lower bounds*.
 
 Mask
   A black and white image that says where a bracket is used.
@@ -50,20 +56,26 @@ Mosaic
   The sensor's raw picture, in which each pixel has only one colour.
 
 ND filter
-  Neutral density: a dark filter that takes the same share of all colours, or nearly.
+  A [neutral density filter](https://en.wikipedia.org/wiki/Neutral-density_filter): a dark filter that reduces all colours by nearly the same factor. An ND1000 filter lets 1/1000 of the light through, which is ten stops.
 
 Project
   The app's file with photos, masks, settings and the report of one stack.
 
 Reference frame
-  The photo that decides where something moved, and to which others are aligned.
+  The photo with which the others are compared to find movement, and to which they are aligned. By default the photo with the most usable pixels.
 
 Site
-  One pixel of the sensor, which measures one colour.
+  One pixel of the sensor, which measures one colour. The messages use this word to distinguish it from a pixel of the finished image, which has three.
+
+Stack
+  All brackets of one view and the image fused from them. In the app, each window holds one stack.
+
+Vignetting
+  The darkening of a picture towards its edges, caused by the lens. A *flat field* contains the factors that correct it. See `--vignette`.
 
 White balance
   Scaling the colours so that something white under the light of the scene comes out neutral.
 
 ΔE00
-  A measure of how different two colours look (CIEDE2000). About 1 is barely visible.
+  A measure of how different two colours look, also written dE00. The formula is [CIEDE2000](https://en.wikipedia.org/wiki/Color_difference). A difference of about 1 is barely visible.
 :::

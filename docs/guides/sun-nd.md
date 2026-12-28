@@ -1,23 +1,23 @@
 # Sun and sky with a dark filter
 
-The sun is far brighter than the shortest exposure can hold. Without help it becomes a flat patch, much too dark, and an HDRI made that way casts weak, soft shadows. A second bracket through a neutral density (ND) filter records it.
+The sun is far brighter than the shortest exposure can record. In a normal bracket it is clipped: a flat patch whose value is much too low. An HDRI made from it lights a 3D scene too weakly, and the shadows are too soft. A second bracket through a [neutral density (ND) filter](https://en.wikipedia.org/wiki/Neutral-density_filter) records the sun.
 
 The example is a sunset: seven photos from 1/320 to 0.8 s, and the same seven times through a filter sold as ND1000.
 
 ```{figure} ../img/sunset-sun.webp
 :alt: The sun with and without the filtered bracket
 
-At normal brightness both look alike. Six stops darker, the open bracket shows a flat star where the filtered one shows the disc of the sun.
+The fused image without the filtered bracket and with it. At normal display exposure both look alike. With the display exposure lowered by six stops, the first shows only a flat, star-shaped patch, while the second shows the disc of the sun.
 ```
 
-Measured in the file, the sun's brightest pixel is 102 in the open bracket and **40,736** with the filtered one, 400 times more. As light in a 3D scene, that is the difference between haze and sunlight.
+In the EXR file, the sun's brightest pixel has the value 102 when only the open bracket is fused, and **40,736** with the filtered one: 400 times (8.6 stops) more. In a 3D scene, that is the difference between hazy light and direct sunlight.
 
 ## Shoot
 
 1. Shoot the normal bracket.
 2. Put the filter on without moving the camera, and shoot the bracket again. Add longer exposures if you can.
 
-[Which filter](shooting.md#which-filter) you need depends on the sun's height and your fastest shutter time.
+[Which filter](shooting.md#which-filter) you need depends on the height of the sun, the aperture and your shortest exposure time.
 
 ## Fuse
 
@@ -25,26 +25,26 @@ Measured in the file, the sun's brightest pixel is 102 in the open bracket and *
 :::{tab-item} Mac app
 :sync: app
 
-1. Drop all photos together. The exposures start over, so the app offers to split them.
+1. Drop all photos on the window together. The app sees that the series of exposure times starts again from the beginning, and offers to split the photos into brackets.
 
    ![The offer to split the photos](../img/p-split.webp){.panel}
 
-   Press **Split into 2 Brackets**. The picture is from another example with three.
+   Press the **Split into 2 Brackets** button. (The screenshot is from another example, which has three brackets.)
 
-2. Give the brackets names, such as `open` and `nd`. The normal one must be first; the arrow moves a bracket up.
+2. Give the brackets names, such as `open` and `nd`. The bracket without the filter must be the first; the **↑** button moves a bracket up.
 
-3. Turn on **Dark filter (ND)** in the second. *Measure its strength* is on by itself.
+3. Turn on **Dark filter (ND)** in the second bracket. *Measure its strength* is on by default.
 
    ![The filtered bracket](../img/p-bracket.webp){.panel}
 
 4. If the filter does not cover the whole picture, [mark the part it covers](sun-blocked.md#the-filters-area).
 
-5. Press **Fuse 14 Photos & Save**.
+5. Press the **Fuse 14 Photos & Save** button.
 :::
 :::{tab-item} Command line
 :sync: cli
 
-Write a [brackets file](../cli/groups.md) beside the photos, `sunset.json`:
+Write a [brackets file](../cli/groups.md), here `sunset.json`, in the folder of the photos. `"ev": "auto"` tells rawfuse that the second bracket was shot through a filter, and to measure its strength:
 
 ```json
 {
@@ -67,6 +67,8 @@ Write a [brackets file](../cli/groups.md) beside the photos, `sunset.json`:
 ```bash
 rawfuse --groups sunset.json -o sunset.exr --flags
 ```
+
+If the filter does not cover the whole picture, also add a [`valid_mask`](sun-blocked.md#the-filters-area).
 :::
 ::::
 
@@ -80,16 +82,16 @@ rawfuse --groups sunset.json -o sunset.exr --flags
 rawfuse: nd: ev R 10.27 G 10.28 B 10.19 EV measured against open on 2,878/14,071/3,308 R/G/B sites
 ```
 
-So the filter takes 10.2 to 10.3 stops, and slightly less blue. Its label promises 10. Trusting the label would have made the sun almost 20% too dark.
+So the filter reduces red and green light by about 10.3 stops and blue by 10.2. It is sold as a 10-stop filter. With 10 stops instead of the measured strength, the sun would be about 17% too dark in red and green and 12% in blue, and so also slightly too blue.
 
-**The sun.** Tick *Clipped everywhere* and zoom in on the sun. No red means that the filtered bracket recorded it completely. If its core is red, it was still too bright, and its value is a minimum: use a stronger filter or a shorter time.
+**The sun.** Tick *Clipped everywhere* and zoom in on the sun. If nothing is tinted red, the filtered bracket recorded the whole sun. If the middle of the sun is tinted red, it was clipped even through the filter, and its true value is higher than the one in the file. Use a stronger filter or a shorter exposure time.
 
-**The warnings.** `10 of 241 calibration blocks differ from the group's ev by more than 0.25 EV` means that some small areas do not agree, here because clouds moved. A few are normal. If most differ, the filter covers only part of the view.
+**The warnings.** `10 of 241 calibration blocks differ from the group's ev by more than 0.25 EV` means that the filter's strength was also measured in blocks of 64 × 64 pixels, and that 10 of them gave a clearly different value, here because clouds moved. A few such blocks are normal. If most blocks differ, the filter probably covers only part of the view: [mark that part](sun-blocked.md#the-filters-area).
 
 (typed-strength)=
 ## When the strength cannot be measured
 
-The two brackets may have too little in common, and the fuse stops with *insufficient overlap with the calibration reference*. The message says how far apart the exposures are. Then:
+The strength is measured on pixels that both brackets recorded well, and at least 2,000 of each colour are needed. If there are fewer, the fuse stops with the error *insufficient overlap with the calibration reference*. The message also says how many stops are missing between the two brackets. You can then do one of two things:
 
-- **Type the strength** if you know it. Turn off *Measure its strength* and enter it, such as `10.2`, or set `"ev": 10.2` in the file. A measurement from another day with the same filter is the best source, better than the label.
-- Next time, shoot longer exposures through the filter.
+- **Type the strength** if you know it. Turn off *Measure its strength* and enter it, such as `10.2`, or set `"ev": 10.2` in the file. The best source is the strength that rawfuse measured for the same filter in another set of photos. It is more accurate than the number printed on the filter.
+- **Shoot again**, with longer exposures through the filter.

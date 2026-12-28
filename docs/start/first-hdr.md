@@ -1,16 +1,16 @@
 # Your first HDR
 
-You need one bracket: at least two or three raw photos of the same view from a tripod, at different exposure times. The example is a garden in seven exposures, from 1/800 to 1/13 s. [Shooting for rawfuse](../guides/shooting.md) has advice for the camera.
+You need one bracket: raw photos of the same view, shot from a tripod at different exposure times. Two are the minimum; five to seven are typical. The example is a garden in seven exposures, from 1/800 to 1/13 s. [Shooting for rawfuse](../guides/shooting.md) has advice for the camera.
 
 ::::{tab-set}
 :::{tab-item} Mac app
 :sync: app
 
-1. Open Rawfuse. The window waits for photos.
+1. Open Rawfuse. The window is still empty.
 
    ![The empty Rawfuse window](../img/empty.webp)
 
-2. **Drop the raw photos, or their folder, on the window.** They are read where they are; nothing is copied. The list on the right shows each photo with its exposure, and the middle one opens for a look.
+2. **Drop the raw photos, or their folder, on the window.** The app reads them from their folder and does not copy or change them. The list on the right shows each photo with its exposure time, and the photo with the middle exposure is displayed.
 
 3. Look at *2. Save as*. By default the result is saved in the folder of the photos and named after the first and last one, such as `0A1A8675-8681.exr`. **Change…** picks another name or folder.
 
@@ -26,13 +26,13 @@ You need one bracket: at least two or three raw photos of the same view from a t
 :::{tab-item} Command line
 :sync: cli
 
-1. Give the program the photos, in any order, and a name for the result.
+1. Put the photos of the bracket in a folder of their own, and go to this folder in the terminal. Then call `rawfuse` with the photos, in any order, and a name for the result. `*.CR3` stands for every Canon raw file in the folder; use the ending of your camera's files.
 
    ```bash
-   rawfuse 0A1A86*.CR3 -o hedge.exr
+   rawfuse *.CR3 -o hedge.exr
    ```
 
-2. It says what it found on the way:
+2. While it works, the program reports what it measured:
 
    ```text
    rawfuse: read 7 frames in 1 group from Canon EOS R6 (5496x3670 RGGB), output turned upright
@@ -48,7 +48,7 @@ You need one bracket: at least two or three raw photos of the same view from a t
    rawfuse: warning: 0A1A8675.CR3: no f-number; assuming the reference aperture
    ```
 
-   The warning is harmless here: the lens is a manual one that does not tell the camera its aperture. [Reading the output](#cli-messages) goes through the lines.
+   Only the first of the seven warnings is shown; there is one for each photo. It is harmless here: the lens is a manual one that does not report its aperture to the camera, and the aperture was the same in all photos. [Reading the output](#cli-messages) goes through the lines.
 
 3. Open `hedge.exr` in a program that reads OpenEXR.
 :::
@@ -60,16 +60,16 @@ You need one bracket: at least two or three raw photos of the same view from a t
 |---|---|
 | `….exr` | the image: linear, ACES AP0, turned upright |
 | `….project.json` (app) | the photos, masks and settings, and the report of the fuse. Open it to go on later |
-| `….json` (command line) | the report: everything that was measured and decided |
+| `….json` (command line) | the report: the measured exposures, noise and colour matrix, the settings used and the warnings |
 
 ## Use it in another program
 
-- **Colour space:** set the file's colour space to *ACES2065-1* (*ACES AP0*, linear).
-- **Brightness:** a white object just at the camera's limit in the middle exposure of the bracket has the value 1. The sun and lamps are far above. Raise or lower the exposure in the other program as you need. [`--normalize`](#opt-normalize) offers other scales.
-- **Shape:** the image keeps the shape of the lens. Turning fisheye views into a panorama is a job for a stitching program.
+- **Colour space:** set the file's colour space to *ACES2065-1* (*ACES AP0*, linear). In Blender, for example, this is the *Color Space* of an [Environment Texture](https://docs.blender.org/manual/en/latest/render/shader_nodes/textures/environment.html) or Image Texture node.
+- **Brightness:** the value 1 is a white object that just reaches the clipping level of the sensor at the bracket's middle exposure. The sun and lamps have much higher values. If the image is too dark or too bright for your scene, change the exposure in the other program. [`--normalize`](#opt-normalize) offers other scales.
+- **Projection:** the image keeps the projection of the lens, for example that of a [fisheye](https://en.wikipedia.org/wiki/Fisheye_lens). rawfuse does not correct distortion. To make a panorama from several views, use a [stitching](https://en.wikipedia.org/wiki/Image_stitching) program.
 
 ## If it looks wrong
 
-- Too dark or too bright: that is only the display. Press *Auto* below the image, or raise the exposure in your program.
+- It looks too dark or too bright: this is only the display exposure. Press the **Auto** button below the image, or change the exposure in the program you view it with.
 - Something moved, or edges are doubled: see [Hand-held brackets](../guides/hand-held.md) for a moving camera and [Troubleshooting](../help/troubleshooting.md) for the rest.
-- The sun is a flat patch: no photo was short enough. See [Sun and sky with a dark filter](../guides/sun-nd.md).
+- The sun is a flat patch without detail: it was clipped even in the shortest photo. See [Sun and sky with a dark filter](../guides/sun-nd.md).

@@ -5,7 +5,7 @@ rawfuse [options] FRAME... -o OUT.exr
 rawfuse [options] --groups FILE -o OUT.exr
 ```
 
-The first form fuses one bracket: name its raw photos, in any order. The second takes several brackets, with masks and filters, from a [brackets file](groups.md).
+The first form fuses one bracket. List its raw photos in any order. The second form reads several brackets, with their masks and filters, from a [brackets file](groups.md).
 
 ```bash
 rawfuse shot-*.CR3 -o fused.exr
@@ -17,7 +17,7 @@ rawfuse --groups brackets.json -o fused.exr
 
 - [Options](options.md) explains every option.
 - [The brackets file](groups.md) explains every key.
-- [What it writes](outputs.md) describes the EXR and the report.
+- [Output files](outputs.md) describes the EXR and the report.
 - [The colour chart tool](colorchecker.md) measures how accurate the colours are.
 
 ## Rules
@@ -26,13 +26,13 @@ rawfuse --groups brackets.json -o fused.exr
 - `-o` is required. `FRAME...` and `--groups` cannot be used together.
 - Existing files are not replaced unless you give [`--force`](#opt-force).
 - If an option is given twice, the last one counts. `--explain` is the exception: it can be repeated.
-- After `--` everything is a file name, for names that start with a hyphen.
-- The files appear complete or not at all. If you stop the program, nothing is left behind.
+- Everything after `--` is taken as a file name. You need this only for file names that start with a hyphen.
+- The output files are written under temporary names and renamed at the end. If the program fails, no incomplete file remains.
 
 (cli-messages)=
 ## Reading the output
 
-The program reports to the standard error stream while it works. This is a sunset with a second bracket through a dark filter:
+While it works, the program writes its messages to the standard error stream. This is the output for a sunset, with a second bracket shot through a dark filter:
 
 ```{code-block} text
 :class: wrap
@@ -55,16 +55,16 @@ rawfuse: wrote sunset.exr (ACES AP0, half float) and sunset.json in 11.5 s; 1 wa
 | Line | What it tells you |
 |---|---|
 | `read …` | The camera, the size and the mosaic. A *group* is a bracket and a *frame* is a photo |
-| `exposure steps measured` | How far the real exposures are from the camera's labels. Steps without enough common readings borrow the correction from another bracket |
-| `the shutter exposes the image unevenly` | One edge was exposed longer than the other, common with an electronic first curtain. It is corrected |
-| `the sensor is not quite linear` | Bright readings are a few percent too high or low. It is corrected |
-| `noise` | Where the noise figures came from. *Generic* means a guess |
-| `supplies … sites` | How many sensor pixels this bracket gave. *Lower bounds* are clipped ones: the true value is higher |
-| `ev R … G … B …` | The measured strength of the filter in stops, and how many pixels showed it. 2,000 per colour are needed |
-| `offset matched` | The haze of glare that this bracket has and the earlier ones do not. It was subtracted |
-| `colour` | Which matrix was used, and for which light |
-| `chromatic aberration` | How far the lens spreads red and blue. It is corrected |
-| `result` | The whole image: missing, clipped, moved and contradicting readings |
+| `exposure steps measured` | For how many pairs of consecutive photos the real exposure ratio was measured, and the largest difference from the recorded exposure times. If two photos share too few usable pixels, the correction measured for the same exposure times in another bracket is used (`borrowed`) |
+| `the shutter exposes the image unevenly` | One edge of the picture was exposed longer than the other, which is common with an electronic first curtain at short exposure times. This is corrected. The line does not appear in this example |
+| `the sensor is not quite linear` | By how many percent the readings at 70% of the sensor's range are too high or too low, for red, green and blue. This is corrected |
+| `noise` | How the noise was determined, and the [shot noise](https://en.wikipedia.org/wiki/Shot_noise) and read noise that were found ([`--noise`](#opt-noise)). *Generic estimate* means that it could not be measured and typical values are used |
+| `supplies … sites` | How many sensor pixels (*sites*) this bracket supplied. *Clipped lower bounds* are pixels that were clipped even here, so the true value is higher |
+| `ev R … G … B …` | The measured strength of the filter in stops, and the number of red, green and blue pixels it was measured on. At least 2,000 of each colour are needed |
+| `offset matched` | How much [glare](https://en.wikipedia.org/wiki/Lens_flare) was subtracted from this bracket, because the earlier brackets do not have it |
+| `colour` | Which [matrix](#opt-matrix) was used, and for which light |
+| `chromatic aberration` | How far the lens displaces red and blue near the edge of the image, in pixels. This is corrected |
+| `result` | The share of pixels that no photo measured (*missing*), that were clipped in every photo (*clipped lower bounds*), where photos were left out because something moved (*motion-rejected*), and where photos or brackets contradict each other (*inconsistent*) |
 
 [Troubleshooting](../help/troubleshooting.md) explains the warnings.
 

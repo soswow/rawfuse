@@ -27,17 +27,17 @@ Replace files that already exist. Without it the program stops before doing any 
 (opt-orientation)=
 ### `--orientation auto|sensor`
 
-**`auto`** turns the image upright as the camera recorded it. `sensor` keeps the sensor's rows and columns. All pixel positions you give or get, as for `--explain`, follow the finished image. If the photos disagree, the first one decides.
+**`auto`** turns the image upright as the camera recorded it. `sensor` keeps the sensor's rows and columns. The positions for `--explain` and the size of the masks refer to the finished image. The positions in a `--bad-pixels` list and a `--dark-model` always refer to the sensor's rows and columns. If the photos record different orientations, the first one decides.
 
 (opt-flags)=
 ### `--flags`
 
-Add channels that say, for each pixel, what is special about it, how many photos were merged and which bracket it came from. [The channels](outputs.md#extra-channels) take little space.
+Add three channels to the EXR file: `flags` marks pixels that were clipped, moved, repaired and so on, `frames` is the number of photos merged, and `source` is the bracket that supplied the pixel. [These channels](outputs.md#extra-channels) take little space.
 
 (opt-variance)=
 ### `--variance`
 
-Add the noise variance of each colour, for denoising and measuring. The file can get several times larger. The image itself stays the same.
+Add the channels `var.R`, `var.G` and `var.B` with the [variance](https://en.wikipedia.org/wiki/Variance) of the noise in each pixel, for denoising and measuring. The file can become several times larger. The image itself stays the same.
 
 (opt-aux)=
 ### `--aux`
@@ -47,7 +47,7 @@ Both `--flags` and `--variance`.
 (opt-write-cfa)=
 ### `--write-cfa PATH`
 
-Also write the merged mosaic, before highlights are estimated and gaps filled, as a second EXR. One channel, always in the sensor's rows and columns. For diagnosis.
+Also write the merged mosaic as a second EXR file, for diagnosis. It is written after the flat field, but before clipped highlights are estimated and gaps are filled. The channel `Y` holds the light per second. `var`, `flags` and, if recorded, `source` hold the variance, the flags and the bracket. The image is always in the sensor's rows and columns.
 
 ## Colour
 
@@ -59,22 +59,22 @@ Also write the merged mosaic, before highlights are estimated and gaps filled, a
 (opt-wb)=
 ### `--wb METHOD`
 
-What should come out white.
+The [white balance](https://en.wikipedia.org/wiki/Color_balance).
 
-| Value | White is |
+| Value | The white balance is |
 |---|---|
-| **`median`** | the median of what the camera chose for the first bracket's photos |
-| `reference` | what it chose for the reference photo |
-| `frame:N` | what it chose for photo number N, counted from 1 in the order you gave them |
-| `custom:R,G,B` | whatever these three multipliers make equal, such as `custom:2.02,1,1.47` |
-| `illuminant:NAME` | a white object under that light: daylight such as `D55`, a temperature such as `3200K`, or an illuminant from rawtoaces' database |
+| **`median`** | the median of the white balances recorded in the first bracket's photos |
+| `reference` | the one recorded in the [reference photo](#opt-reference) |
+| `frame:N` | the one recorded in photo number N of the first bracket, counted from 1 in the order you gave the photos |
+| `custom:R,G,B` | these three factors for red, green and blue, such as `custom:2.02,1,1.47` |
+| `illuminant:NAME` | calculated so that a white object in this light is neutral: daylight such as `D55`, a [colour temperature](https://en.wikipedia.org/wiki/Color_temperature) such as `3200K`, or an illuminant from the database of rawtoaces |
 
 Use `custom` or `illuminant` for several images that must match. The [colour chart tool](colorchecker.md) prints the multipliers for the light it sees.
 
 (opt-matrix)=
 ### `--matrix METHOD`
 
-How the camera's colours become ACES.
+The 3 × 3 matrix that converts the white-balanced camera RGB to ACES AP0.
 
 | Value | Matrix |
 |---|---|
@@ -84,89 +84,89 @@ How the camera's colours become ACES.
 | `adobe` | LibRaw's matrix |
 | `custom:FILE` | nine numbers in a text file, row by row, from camera RGB to AP0 |
 
-On a chart in five different lights, `spectral` was closer than `metadata` in all of them. [Installing the database](#camera-data) explains where it must be.
+In a test with a Canon EOS R6 and a SpyderCheckr 24 chart under five different lights, `spectral` was more accurate than `metadata` every time. In direct sun, for example, the mean [colour difference ΔE00](https://en.wikipedia.org/wiki/Color_difference) was 1.6 instead of 2.2. [Installing the database](#camera-data) explains where it must be.
 
 (opt-normalize)=
 ### `--normalize geomean|none|luminance`
 
-What the value 1 means.
+What the value 1 stands for in the file.
 
-| Value | A white object has the value 1 when it |
+| Value | The value 1 stands for |
 |---|---|
-| **`geomean`** | just reaches the sensor's limit at the first bracket's average exposure (the geometric mean) |
-| `none` | just reaches the limit in one second at ISO 100 and the first bracket's aperture |
-| `luminance` | has 1 cd/m² |
+| **`geomean`** | a white object that just reaches the clipping level at the middle exposure of the first bracket (the [geometric mean](https://en.wikipedia.org/wiki/Geometric_mean) of its exposures) |
+| `none` | a white object that just reaches the clipping level in one second at ISO 100 and the first bracket's aperture |
+| `luminance` | a [luminance](https://en.wikipedia.org/wiki/Luminance) of 1 cd/m². Needs `--space aces` and a known aperture ([`--f-number`](#opt-f-number)) |
 
-The three differ only by a factor. rawtoaces itself multiplies its images by 6; to compare them, use `rawtoaces --headroom 1`.
+The three differ only by a constant factor. rawtoaces multiplies its images by a headroom factor of 6 by default. To get the same scale from it as from `geomean` with a single photo, use `rawtoaces --headroom 1`.
 
 (opt-luminance-constant)=
 ### `--luminance-constant C`
 
-The factor between the camera's readings and cd/m². The nominal value is **1.2**, which can be half a stop or more off for a real camera and lens. [Luminance in cd/m²](../guides/luminance.md) shows how to measure it. With any `--normalize`, giving the constant also records the cd/m² of the value 1 in the file.
+The constant C in: luminance = C · N² · reading per second at ISO 100, where N is the f-number. The nominal value is **1.2**, from ISO 12232. It can be wrong by half a stop or more for a real camera and lens. [Luminance in cd/m²](../guides/luminance.md) shows how to measure it. If you give the constant, the file's header also records in `whiteLuminance` how many cd/m² the value 1 stands for, whatever `--normalize` is. Needs `--space aces`.
 
 (opt-f-number)=
 ### `--f-number N`
 
-The aperture of photos that do not record one, as from a manual lens. It matters for `--normalize luminance`, and when only some of the photos name an aperture.
+The aperture of photos that do not record one, as from a manual lens. `--normalize luminance` needs it if no photo of the first bracket records an aperture. It also matters if only some of the photos record one, because exposures are corrected for the aperture.
 
 (opt-floor)=
 ### `--floor F`
 
-Raise every value below F to F. F must be positive. Off by default: values at or slightly below zero are normal noise in the dark, and removing them brightens the shadows. Use it for programs that take logarithms.
+Raise every value below F to F. F must be positive. This is off by default: in dark areas, noise makes some values zero or slightly negative, and raising them would brighten the shadows on average. Use it for programs that cannot handle such values, for example because they compute logarithms.
 
 ## Exposure and noise
 
 (opt-exposures)=
 ### `--exposures measured|exif`
 
-**`measured`** finds the real steps between the photos by comparing them, and corrects a shutter that exposes one edge longer. `exif` believes the times in the files. Use it when the light changed steadily during the bracket, because that is measured as exposure too.
+**`measured`** finds the real steps between the photos by comparing them, and corrects a shutter that exposes one edge longer. `exif` uses the exposure times recorded in the files. If the light changed steadily during the bracket, `measured` counts this change as part of the exposures. The photos then still match each other, so keep it unless you want to compare with the recorded times.
 
 (opt-response)=
 ### `--response auto|linear|REPORT.json`
 
-**`auto`** measures how straight the sensor's response is and corrects it when the photos show it clearly. `linear` leaves it alone. A report or project of another bracket from the same camera and ISO supplies what was measured there, for scenes with moving water or leaves that cannot show it.
+Real sensors are not perfectly linear: in bright tones, many read a few percent too high or too low. **`auto`** measures this deviation from the photos and corrects it if the measurement is reliable. `linear` corrects nothing. The path of a report or project uses the deviation measured in another bracket from the same camera at the same ISO. This helps with scenes full of moving water or leaves, in which it cannot be measured.
 
 (opt-saturation)=
 ### `--saturation auto|metadata|DN`
 
-The raw value at which the sensor is full. Some cameras fill up earlier than their files say. **`auto`** finds this in the bracket. `metadata` believes the file. A number sets it by hand, in raw units.
+The raw value at which the sensor clips. Some cameras clip at a lower value than their files say. **`auto`** finds the value in the photos of the bracket. `metadata` uses the one in the file. A number sets it directly, in the units of the raw file (DN, digital numbers), for example `15800` for a 14-bit camera.
 
 (opt-low)=
 ### `--low F`
 
-The lower end of the range in which a reading counts as good, as a share of the sensor's range. Default **0.0083**.
+The lowest reading that is used normally in the merge, as a share of the sensor's range from black (0) to clipping (1). Darker readings are mostly noise. Default **0.0083**, which is 0.83%.
 
 (opt-high)=
 ### `--high F`
 
-The upper end of that range. Default **0.88**. Brighter readings are used only when there is nothing better.
+The highest reading that is used normally in the merge, as a share of the sensor's range. Brighter readings, close to clipping, are used only if no other photo has a usable reading. Default **0.88**, which is 88%.
 
 (opt-clip-margin)=
 ### `--clip-margin F`
 
-How far below the limit a reading already counts as clipped, as a share of the range. Default **0.001**.
+Readings that are closer to the clipping level than this count as clipped. A share of the sensor's range; default **0.001**, which is 0.1%.
 
 (opt-clip-dilate)=
 ### `--clip-dilate N`
 
-How many pixels around a clipped one are distrusted, because charge spills over. Default **1**.
+How many pixels around a clipped pixel are not used either, because charge can spill over from a full pixel to its neighbours ([blooming](https://en.wikipedia.org/wiki/Charge-coupled_device#Blooming)). Default **1**.
 
 (opt-noise)=
 ### `--noise auto|S,O`
 
-The noise model. **`auto`** uses the one in the DNG, or measures it from the photos. Two numbers set it: shot noise S and read noise O, for signals between 0 and 1. The variance is then S × signal + O. A single photo without a profile gets a generic model and a warning.
+The noise model, which sets the weight of each photo in the merge. The variance of a reading x, as a share of the sensor's range from 0 to 1, is S · x + O. S describes the [shot noise](https://en.wikipedia.org/wiki/Shot_noise) and O the read noise. **`auto`** takes both from the DNG file, or measures them from the photos if the file has none. If you give two numbers, they are S and O, for example `--noise 9.8e-06,5.9e-09`. A single photo without a noise profile gets a generic model and a warning.
 
 ## Movement
 
 (opt-reference)=
 ### `--reference auto|N`
 
-The photo that decides where something moved, and the one others are aligned to. **`auto`** takes the one with the most usable pixels. N counts from 1 in the first bracket.
+The reference photo. Where something moved, only photos that agree with it are used, and `--align` aligns the others to it. **`auto`** takes the photo with the most usable pixels. N is the number of a photo in the first bracket, counted from 1 in the order you gave the photos.
 
 (opt-align)=
 ### `--align off|report|apply`
 
-**`off`** expects a tripod. `apply` measures how the camera moved between the photos and follows it while merging. `report` only measures, and warns when a photo moved by more than half a pixel. See [Hand-held brackets](../guides/hand-held.md).
+**`off`** merges the photos without aligning them, for brackets from a tripod. `apply` measures how the camera moved between the photos and aligns them while merging. `report` only measures, and warns when a photo moved by more than half a pixel. See [Hand-held brackets](../guides/hand-held.md).
 
 (opt-no-deghost)=
 ### `--no-deghost`
@@ -176,19 +176,19 @@ Do not look for things that moved. All photos are then merged everywhere, and mo
 (opt-deghost-ev)=
 ### `--deghost-ev EV`
 
-How much a photo may differ from the reference before it counts as movement there, in stops. Default **1**. Lower finds more movement, but also mistakes noise for it.
+How much a photo may differ from the reference photo before the difference counts as movement, in stops. Default **1**, a factor of two. The comparison uses the mean of 2 × 2 pixels. A lower value finds more movement, but in dark areas it also mistakes noise for movement.
 
 (opt-consistency)=
 ### `--consistency auto|on|off`
 
-What to do where the reference photo is clipped and the others disagree, as around flickering lamps. `on` drops the readings that contradict the longest usable one. **`auto`** is on together with `--align apply` and off otherwise.
+What to do where the reference photo is clipped, so that movement cannot be found by comparing with it. This happens, for example, around flickering lamps. `on` compares the remaining photos with the longest one that is usable there, and leaves out those that contradict it. `off` uses them all. **`auto`** means `on` together with `--align apply`, and `off` otherwise.
 
 ## Faulty pixels and dark signal
 
 (opt-bad-pixels)=
 ### `--bad-pixels dng|none|FILE`
 
-**`dng`** uses the list of faulty pixels in a DNG. `none` ignores it. A text file gives your own list, one pixel per line: `col row`, and optionally a Unix time from which on it is faulty. Positions count from 0 in the sensor's rows and columns.
+**`dng`** uses the list of faulty pixels in a DNG. `none` ignores it. A text file gives your own list, with one pixel per line: `col row`, separated by a space, and optionally the time since when it is faulty, as a [Unix time](https://en.wikipedia.org/wiki/Unix_time) in seconds. Columns and rows count from 0 on the sensor, before the image is turned upright. Note that the column comes first here, unlike in `--explain`.
 
 (opt-camera-timezone)=
 ### `--camera-timezone +HH:MM`
@@ -198,24 +198,24 @@ The time zone of the camera's clock, for dated entries in such a list when the f
 (opt-dark-model)=
 ### `--dark-model CSV`
 
-Corrects pixels that glow by themselves in long exposures. The CSV has the columns `row,col,offset_dn,rate_dn_per_s`, in the sensor's rows and columns and raw units. How strongly it applies is fitted for each bracket.
+Corrects hot pixels, which have a signal even without light that grows with the exposure time ([dark current](https://en.wikipedia.org/wiki/Dark_current_(physics))). The CSV file has the columns `row,col,offset_dn,rate_dn_per_s`: the position on the sensor, a constant offset in raw units (DN) and a rate in DN per second. rawfuse scales offset and rate to fit each bracket, because the dark current depends on the temperature.
 
 (opt-dark-model-error)=
 ### `--dark-model-error F`
 
-The least error assumed for that model, as a share. Default **0.10**.
+The smallest error that is assumed for the dark model, as a share of the correction. Default **0.10**, which is 10%.
 
 ## Lens
 
 (opt-vignette)=
 ### `--vignette dng|none|FILE`
 
-Correct the darkening towards the edges. **`dng`** applies the gain maps in a DNG, if there are any. `none` skips them. An EXR file gives your own flat field, with one gain per sensor pixel or three RGB gains.
+Correct the [vignetting](https://en.wikipedia.org/wiki/Vignetting), the darkening of the image towards its edges. **`dng`** applies the gain maps in a DNG file, if there are any. `none` ignores them. An EXR file of the size of the image gives your own [flat field](https://en.wikipedia.org/wiki/Flat-field_correction). Its values are the factors by which the readings are multiplied: one channel with a gain for each sensor pixel, or three channels with the gains for red, green and blue.
 
 (opt-ca)=
 ### `--ca auto|off|REPORT.json`
 
-Colour fringes: a lens images red and blue at a slightly different size than green. **`auto`** measures this in the image and removes it, for each lens of a dual fisheye by itself. `off` leaves it. A report or project of another image from the same lens, focus and aperture supplies its measurement, for scenes with too little detail.
+Corrects the lens's lateral [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration): a lens images red and blue at a slightly different size than green, which gives edges coloured fringes. **`auto`** measures this in the image and corrects it, separately for each lens of a dual-fisheye camera. `off` does not correct it. A report or project of another image from the same lens, focus and aperture supplies its measurement, for scenes with too little detail.
 
 ```{figure} ../img/fringes.webp
 :alt: Leaves against the sky with and without correction
@@ -232,9 +232,9 @@ What to write where even the shortest photo was clipped.
 
 | Value | Clipped pixels get |
 |---|---|
-| **`reconstruct`** | the colour of their rim, at least as bright as is certain |
-| `neutral` | a neutral colour at the brightest value that is certain |
-| `bound` | the least value that is certain for each colour, which usually looks magenta |
+| **`reconstruct`** | the colour of the unclipped pixels around them, and a brightness that is never below the clipping level |
+| `neutral` | a neutral colour at the brightest value that is certain. Where only some colours were clipped, the result can look yellow |
+| `bound` | for each colour, the lowest value it can have. This usually looks magenta, because green clips first and is therefore too low |
 
 ```{figure} ../img/highlights.webp
 :alt: The sun with the three settings
@@ -249,28 +249,28 @@ How each pixel gets the two colours it did not measure.
 
 | Value | |
 |---|---|
-| **`bilinear`** | the mean of the nearest neighbours |
-| `mhc` | also uses the detail of the other colours. Sharper, and fewer false colours in leaves |
+| **`bilinear`** | the mean of the nearest neighbours of each colour ([bilinear interpolation](https://en.wikipedia.org/wiki/Bilinear_interpolation)) |
+| `mhc` | the [Malvar–He–Cutler method](https://www.ipol.im/pub/art/2011/g_mhcd/): like bilinear, but corrected with the detail of the other colours. Sharper, with fewer false colours in foliage |
 | `splat` | merges all three colours at every pixel from all photos. For hand-held brackets, where the photos complement each other. Needs about twice the memory |
 
 (opt-edges)=
 ### `--edges ratio|linear`
 
-How colours are found on steep edges, such as the rim of the sun. **`ratio`** compares brightness ratios, which keeps the colour right. `linear` takes the plain mean everywhere.
+How the missing colours are calculated on steep edges, such as the rim of the sun. **`ratio`** averages the ratios between the colours instead of their values, so that the very bright side does not dominate and tint the edge. `linear` averages the values everywhere. It has no effect with `--demosaic splat`.
 
 ## Several brackets
 
 (opt-allow-scene-drift)=
 ### `--allow-scene-drift`
 
-Go on when the light changed by more than 0.2 stops between the brackets. Only for brackets with a typed `ev` and a [`drift_mask`](groups.md#drift_mask); otherwise it is an error.
+If a bracket has a typed `ev` and a [`drift_mask`](groups.md#drift_mask), the program stops when the light changed by more than 0.2 stops between the brackets. With this option it goes on and only warns. The option can be used only if there is such a bracket.
 
 ## Looking inside
 
 (opt-explain)=
 ### `--explain ROW,COL`
 
-Print how one pixel got its value, from the raw numbers to the result. Rows and columns count from 0 at the top left of the finished image. Give it several times for several pixels. [Finding out why a pixel looks odd](../guides/odd-pixel.md) reads an example.
+Print how the value of one pixel was calculated, from the raw readings to the result. Rows and columns count from 0 at the top left of the finished image. Give it several times for several pixels. [Finding out why a pixel looks odd](../guides/odd-pixel.md) reads an example.
 
 (opt-verbose)=
 ### `-v`
@@ -290,9 +290,9 @@ How many processor threads to use. Default: all.
 (opt-help)=
 ### `-h`, `--help`
 
-Print the short list of options. Works only alone.
+Print the short list of options. Use it without any other argument.
 
 (opt-version)=
 ### `--version`
 
-Print the version. Works only alone.
+Print the version. Use it without any other argument.

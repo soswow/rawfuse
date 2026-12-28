@@ -1,6 +1,6 @@
 # Fuse
 
-The Fuse panel makes the image. From top to bottom: the photos, where the result goes, the settings, and the button.
+In the Fuse panel you prepare and start a fuse. From top to bottom it contains the photos, the name and folder of the result, the settings, and the **Fuse** button.
 
 ## 1. Photos
 
@@ -8,30 +8,30 @@ The Fuse panel makes the image. From top to bottom: the photos, where the result
 
 Drop photos or folders on the window or on this list. Each row shows a photo with its exposure time, and its aperture and ISO when the file has them.
 
-- **Click a photo** to look at it. The dark ones show the brightest areas, the bright ones the shadows. All photos of a bracket are shown at one display exposure, so dark photos look dark. Looking never changes the fuse: it uses every photo in the list.
+- **Click a photo** to display it. Short exposures show detail in the brightest areas, long ones in the shadows. All photos of a bracket are displayed at the same display exposure, so a short exposure looks dark. Displaying a photo does not select it for the fuse: every photo in the list is always used.
 - **✕** takes a photo out of the list. The file stays on the disk.
 - **Right-click** a photo for *View This Photo* and *Show in Finder*.
 
-**View** shows the bracket's middle photo. It reads *Viewing* while one of the bracket's photos is open.
+The **View** button displays the photo with the bracket's middle exposure. The button is labelled *Viewing* while any photo of the bracket is displayed.
 
-**Add More…** adds photos or a folder to this bracket. A photo that is already there is not added twice.
+The **Add More…** button adds photos or a folder to this bracket. Photos that are already in the list are skipped.
 
-**Clear** empties the list.
+The **Clear** button removes all photos from the list. The files stay on the disk.
 
 (app-camera)=
 ### Camera
 
 | Choice | What it does |
 |---|---|
-| On a tripod | Every pixel is expected to see the same spot in every photo. The best choice when nothing moved |
-| Hand-held, align the photos | Measures how the camera moved and follows it while merging. See [Hand-held brackets](../guides/hand-held.md) |
-| Only measure the movement | Fuses as from a tripod, and warns when a photo moved by more than half a pixel |
+| On a tripod | Merges the photos without aligning them. The best choice when the camera did not move, because no pixel has to be interpolated |
+| Hand-held, align the photos | Measures how the photos are shifted and rotated against each other, and aligns them while merging. See [Hand-held brackets](../guides/hand-held.md) |
+| Only measure the movement | Merges without aligning, but warns when a photo is shifted by more than half a pixel |
 
 ### When the list holds several brackets
 
 ![The offer to split the photos](../img/p-split.webp){.panel}
 
-When the exposures start over, the photos look like more than one bracket, and the app offers two ways to go on:
+If the series of exposure times repeats, for example from 1/800 to 1/13 s and then again from 1/800 s, the photos are probably several brackets. The app then offers two buttons:
 
 - **Split into … Brackets** is for the *same view* taken again through a dark filter or with the sun covered. The brackets are fused into one image.
 - **Open as … Tabs** is for *different views*, such as the directions of a panorama. Each gets its own tab and its own image.
@@ -43,10 +43,10 @@ When the exposures start over, the photos look like more than one bracket, and t
 
 ![The box of a filtered bracket](../img/p-bracket.webp){.panel}
 
-With more than one bracket each has a box of its own. **The first one is the main bracket.** It supplies most of the image, and the others fill what it could not record. The one you are looking at has a blue frame.
+If there is more than one bracket, each has its own box. **The first one is the main bracket.** It supplies every pixel that it recorded properly, and the others fill the rest. The box of the bracket whose photo is displayed has a blue frame.
 
 **Name** (the text field)
-: How the bracket is called in *Inspect*, in the masks' file names and in the messages. Two brackets cannot share a name.
+: The name of the bracket in *Inspect*, in the messages and in the file names of its masks. Each bracket needs a different name.
 
 **↑**
 : Moves the bracket up. Moved to the top, it becomes the main one.
@@ -61,25 +61,25 @@ The other fields appear on every bracket but the first:
 
 (app-nd)=
 **Dark filter (ND)**
-: Turn it on if these photos were taken through a dark filter that the main bracket did not have. They are brightened to match.
+: Turn it on if these photos were taken through a [neutral density filter](https://en.wikipedia.org/wiki/Neutral-density_filter) that the main bracket did not have. Their values are multiplied by the factor that the filter took away, so that they match the other brackets.
 
 **Measure its strength**
-: On, the filter's strength is measured by comparing the photos with another bracket. Turn it off to type the strength.
+: When this is on, which is the default, rawfuse measures the strength of the filter by comparing these photos with another bracket. Turn it off to type the strength yourself.
 
 **Strength in stops**
 : Shown when it is not measured. One number for all colours, such as `9.8`, or three as `R,G,B`, because dark filters are rarely equally dark for all three.
 
 **Compare with**
-: The bracket the filter is measured against, when there is more than one without a filter. With the sun in view choose the one that also sees the sun, because then both have the same glare.
+: The bracket without a filter that this one is compared with to measure the filter. It is shown when there is more than one to choose from. By default it is the nearest one above. If the sun is in the picture, choose a bracket in which the sun is visible too, because both then contain the same proportion of glare.
 
 **Even out glare**
-: Subtracts the smooth haze that this bracket has and the ones above it do not. A photo with the sun in it has such a veil over the whole picture, and without this the filled area would look like a bright patch. Leave it on; turn it off only to keep the values exactly as they were recorded.
+: Photos with the sun in the picture have a smooth veil of [glare](https://en.wikipedia.org/wiki/Lens_flare) that a bracket with the sun covered does not have. If such photos fill an area, that area looks like a bright patch. This setting measures the difference around the area and subtracts it. It is on by default. Turn it off only if you want the values exactly as they were recorded.
 
 ### Masks of a bracket
 
 ![The Masks lines of a bracket](../img/p-masks.webp){.panel}
 
-*Masks* lists what can be marked for this bracket. **Choose…** takes an image file (PNG, TIFF or EXR), **Edit** opens the mask over the image in [Masks](masks.md) and **Clear** stops using it; the file stays. The number in brackets counts the masks in use.
+*Masks* lists what can be marked for this bracket. **Choose…** takes an image file (PNG, TIFF or EXR), **Edit** opens the mask over the image in [Masks](masks.md) and **Clear** stops using it; the file stays. The number in parentheses, as in *Masks (1)*, is the number of masks in use.
 
 | Mask | Which brackets have it |
 |---|---|
@@ -94,82 +94,82 @@ The other fields appear on every bracket but the first:
 
 ![Where the result and the project are saved](../img/p-saveas.webp){.panel}
 
-**The image.** By default the result is saved in the folder of the first photo and named after the first and last one, such as `0A1A8675-8681.exr`. If that name is taken, a number is added, so a new fuse never replaces an earlier result by itself. **Change…** picks another name or folder.
+**The image.** By default the result is saved in the folder of the first photo and named after the first and last photo, such as `0A1A8675-8681.exr`. If a file with that name exists, a number is added, as in `0A1A8675-8681-2.exr`, so that a new fuse does not replace an earlier result. The **Change…** button selects another name or folder.
 
-**The project.** `….project.json` keeps the photos, masks, chart, settings and the finished image together. Every fuse saves it. **Save** (⌘S) saves it without fusing. The line below its name reads *Project, not saved yet*, *Project, edited* or *Project, saved*. More under [Windows, projects and files](projects.md).
+**The project.** `….project.json` keeps the photos, masks, chart, settings and the finished image together. Every fuse saves the project. The **Save** button (⌘S) saves it without fusing. The line below its name shows its state: *Project, not saved yet*, *Project, edited* or *Project, saved*. More under [Windows, projects and files](projects.md).
 
 When you fuse an open project again, the app asks before it replaces its image.
 
 (app-settings)=
 ## Settings
 
-The defaults suit most brackets.
+The defaults suit most brackets. Click the heading *Settings* to show or hide them.
 
 ![The settings](../img/p-settings.webp){.panel}
 
 **Colours** ([`--space`](#opt-space))
-: *ACES AP0* is the standard result. *Camera RGB* leaves out white balance and matrix, for calibration work.
+: The colour space of the result. *ACES AP0* is a standard linear colour space that other programs can read. *Camera RGB* writes the camera's own colours without white balance and matrix, for calibration work.
 
 **White** ([`--wb`](#opt-wb))
-: What counts as white.
+: The [white balance](https://en.wikipedia.org/wiki/Color_balance): which colour comes out as a neutral white.
 
-  | Choice | White is |
+  | Choice | The white balance is |
   |---|---|
-  | As shot (median) | the middle of what the camera chose for the photos of the first bracket |
-  | As shot (reference frame) | what the camera chose for the reference photo |
-  | As shot (one frame) | what it chose for the photo whose number you type in *Frame number* |
-  | Under a named light | a white object in the light you name in *Light*, such as `D55` or `3200K` |
-  | My multipliers | whatever the three numbers in *R,G,B* make equal, such as `2.02,1,1.47`. *Colour check* fills them in |
+  | As shot (median) | the median of the white balances that the camera recorded in the photos of the first bracket |
+  | As shot (reference frame) | the one that the camera recorded in the [reference photo](#opt-reference) |
+  | As shot (one frame) | the one recorded in the photo whose number you type in *Frame number* |
+  | Under a named light | calculated for the light you type in *Light*: daylight such as `D55`, or a [colour temperature](https://en.wikipedia.org/wiki/Color_temperature) such as `3200K` |
+  | My multipliers | the three factors for red, green and blue that you type in *R,G,B*, such as `2.02,1,1.47`. *Colour check* can measure them |
 
   ![White set to My multipliers](../img/p-white.webp){.panel}
 
   For images that must match, such as the views of one panorama, use the same *My multipliers* or named light for all.
 
 **Matrix** ([`--matrix`](#opt-matrix))
-: How camera colours become ACES. *Best available* uses measured sensitivities of your camera model when the database has them, otherwise the file's own matrices. *From measured sensitivities*, *From the file* and *LibRaw's* ask for one kind.
+: The 3 × 3 matrix that converts the camera's colours to ACES. *Best available* computes it from the measured [spectral sensitivities](https://en.wikipedia.org/wiki/Spectral_sensitivity) of your camera model if [the database](../start/install.md#camera-data) contains them, and otherwise uses the matrices in the raw file. *From measured sensitivities*, *From the file* and *LibRaw's* always use that one source.
 
 **Brightness** ([`--normalize`](#opt-normalize))
-: What the value 1 means in the file.
+: What the value 1 stands for in the file. The three choices differ only by a factor.
 
-  | Choice | 1 is |
+  | Choice | The value 1 stands for |
   |---|---|
-  | Like a middle photo | white at the limit of a photo with the bracket's middle exposure |
-  | cd/m² | one candela per square metre. Two fields appear: *Constant*, which *Colour check* can measure, and *f-number* for lenses that do not report one |
-  | Rate per second | white at the limit of a one-second exposure at ISO 100 |
+  | Like a middle photo | a white object that just reaches the clipping level at the first bracket's middle exposure (the [geometric mean](https://en.wikipedia.org/wiki/Geometric_mean) of its exposures) |
+  | cd/m² | a [luminance](../guides/luminance.md) of one candela per square metre. Two more fields appear: *Constant*, which *Colour check* can measure, and *f-number*, for lenses that do not report their aperture |
+  | Rate per second | a white object that just reaches the clipping level in one second at ISO 100 and the first bracket's aperture |
 
 **Demosaic** ([`--demosaic`](#opt-demosaic))
-: How the two missing colours of each pixel are found. *Bilinear* is plain and dependable. *Sharper (mhc)* shows finer detail and leaves fewer false colours in leaves. *Merge each colour (splat)* reads every colour at every pixel from all photos and is made for hand-held brackets.
+: How the two missing colours of each pixel are calculated ([demosaicing](https://en.wikipedia.org/wiki/Demosaicing)). *Bilinear* averages the nearest neighbours of each colour. It is slightly softer, but reliable. *Sharper (mhc)* shows finer detail and leaves fewer false colours in foliage. *Merge each colour (splat)* measures all three colours at every pixel from all photos together, and is made for hand-held brackets.
 
 **Remove the lens's colour fringes** ([`--ca`](#opt-ca))
-: Takes away magenta and green edges that grow towards the border, and the purple glow around bright ones. It is measured in the image and left alone where no lens curve fits.
+: Corrects the lens's [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration): magenta and green edges that get wider towards the border of the picture, and the purple halo around bright edges. rawfuse measures it in the image. If the measurement does not fit the behaviour of a lens, nothing is corrected.
 
 **Save flags and sources too** ([`--flags`](#opt-flags))
 : Records where the image is clipped, moving or filled, which bracket each pixel came from and how many photos measured it. [Inspect](inspect.md) shows them. They take little space.
 
 **Save noise too** ([`--variance`](#opt-variance))
-: Records how uncertain each pixel is, for Inspect and for denoising. It can make the file several times larger and does not change the image.
+: Records the noise [variance](https://en.wikipedia.org/wiki/Variance) of each pixel and colour. *Inspect* shows the noise, and denoising programs can use it. It can make the file several times larger and does not change the image.
 
 **Other options**
-: Any further [command-line options](../cli/options.md), written as on the command line, such as `--highlights neutral`.
+: Any further [command-line options](../cli/options.md), written as on the command line, such as `--highlights neutral`. Give files with their full path.
 
 ## The same on the command line
 
 ![The command that the app runs](../img/p-command.webp){.panel}
 
-The exact command for what the panel shows. Select and copy it to repeat the fuse in Terminal or in a script. With several brackets or a mask it uses [`--groups`](#opt-groups) with the project file, so save the project first.
+Click this heading to see the exact command for the current state of the panel. Copy it to repeat the fuse in Terminal or in a script. If there are several brackets or a mask, the command reads them from the project file with [`--groups`](#opt-groups), so save the project before you run it.
 
 (app-bar)=
 ## The Fuse button
 
-**Fuse … Photos & Save** (⌘R) makes the image and saves it with the project. If it is grey, the line below it says what is missing.
+The **Fuse … Photos & Save** button (⌘R) makes the image and saves it together with the project. If the button is grey, the line below it says what is missing.
 
 ![While fusing](../img/p-fusing.webp){.panel}
 
-While it works, the latest message is shown and **Stop** (⌘.) ends it. Nothing is written when you stop. Fuses in several windows take turns, because one alone uses the whole processor; the others say *Waiting for another fuse to finish…*
+During the fuse, the line above the button shows the latest message. The **Stop** button (⌘.) cancels the fuse, and no file is written. A fuse uses all processor cores, so only one runs at a time. Other windows show *Waiting for another fuse to finish…* until it is their turn.
 
 ![After a fuse](../img/p-saved.webp){.panel}
 
-Afterwards the finished image opens. **Log** shows all messages with the warnings at the end. The folder button shows the file in the Finder. **View** brings the finished image back after you looked at a photo.
+When the fuse is done, the finished image opens. The **Log** button shows all messages, with the warnings at the end. The folder button shows the file in the Finder. The **View** button returns to the finished image after you have looked at a photo.
 
 ![The log](../img/p-log.webp){.panel}
 
@@ -177,4 +177,4 @@ If something in the panel changed since the image was made, the line says so:
 
 ![Changed since the last fuse](../img/p-changed.webp){.panel}
 
-If you are painting a mask that the fuse uses and have not saved it, the app asks whether to *Save and Fuse*, *Fuse Without Them* (with the mask as it is in the file) or *Cancel*.
+If a mask that the fuse uses has unsaved changes, the app asks what to do. *Save and Fuse* saves the changes first. *Fuse Without Them* uses the mask as it was last saved. *Cancel* does nothing.

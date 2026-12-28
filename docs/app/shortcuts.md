@@ -5,11 +5,11 @@
 | Command | Keys | |
 |---|---|---|
 | New Window | ⌘N | An empty window for another stack |
-| New Tab | ⌘T | The same as a tab |
+| New Tab | ⌘T | An empty tab for another stack |
 | Open Image… | ⌘O | A fused EXR, or one raw photo to look at |
 | Open Project… | | A `….project.json` |
 | Add Photos… | ⇧⌘O | To the first bracket |
-| Save | ⌘S | The mask you are painting and the project |
+| Save | ⌘S | Saves the project, and the mask you are painting |
 | Save Mask As… | ⇧⌘S | A copy of the mask |
 | Show Image in Finder | | |
 
@@ -22,7 +22,7 @@
 | Actual Pixels | ⌘1 | |
 | Zoom In, Zoom Out | ⌘+ ⌘− | |
 | Brighter, Darker | ⌘] ⌘[ | Half a stop, only on the screen |
-| Automatic Exposure | ⌘\\ | Middle brightness to middle grey |
+| Automatic Exposure | ⌘\\ | Shows the median brightness as middle grey, only on the screen |
 | Show Highlights in HDR | | As far as the screen allows |
 
 ## Fuse
@@ -30,8 +30,8 @@
 | Command | Keys | |
 |---|---|---|
 | Start Fuse | ⌘R | |
-| Fuse All Windows | ⌥⌘R | Every stack that is not fused yet, one after another |
-| Stop | ⌘. | Writes nothing |
+| Fuse All Windows | ⌥⌘R | Fuses every stack that is new or changed since its last fuse, one after another |
+| Stop | ⌘. | Cancels the running fuse. No file is written |
 | Add Bracket | | |
 
 ## On the image

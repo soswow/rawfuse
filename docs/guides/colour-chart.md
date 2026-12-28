@@ -1,8 +1,8 @@
 # Colour that matches a chart
 
-The camera guesses the white balance, and its guess changes with what is in the picture. A colour chart in the same light tells you how good the colours are, and gives a white balance you can use for every image shot there.
+With automatic white balance the camera estimates the colour of the light, and its estimate changes with what is in the picture. A [colour chart](https://en.wikipedia.org/wiki/ColorChecker) photographed in the same light shows how accurate the colours are. It also gives a white balance that you can use for every image shot in that light.
 
-The example is a SpyderCheckr 24 held in the hand on a covered veranda.
+The example is a SpyderCheckr 24, a chart with 24 colour patches, held by hand on a covered veranda.
 
 ```{figure} ../img/chart.webp
 :alt: The chart in the scene
@@ -10,51 +10,53 @@ The example is a SpyderCheckr 24 held in the hand on a covered veranda.
 
 ## Shoot the chart
 
-- One light, from the side, and the chart flat to the camera in the middle of the frame.
-- No bright surface where the chart could mirror it, and nothing strongly coloured close by.
+- Use a single light source, and let it fall on the chart from the side. Hold the chart parallel to the sensor, in the middle of the frame.
+- Make sure that the chart does not reflect a bright surface, such as the sky or a window, towards the camera. Keep strongly coloured objects away from it, because they tint the light.
 - The white patch must not be clipped, and the black patch must be well above the noise. A normal bracket does both.
-- If you have a light meter, note the lux at the chart. It allows [output in cd/m²](luminance.md).
+- If you have a light meter that shows [lux](https://en.wikipedia.org/wiki/Lux), note the value at the chart. With it, rawfuse can write [luminance in cd/m²](luminance.md).
 
 ## Measure it in the app
 
 1. Fuse the chart's bracket with the default settings and open **Colour check**.
-2. Choose the chart. Zoom in until it fills the window.
-3. Click the four corner patches as the panel asks.
+2. Select your chart under **Chart**. Zoom in until the chart fills the window.
+3. Click the centres of the four corner patches in the order that the panel asks for.
 
    ![Marking the corners](../img/colour-marks.webp)
 
-4. Press **Measure**, and check that every box lies inside its patch.
+4. Press the **Measure** button. The app draws a box where it read each patch. Check that every box lies completely inside its patch.
 
    ![The result](../img/colour-result.webp)
 
 ## Read the result
 
-| | Mean ΔE00 | |
+The numbers are [ΔE00](https://en.wikipedia.org/wiki/Color_difference) (CIEDE2000), a measure of how different two colours look. A difference of 1 is barely visible. The panel shows the mean of the 24 patches in three rows, each with one more error removed:
+
+| Row | Mean ΔE00 | Meaning |
 |---|---|---|
-| As rendered | 5.07 | the image as it is |
-| Greys made neutral | 3.95 | with the right white balance |
-| And glare removed | 2.89 | without the light that the chart mirrored |
+| As rendered | 5.07 | the image as it is, apart from its overall brightness |
+| Greys made neutral | 3.95 | with the correct white balance |
+| And glare removed | 2.89 | also without the light that the chart reflected |
 
-- **The first much larger than the second:** the white balance is off. The next step corrects it.
-- **The second much larger than the third:** the chart mirrors something bright. Here glare is 6.2% of white, which is a lot. It lightens the dark patches most: the black one is the worst in the list. This is a fault of the chart photo, not of the image.
-- **The third large:** the light or the matrix is the reason. LEDs and other lamps with an uneven spectrum give larger differences. Try another [matrix](../app/fuse.md#app-settings).
+- **If the first number is much larger than the second,** the white balance is wrong. The next section corrects it.
+- **If the second number is much larger than the third,** the chart reflected something bright. In this example the reflection is 6.2% as bright as a white surface, which is a lot; about 1% is good. It lightens the dark patches most, so the black patch has the largest error. This is a fault of the chart photo, and your other images do not have it.
+- **If the third number is large,** the cause is the light or the colour matrix. LEDs and other lamps with an uneven spectrum give larger differences than daylight. Try another [matrix](../app/fuse.md#app-settings).
 
-As a guide, a mean near 1 to 2 is as good as this kind of colour correction gets. In direct sun the same camera and chart gave 1.6 in the last row. Above 4, look for a second light, glare or a wrong corner.
+As a guide, a mean of 1 to 2 in the last row is about the best that a 3 × 3 colour matrix can reach. For example, the same camera and chart gave 1.6 in direct sunlight. If the mean is above 4, look for a second light source, for reflections or for a wrongly marked corner.
 
 ## Use the white balance
 
-Press **Use in Fuse** beside *White for this light*. The panel changes to *Fuse*, with *White* on *My multipliers* and `2.0110,1.0000,1.4489` filled in. Fuse again.
+Press the **Use in Fuse** button beside *White for this light*. The app returns to the *Fuse* panel, sets *White* to *My multipliers* and fills in the three factors for red, green and blue, here `2.0110,1.0000,1.4489`. Fuse again to apply them.
 
-In the example the mean difference as rendered falls from 5.07 to 3.75, and the greys are neutral.
+In the example, the mean ΔE00 in the row *As rendered* falls from 5.07 to 3.75, and the greys are neutral.
 
 Use the same three numbers for **every image in that light**, not only for the one with the chart.
 
 ## On the command line
 
-Find the row and column of the four corner patches in any image viewer, then:
+Fuse the bracket of the chart. Then find the row and column of the centre of each corner patch in an image viewer that shows pixel positions. Many viewers show the column (x) first; the tool expects the row first. The tool is in the `tools` folder of the rawfuse source, so run it there or give its full path:
 
 ```bash
-rawfuse 0A1A69*.CR3 -o chart.exr
+rawfuse *.CR3 -o chart.exr
 ```
 
 ```bash
@@ -64,13 +66,13 @@ python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,17
 ```{figure} ../img/chart-overlay.webp
 :alt: The overlay with the measured boxes
 
-The overlay.
+The image written by `--overlay`. Every box must lie completely inside its patch.
 ```
 
 The tool prints the option for the next fuse:
 
 ```bash
-rawfuse 0A1A69*.CR3 -o chart-neutral.exr --wb custom:2.0110,1.0000,1.4489
+rawfuse *.CR3 -o chart-neutral.exr --wb custom:2.0110,1.0000,1.4489
 ```
 
-[All options of the tool](../cli/colorchecker.md) include your own measurements of the chart and the light.
+The tool can also use your own measurements of the chart and of the light: see [all its options](../cli/colorchecker.md).

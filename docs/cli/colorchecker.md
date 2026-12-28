@@ -1,6 +1,8 @@
 # The colour chart tool
 
-`tools/colorchecker.py` measures how far an image from rawfuse is from a photographed chart with 24 patches. The *Colour check* panel of the app runs the same tool. It needs Python with numpy and OpenImageIO, and reads ACES images.
+`tools/colorchecker.py` measures how accurate the colours of a fused image are. It reads the patches of a [colour chart](https://en.wikipedia.org/wiki/ColorChecker) in the image and compares them with the chart's reference colours. The *Colour check* panel of the app runs the same tool. It needs Python with numpy and OpenImageIO, and an image in ACES AP0, the default of rawfuse.
+
+The tool is in the `tools` folder of the rawfuse source. Run the examples there, or give its full path.
 
 ```bash
 python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,1701 3536,1761 3527,2230 3723,2271 --overlay boxes.png
@@ -9,10 +11,10 @@ python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,17
 ```{figure} ../img/chart-overlay.webp
 :alt: A chart with a box on each patch
 
-The overlay. Every box must lie inside its patch.
+The image written by `--overlay`. Every box must lie completely inside its patch.
 ```
 
-It prints one line per patch and then:
+The tool prints one line per patch and then a summary. `dE00` is the [CIEDE2000 colour difference](https://en.wikipedia.org/wiki/Color_difference); about 1 is barely visible:
 
 ```text
 dE00 as rendered              mean 5.07  median 4.64  max 10.91 (card black)
@@ -29,23 +31,28 @@ glare on the chart: 6.2% of a white surface (much: the chart mirrors a bright su
 
 ### `--corners ROW,COL ROW,COL ROW,COL ROW,COL`
 
-The centres of the four corner patches: top left, top right, bottom right, bottom left of the chart *as printed*, whichever way it lies in the picture. Rows and columns count from 0 at the top left of the image. Required.
+The centres of the four corner patches: top left, top right, bottom right and bottom left of the chart when you hold it upright. Keep this order even if the chart lies sideways or upside down in the picture. Rows and columns count from 0 at the top left of the image. Required.
 
-| Chart | The four corners |
+| Chart, held upright | The four corners in this order |
 |---|---|
 | ColorChecker Classic | dark brown, blue-green, black, white |
 | SpyderCheckr 24, logo top right | white, blue-green, brown, black |
 
 ### `--chart classic|spydercheckr24|CSV`
 
-**`classic`** is the X-Rite or Calibrite ColorChecker Classic and `spydercheckr24` the Datacolor SpyderCheckr 24, both with their published colours for D50 light. A CSV file holds your own measurements.
+**`classic`** is the ColorChecker Classic from X-Rite or Calibrite, and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both use the manufacturer's published colours for [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. The path of a CSV file uses your own measurements of a chart instead, with any number of patches in a rectangular grid.
 
 (measured-patches)=
-The CSV has one row per patch with the columns `patch_name`, `chart_row` and `chart_col`, counted from 0, and one column per wavelength in nm. Reflectances are in percent or from 0 to 1.
+The CSV file has one line per patch. The columns are `patch_name`, `chart_row` and `chart_col`, both counted from 0 at the top left, and one column for each wavelength, named by its number in nm. The values are reflectances, either in percent or from 0 to 1:
+
+```text
+patch_name,chart_row,chart_col,400,410,420,…
+dark skin,0,0,0.055,0.058,0.061,…
+```
 
 ### `--light D55|3200K|CSV`
 
-The light on the chart, for a chart you measured. Default: the light the image's matrix was made for, or D50. A CSV file holds a measured spectrum with one column per wavelength.
+The light on the chart. It is used only with your own measurements, to calculate the colours of the patches from their reflectances. The default is the light for which the image's colour matrix was made, or D50 if that is not known. A CSV file holds a measured spectrum with one column per wavelength.
 
 ### `--light-row LIGHT_ROW`
 
@@ -53,7 +60,7 @@ Which row of that file to use. Default **1**.
 
 ### `--lux LUX`
 
-The illuminance you measured at the chart. The tool then prints the [`--luminance-constant`](#opt-luminance-constant) for output in cd/m².
+The [illuminance](https://en.wikipedia.org/wiki/Illuminance) in lux that you measured at the chart. The tool then prints the [`--luminance-constant`](#opt-luminance-constant) for this camera and lens. If the lens does not report its aperture, fuse the image with [`--f-number`](#opt-f-number) first; otherwise the constant is wrong.
 
 ### `--overlay OVERLAY`
 
@@ -65,8 +72,8 @@ Also write the results as JSON.
 
 ### `--report REPORT`
 
-The report or project that belongs to the image. Default: the one the image names.
+The report or project that belongs to the image. By default, the tool uses the report whose name is stored in the header of the image.
 
 ### `--database DATABASE`
 
-The folder with rawtoaces' data, when it is not in a usual place.
+The folder with the database of rawtoaces. It is needed only with your own measurements of a chart. By default the tool looks in `RAWTOACES_DATA_PATH`, or else in `/usr/local/share/rawtoaces/data` and `/opt/homebrew/share/rawtoaces/data`.

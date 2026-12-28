@@ -5,17 +5,17 @@
 :width: 100%
 ```
 
-1. **Title.** The result's name, and below it what is shown now: the size of the finished image, or the bracket and name of a single photo. During a fuse it says *Fusing …* or *Waiting: …*, also on the window's tab.
+1. **Title.** The name of the result. The line below it describes the displayed image: the size of the finished image, or the bracket and file name of a single photo. During a fuse, the title and the window's tab show *Fusing …* or *Waiting: …*.
 2. **Panels.** *Fuse*, *Inspect*, *Masks* and *Colour check*. ⌥⌘1 to ⌥⌘4 switch between them.
 3. **Open Image** (⌘O). Opens a fused EXR, or shows one raw photo without adding it to the fuse.
-4. **The image.** Always linear data with a display exposure on top. Drop photos, folders, an EXR or a project anywhere on it.
-5. **The panel's fields.** Drag its left edge to make it wider.
-6. **Exposure.** Brightens or darkens the picture on the screen. The file is never changed. *Auto* places the middle brightness of the scene at middle grey (⌘\\). ⌘] and ⌘[ change it by half a stop.
+4. **The image.** The app displays the linear values of the file, brightened or darkened by the display exposure (6). You can drop photos, folders, an EXR or a project anywhere on it.
+5. **The current panel.** It shows the fields of the panel chosen above. Drag its left edge to change its width.
+6. **Exposure.** Brightens or darkens the picture on the screen only; the file never changes. The **Auto** button (⌘\\) sets the median brightness of the image to middle grey (0.18), or lower if too many highlights would be cut off. ⌘] and ⌘[ change the exposure by half a stop.
 7. **Channel.** *Colour*, or only *Red*, *Green* or *Blue* in grey.
-8. **HDR.** On a screen that can go brighter than white, highlights are shown brighter, as far as the screen allows. Off, they are cut at white.
-9. **Zoom.** *Fit* shows the whole image (⌘0) and *1:1* its actual pixels (⌘1). To their left, while the pointer is over the image, are the row, the column and the linear values under it.
-10. **The last fuse.** Its state, its *Log*, a button that shows the file in the Finder, and *View*, which goes back to the finished image after you looked at a photo.
-11. **Fuse & Save.** Makes the image. Always in view in the Fuse panel.
+8. **HDR.** On an HDR screen, such as that of a MacBook Pro, values above 1 are shown brighter than white, as far as the screen allows. When HDR is off, everything above 1 is shown as white.
+9. **Zoom.** *Fit* (⌘0) shows the whole image. *1:1* (⌘1) shows one image pixel per screen pixel. When the pointer is over the image, its row and column and the linear RGB values of that pixel are shown to the left of these buttons.
+10. **The last fuse.** This line shows whether the image is up to date. It has three buttons: **Log** shows the messages of the program, the folder button shows the file in the Finder, and **View** returns to the finished image after you have looked at a photo.
+11. **The Fuse & Save button.** Starts the fuse and saves the image. It stays visible while you scroll the Fuse panel.
 
 ## Moving around the image
 

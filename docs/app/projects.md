@@ -2,7 +2,7 @@
 
 ## Several stacks at once
 
-Each window holds one stack: the brackets of one view and their result. A window can also be a tab of another.
+A **stack** is all brackets of one view together with their fused image. Each window holds one stack. Windows can be combined as tabs, as in Safari or the Finder.
 
 ```{figure} ../img/tabs-fusing.webp
 :alt: Three tabs, one fusing and two waiting
@@ -10,12 +10,12 @@ Each window holds one stack: the brackets of one view and their result. A window
 Three views as tabs. One is being fused and the others wait for their turn.
 ```
 
-- **File › New Window** (⌘N) and **New Tab** (⌘T) open an empty one.
+- **File › New Window** (⌘N) opens an empty window, and **File › New Tab** (⌘T) an empty tab.
 - **Drop several folders on the app's icon in the Dock**: each opens as a tab of its own.
 - **Open as … Tabs** in the Fuse panel divides one folder that holds several views.
 - Drag a tab out of the row to give it its own window.
 
-**Fuse › Fuse All Windows** (⌥⌘R) starts every stack that is not fused yet. They take turns. One fuse uses the whole processor and about 2 GB of memory, and every open image takes about 1 GB, so close what you have finished.
+**Fuse › Fuse All Windows** (⌥⌘R) fuses every stack that has not been fused yet or was changed since its last fuse. The stacks are fused one after another, because one fuse uses all processor cores and about 2 GB of memory. Every open image takes about 1 GB, so close the windows you no longer need.
 
 ## The project file
 
@@ -26,9 +26,9 @@ A project keeps everything about one stack in `….project.json`, beside the res
 - the marks on the colour chart
 - the name of the finished image and the full report about it
 
-Each fuse saves it. *Save* (⌘S) saves it without fusing. Photos and masks are named in it, not copied, so keep them where they are, or move the whole folder.
+Each fuse saves it. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks, only their full paths. If you move or rename their folder, the project no longer finds them.
 
-**File › Open Project…** brings everything back with the finished image, and the line above the Fuse button says whether anything changed since that image was made:
+**File › Open Project…** restores the brackets, the settings and the finished image. The line above the **Fuse** button says whether anything has changed since that image was made:
 
 ![The project's image is up to date](../img/p-uptodate.webp){.panel}
 
@@ -48,7 +48,7 @@ Your raw photos are never changed.
 
 ## Closing
 
-When closing a window would lose something, the app asks first. It names what is at stake: a running fuse, changes to a mask or changes to the project.
+If you close a window while a fuse is running, or with unsaved changes to a mask or the project, the app asks first and says what would be lost.
 
 ```{figure} ../img/close-dialog.webp
 :alt: The question before closing a window with unsaved changes

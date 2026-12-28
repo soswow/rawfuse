@@ -1,6 +1,6 @@
 # Guides
 
-Each guide is one whole job, with real photos, from the shoot to the finished file.
+Each guide covers one complete job, from the shoot to the finished file, with real photos as the example.
 
 ::::{grid} 1 2 2 3
 :gutter: 3
@@ -101,7 +101,7 @@ Real units, with a light meter and a chart.
 :img-top: ../img/explain.webp
 :img-alt: Finding out why a pixel looks odd
 
-Follow one pixel back to the raw numbers.
+Trace one pixel back to the raw readings.
 :::
 
 :::{grid-item-card} Many brackets from a script

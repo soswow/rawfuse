@@ -17,7 +17,7 @@ The simplest useful one adds a bracket through a dark filter and lets rawfuse me
 rawfuse --groups brackets.json -o sunset.exr
 ```
 
-This one has the sun covered in the first bracket, the open sun in the second and a filter in the third:
+This file describes three brackets. In the first the sun is covered, in the second it is visible, and the third was shot through a filter:
 
 ```json
 {
@@ -44,17 +44,17 @@ This one has the sun covered in the first bracket, the open sun in the second an
 
 ## How the brackets are put together
 
-1. **The first bracket is the main one.** It supplies every pixel that it measured properly. Its photos also set the white balance, the brightness scale and the orientation.
+1. **The first bracket is the main one.** It supplies every pixel that it measured properly, which means neither clipped nor next to a clipped pixel. Its photos also determine the white balance, the brightness scale and the orientation of the image.
 2. **Each later bracket fills what the ones before could not record**: clipped pixels, and pixels outside their masks.
 3. **Inside its `contribution_mask`** a later bracket also replaces pixels that were measured properly.
 
-A proper reading wins over one beside a clipped pixel, which wins over a clipped one.
+If no bracket measured a pixel properly, a reading next to a clipped pixel is preferred to a clipped one.
 
 ## Rules
 
-- Paths are relative to the folder of the file.
+- Relative paths start from the folder of the brackets file, not from the folder in which you run the program. The projects of the Mac app contain full paths.
 - `name` and `frames` are required for each group.
-- An unknown key is an error, so a typing mistake is not missed.
+- An unknown key is an error, so that typing mistakes are noticed.
 - The file may also hold `chart`, `settings` and `result`, which the Mac app writes. The program ignores them: give the settings as [options](options.md).
 
 ## Keys of a group
@@ -72,29 +72,29 @@ The list of raw photos, in any order. [`--reference`](#opt-reference) and `--wb 
 
 How much darker a filter made this bracket, in stops.
 
-| Value | |
+| Value | Meaning |
 |---|---|
-| left out | no filter |
-| `"auto"` | measure it against another bracket |
-| `9.8` | the same for all colours |
-| `[10.27, 10.28, 10.19]` | for red, green and blue |
+| no `ev` key | the bracket was shot without a filter |
+| `"auto"` | the strength is measured by comparing with another bracket |
+| `9.8` | the strength is 9.8 stops for all colours |
+| `[10.27, 10.28, 10.19]` | the strengths for red, green and blue |
 
-Numbers go from 0 to 64. To measure, at least 2,000 pixels per colour must be readable in both brackets. If there are fewer, the program stops and says how far the exposures are apart.
+Numbers go from 0 to 64. To measure the strength, rawfuse needs at least 2,000 pixels of each colour that both brackets recorded well. If there are fewer, the program stops and says how many stops the two brackets are apart.
 
 (calibration_reference)=
 ### `calibration_reference`
 
-The name of the bracket without a filter that this one is measured against. Without the key it is the first. With the sun in view name the one that also sees the sun, because both then have the same glare.
+The name of the bracket with which this one is compared to measure the filter. It must be a bracket without a filter. The default is the first bracket. If the sun is in the picture, name a bracket in which the sun is visible too, because both then contain the same proportion of glare.
 
-With a typed `ev`, this key or a `calibration_mask` checks your number against the photos and warns when it is off by more than 0.2 stops.
+If `ev` is a number, you can add this key or a `calibration_mask` to have it checked. rawfuse then also measures the strength, and warns if your number differs from it by more than 0.2 stops.
 
 ### `match`
 
-`"offset"`, the default, subtracts the smooth haze of glare that this bracket has and the ones before do not. `"none"` keeps its values as recorded. The first group is never changed.
+How to treat [glare](https://en.wikipedia.org/wiki/Lens_flare) that this bracket has and the earlier ones do not. `"offset"`, the default, measures it where the brackets overlap and subtracts it. `"none"` keeps the values as recorded. The key has no effect on the first bracket. The app calls it *Even out glare*.
 
 ## Masks
 
-A mask is an image the size of the finished picture: PNG, TIFF or EXR, grey or RGB. White is selected and black is not. Without a mask everything is selected. The [Masks panel](../app/masks.md) of the app paints them.
+A mask is an image the size of the finished picture: PNG, TIFF or EXR, grey or RGB. White is selected and black is not. Without a mask, the whole image is selected. The [Masks panel](../app/masks.md) of the app paints them.
 
 (valid_mask)=
 ### `valid_mask`
@@ -104,7 +104,7 @@ Where this bracket can be used at all. Paint what is in the way black: a hand, a
 (contribution_mask)=
 ### `contribution_mask`
 
-Where this bracket replaces the ones before it, even if they measured the spot properly. Elsewhere it only fills. The app calls it *Area to replace*.
+Where this bracket replaces the ones before it, even if they measured the spot properly. Elsewhere it only fills. Without this mask, it only fills everywhere. The app calls it *Area to replace*.
 
 (calibration_mask)=
 ### `calibration_mask`
@@ -114,14 +114,14 @@ Limits where the filter's strength is measured. The app calls it *Area for measu
 (drift_mask)=
 ### `drift_mask`
 
-A part of the picture that these photos see *without* the filter, such as the uncovered lens of a camera with two. Comparing it with the reference shows how much the light itself changed between the brackets. More than 0.2 stops gives a warning, or an error when `ev` is a number. The app calls it *Unfiltered area*.
+A part of the picture that the filter does *not* cover, such as the picture of the second lens of a dual-fisheye camera. rawfuse compares this part with the reference bracket to see how much the light changed between the two. More than 0.2 stops gives a warning, or an error when `ev` is a number. The app calls it *Unfiltered area*.
 
 ### Grey in a mask
 
 In `valid_mask` and `contribution_mask`, grey is strength: white uses the bracket fully and half grey mixes it evenly with the others. That makes soft seams. Three things to know:
 
-- Values count as they are in the file, without a gamma curve.
-- Everything but pure black counts as usable. Keep the whole soft edge clear of what you want to hide.
-- If a mask has only one value besides black, it is a plain selection, whatever the value.
+- The pixel values of the mask are used as linear strengths. No gamma curve is removed: a value of 128 in an 8-bit PNG means 50%.
+- Everything except pure black counts as usable. The whole soft edge must lie outside the object you want to hide.
+- If the mask contains only black and one other value, it is a plain selection without mixing, even if that value is a grey.
 
 The other two masks are always plain selections.

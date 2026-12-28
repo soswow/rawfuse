@@ -1,8 +1,10 @@
 # Many brackets from a script
 
-The command line suits repeated work. These examples are for the shell of macOS and Linux.
+The command line is well suited to repeated work. The examples are for the shell of macOS and Linux, and for Python.
 
 ## One folder per bracket
+
+This loop expects one folder per bracket inside `shoot`, and writes one image per folder, such as `shoot/view1.exr`:
 
 ```bash
 for folder in shoot/*/; do
@@ -11,23 +13,23 @@ done
 ```
 
 - `-q` leaves only warnings and errors.
-- An image that already exists is an error, so finished folders are skipped when you run it again. Add `--force` to redo them.
+- If you run the loop again, `rawfuse` refuses to replace an image that already exists. It prints *output already exists*, and the loop reports the folder as failed and goes on. Folders without an image are fused. Add `--force` to redo all of them.
 - Run one at a time. A single fuse already uses the whole processor.
-- The program ends with code 0 when it wrote the files and with 2 when it did not.
+- The exit code of the program is 0 when it wrote the files and 2 when it did not. The part after `||` runs in the second case.
 
 ## Repeat what the app did
 
-The project file is a [brackets file](../cli/groups.md), so all brackets, filters and masks painted in the app are there:
+A project file of the app is also a [brackets file](../cli/groups.md). It contains the brackets, their filter settings and the paths of their masks, so you can fuse it from the command line:
 
 ```bash
 rawfuse --groups 0A1A8654-8674.project.json -o again.exr --flags
 ```
 
-The settings are not read from it. *The same on the command line* in the app shows them as options.
+`rawfuse` does not read the settings, such as the white balance, from the project. Add them as options. The app shows the options under *The same on the command line*.
 
 ## Write a brackets file
 
-A sweep of photos that alternates between an open and a filtered bracket of seven:
+This Python script writes a brackets file for a folder with 14 photos, of which the first seven were shot without the filter and the last seven through it:
 
 ```python
 import json
@@ -42,7 +44,7 @@ json.dump({"groups": [
 
 ## Make a mask
 
-Any image of the right size works. This one is a soft circle, white inside, for the area that a filter covers:
+A mask can be any PNG, TIFF or EXR image with the size of the finished image. This script draws a white circle with a soft edge, for the area that a filter covers. It needs numpy and [Pillow](https://pillow.readthedocs.io/en/stable/) (`python3 -m pip install numpy pillow`):
 
 ```python
 import numpy as np
@@ -58,7 +60,7 @@ Image.fromarray((mask * 255).round().astype(np.uint8)).save("nd-valid-mask.png")
 
 ## Check the results
 
-Each image has a report beside it. This lists what went wrong in a folder of them:
+The command line writes a JSON report beside each image. This script goes through all reports in a folder and lists the measured exposure steps and the warnings. The folder must not contain other JSON files, such as projects of the app or brackets files:
 
 ```python
 import json
@@ -73,11 +75,11 @@ for path in sorted(Path("shoot").glob("*.json")):
         print("   ", warning)
 ```
 
-[What it writes](../cli/outputs.md) describes the report and how to read the flags.
+[Output files](../cli/outputs.md) describes the report and how to read the flags.
 
-## Lend a measurement
+## Reuse a measurement
 
-What one bracket measured can serve another from the same camera:
+If a scene has too little detail to measure the colour fringes or the sensor's response, use the report of another bracket from the same camera:
 
 ```bash
 rawfuse wall-*.CR3 -o wall.exr --ca garden.json --response garden.json

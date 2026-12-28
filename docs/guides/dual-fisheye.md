@@ -1,18 +1,18 @@
 # Dual-fisheye cameras
 
-A 360° camera with two lenses, such as the Gear 360 of this example, writes both round pictures into one raw file. rawfuse treats it as one image, with two things to know: a filter usually covers only one lens, and each lens has its own colour fringes.
+A 360° camera with two [fisheye lenses](https://en.wikipedia.org/wiki/Fisheye_lens), such as the Samsung Gear 360 of this example, writes both circular pictures into one raw file. rawfuse treats the file as one image. Two things are different from other cameras: a filter usually covers only one of the lenses, and each lens has its own colour fringes, which rawfuse corrects separately.
 
 ```{figure} ../img/veranda.webp
 :alt: Two fisheye pictures of a veranda side by side
 
-The fused image, from 18 DNG files. The sun is in the right lens.
+The fused image, made from 18 DNG files. The right-hand picture contains the sun.
 ```
 
 ## The brackets
 
 The example has six exposures, from about 1/13,500 to 1/13 s, taken three times: with a disc on a stick in front of the sun, without it, and with a dark filter in front of the right lens.
 
-The brackets file:
+In the brackets file, `main` is the bracket without disc and filter. The `nd` bracket is compared with it (`calibration_reference`) because both see the sun:
 
 ```json
 {
@@ -40,17 +40,17 @@ The brackets file:
 }
 ```
 
-In the app, follow [The full sun, blocked and filtered](sun-blocked.md). The steps are the same.
+In the app, the steps are the same as in [The full sun, blocked and filtered](sun-blocked.md).
 
 ## The masks
 
 ```{figure} ../img/veranda-masks.webp
 :alt: The usable areas of the blocked and the filtered bracket, in orange
 
-The usable areas in the right lens. The blocked bracket is good everywhere but behind the disc and its stick. The filtered one is used only in a circle around the sun.
+The usable areas in the right-hand picture, in orange. The blocked bracket is usable everywhere except behind the disc and its stick. The filtered bracket is used only in a circle around the sun.
 ```
 
-The filter's mask leaves out the other lens and everything beside the filter. Its mount and the cloth around it let light in from the side, and would spoil the measurement.
+The mask of the filtered bracket excludes the other lens and everything the filter does not cover. Light that enters beside the filter would make the measured strength wrong.
 
 ## Fuse
 
@@ -69,10 +69,10 @@ rawfuse: chromatic aberration, lens 1 of 2: the lens puts red 0.91 px too far ou
 rawfuse: chromatic aberration, lens 2 of 2: the lens puts red 0.75 px too far out and blue 0.31 px too far out at 1448 px from its centre; corrected
 ```
 
-- The **filter** is one of 14 stops, strong enough for a full sun.
-- **Glare** was 59% of the light behind the disc and the stick. It was measured around them and subtracted. In the hedge behind the stick, where little light remains, the colour is uncertain and some streaks stay. A second blocked bracket with the stick on the other side avoids them.
-- Each **lens** got its own correction of the colour fringes.
+- **Filter:** its measured strength is about 14 stops, enough for the midday sun at these exposure times.
+- **Glare:** the area hidden by the disc and the stick is filled from the `main` bracket. There, a median of 59% of that bracket's signal was glare. rawfuse measured it around the area and subtracted it. Where little light remains after that, as in the hedge behind the stick, the colour is uncertain and faint streaks can remain. A second blocked bracket with the stick on the other side avoids this.
+- **Colour fringes:** each lens got its own correction.
 
 ## Did the light change?
 
-The uncovered lens sees the scene without the filter in all brackets, so it can show whether a cloud passed in between. Give the filtered bracket a second mask that is white on that lens, as `drift_mask` (*Unfiltered area* in the app). rawfuse then warns when the light changed by more than 0.2 stops.
+The lens without the filter sees the same scene in all brackets. rawfuse can use it to check whether the light changed between them, for example because a cloud passed. Paint a second mask for the filtered bracket that selects the picture of that lens, and use it as `drift_mask` (*Unfiltered area* in the app). rawfuse then warns if the light changed by more than 0.2 stops.

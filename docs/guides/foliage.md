@@ -1,6 +1,6 @@
 # Leaves against the sky
 
-Fine twigs in front of a bright sky are the hardest thing for a lens and for a demosaic. Edges turn magenta on one side and green on the other, purple light spills around them, and the wind moves everything.
+Fine twigs in front of a bright sky are the hardest subject for a lens and for [demosaicing](https://en.wikipedia.org/wiki/Demosaicing). Edges turn magenta on one side and green on the other, a purple halo surrounds them, and the wind moves everything.
 
 ```{figure} ../img/forest.webp
 :alt: A fern under tall trees
@@ -8,7 +8,7 @@ Fine twigs in front of a bright sky are the hardest thing for a lens and for a d
 
 ## Colour fringes
 
-rawfuse measures how far the lens spreads red and blue, and undoes it. That happens by itself, without a lens profile:
+A lens images red and blue at a slightly different size than green. This is called [lateral chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration), and it causes the magenta and green edges. The purple halo is known as [purple fringing](https://en.wikipedia.org/wiki/Purple_fringing). rawfuse measures both in the image and corrects them automatically, without a lens profile. The log says what it found:
 
 ```{code-block} text
 :class: wrap
@@ -19,29 +19,29 @@ rawfuse: chromatic aberration: the lens puts red 0.79 px too far out and blue 1.
 ```{figure} ../img/fringes.webp
 :alt: Crops without correction, with it, and with the sharper demosaic
 
-Two places enlarged. Left without the correction, in the middle with the default settings, on the right with the *Sharper (mhc)* demosaic.
+Two enlarged details. Left: without the correction. Middle: with the default settings. Right: with the correction and the *Sharper (mhc)* demosaic.
 ```
 
-For pictures full of leaves, choose **Sharper (mhc)** under *Demosaic*. It leaves fewer false colours:
+For pictures with many leaves, choose *Sharper (mhc)* under **Demosaic**. This [Malvar–He–Cutler method](https://www.ipol.im/pub/art/2011/g_mhcd/) also uses the brightness detail of the other colours, and leaves fewer false colours at fine edges:
 
 ```bash
-rawfuse 0A1A57*.CR3 -o forest.exr --demosaic mhc
+rawfuse *.CR3 -o forest.exr --demosaic mhc
 ```
 
-*Inspect* shows under *Colour fringes* what was found. When it says *None that a lens curve fits*, the picture had too little sharp detail or the lens has hardly any fringes. For the first case, another image from the same lens, focus and aperture can lend its measurement: `--ca other.json`, under *Other options* in the app.
+*Inspect* shows under *Colour fringes* what was found. *None that a lens curve fits* means that rawfuse corrected nothing: either the picture has too little sharp detail to measure the fringes, or the lens has hardly any. If you still see fringes, use the measurement of another image from the same lens at the same focus and aperture. Add `--ca other.json`, where `other.json` is the report of that image. In the app, type it into *Other options* with the full path.
 
 ## Wind
 
-Where leaves moved, rawfuse uses only the photos that agree. In the example that is 1.5% of the picture. The cost is a little more noise in those spots. To keep it small:
+Where leaves moved, rawfuse uses only the photos that agree with the reference photo. In the example this affects 1.5% of the picture. These areas are a little noisier, because fewer photos are averaged. To keep them small:
 
-- Shoot fast. Electronic remote releases and fast cards help.
-- Wait for a calm moment, at least for the bright exposures: they decide how the edges against the sky look.
-- If many leaves still look doubled, lower the threshold with `--deghost-ev 0.5`. If shadows get noisy instead, go back.
+- Shoot the bracket quickly, with the camera's automatic bracketing and a remote release if possible.
+- Wait for a moment without wind, at least for the long exposures.
+- If many leaves still look doubled, lower the threshold for movement from 1 stop to half a stop with `--deghost-ev 0.5`. If the shadows become noisier, noise is being mistaken for movement: return to a higher value.
 
-A scene in which everything moves also hides how the sensor behaves in bright tones. The log then says nothing about the sensor being *not quite linear*. Another bracket at the same ISO that shows it can lend this too: `--response other.json`.
+rawfuse also uses the photos to measure how linear the sensor is in bright tones. If too much of the scene moves, this measurement fails, and the line `the sensor is not quite linear` is missing from the log. You can then use the measurement of another bracket from the same camera at the same ISO: `--response other.json`.
 
-## What stays
+## What is not corrected
 
-- A halo wider than about nine pixels, or beside light that clipped in every photo.
+- A purple halo that is wider than about nine pixels, or that lies beside a light that was clipped in every photo.
 - The blur of the lens itself.
-- Purple light at the very rim of a fisheye picture. It is outside what the lens can draw; crop it.
+- Purple light at the outermost rim of a fisheye picture. It lies outside the lens's image circle, so crop it.
