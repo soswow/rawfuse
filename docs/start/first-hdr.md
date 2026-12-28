@@ -14,7 +14,7 @@ You need one bracket: at least two or three raw photos of the same view from a t
 
 3. Look at *2. Save as*. By default the result is saved in the folder of the photos and named after the first and last one, such as `0A1A8675-8681.exr`. **Change…** picks another name or folder.
 
-4. Press the **Fuse 7 Photos & Save** button. The line above it shows what the program is doing. As a guide, seven 20-megapixel photos take 7 to 10 seconds on an M1 Pro.
+4. Press the **Fuse 7 Photos & Save** button. The line above it shows what the program is doing. As a guide, seven 20-megapixel photos take about 7 seconds on an M1 Pro.
 
    ![Progress while fusing](../img/p-fusing.webp){.panel}
 
