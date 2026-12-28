@@ -17,12 +17,12 @@ The image written by `--overlay`. Every box must lie completely inside its patch
 The tool prints one line per patch and then a summary. `dE00` is the [CIEDE2000 colour difference](https://en.wikipedia.org/wiki/Color_difference); about 1 is barely visible:
 
 ```text
-dE00 as rendered              mean 5.07  median 4.64  max 10.91 (card black)
-dE00 with greys made neutral  mean 3.95  median 3.55  max 10.45 (card black)
-dE00 and glare removed        mean 2.89  median 2.30  max 10.74 (primary orange)
-remaining cast on greys: R x 1.0398, B x 0.9069 would make them neutral
-for this light, fuse with --wb custom:2.0110,1.0000,1.4489
-glare on the chart: 6.2% of a white surface (much: the chart mirrors a bright surface, so trust only the last dE00 line)
+dE00 as rendered              mean 3.71  median 3.51  max 7.08 (classic dark skin)
+dE00 with greys made neutral  mean 2.85  median 2.71  max 6.83 (card black)
+dE00 and glare removed        mean 2.01  median 1.92  max 6.10 (primary orange)
+remaining cast on greys: R x 1.0267, B x 0.9304 would make them neutral
+for this light, fuse with --wb custom:1.9641,1.0000,1.4727
+glare on the chart: 4.2% of a white surface (much: the chart mirrors a bright surface, so trust only the last dE00 line)
 ```
 
 [Colour that matches a chart](../guides/colour-chart.md) says what to make of these numbers.
@@ -40,7 +40,7 @@ The centres of the four corner patches: top left, top right, bottom right and bo
 
 ### `--chart classic|spydercheckr24|CSV`
 
-**`classic`** is the ColorChecker Classic from X-Rite or Calibrite (November 2014 and newer), and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both use the manufacturer's published colours for [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. The path of a CSV file uses your own measurements of a chart instead, with at least two rows and two columns. Include a neutral patch with reference L* above 30 to set the exposure.
+**`classic`** is the ColorChecker Classic from X-Rite or Calibrite (November 2014 and newer), and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both are stored as colours under [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. Those of the ColorChecker Classic were published by the manufacturer. Those of the SpyderCheckr 24 were measured on one card with a [spectrophotometer](https://en.wikipedia.org/wiki/Spectrophotometry), because they fit photographs better than Datacolor's data sheet. The path of a CSV file uses your own measurements of a chart instead, with at least two rows and two columns. Include a neutral patch with reference L* above 30 to set the exposure.
 
 (measured-patches)=
 Include one row for each patch. Use integer `chart_row` and `chart_col` indices starting at 0 in the top left, with no gaps or duplicates. `patch_name` is optional. Supply at least ten wavelength columns named in nanometres, covering the visible range. Use one scale throughout the file. The tool treats values as percentages if the largest exceeds 2, otherwise as fractions. The first few columns look like this.
@@ -50,9 +50,9 @@ patch_name,chart_row,chart_col,400,410,420,…
 dark skin,0,0,0.055,0.058,0.061,…
 ```
 
-The repository has a complete example: `charts/spydercheckr24-measured.csv` holds one SpyderCheckr 24, measured with a [spectrophotometer](https://en.wikipedia.org/wiki/Spectrophotometry). Two cards of the same model differ slightly, so measure your own card if you can.
+The repository has a complete example: `charts/spydercheckr24-measured.csv` holds the reflectances behind the built-in SpyderCheckr 24. In light that is far from D50, such as lamplight, this file with `--light` is more accurate than the built-in colours. Two cards of the same model differ slightly, so measure your own card if you can.
 
-With your own measurements, the black patch is not used to calculate the glare if the chart has at least three other greys and one of them reflects less than 10% of the light. How dark a black patch looks depends on the angle of the light, and a spectrophotometer lights the patch at a different angle than your scene does.
+With the SpyderCheckr 24 or your own measurements, the black patch is not used to calculate the glare if the chart has at least three other greys and one of them reflects less than 10% of the light. How dark a black patch looks depends on the angle of the light, and a spectrophotometer lights the patch at a different angle than your scene does.
 
 ### `--light D55|3200K|CSV`
 

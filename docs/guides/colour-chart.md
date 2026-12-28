@@ -33,21 +33,21 @@ The numbers are [ΔE00](https://en.wikipedia.org/wiki/Color_difference) (CIEDE20
 
 | Row | Mean ΔE00 | Meaning |
 |---|---|---|
-| As rendered | 5.07 | the image as it is, apart from its overall brightness |
-| Greys made neutral | 3.95 | with the correct white balance |
-| And glare removed | 2.89 | also without the light that the chart reflected |
+| As rendered | 3.71 | the image as it is, apart from its overall brightness |
+| Greys made neutral | 2.85 | with the correct white balance |
+| And glare removed | 2.01 | also without the light that the chart reflected |
 
 - **If the first number is much larger than the second,** the white balance is wrong. The next section corrects it.
-- **If the second number is much larger than the third,** the chart reflected something bright. In this example the reflection is 6.2% as bright as a white surface, which is a lot; about 1% is good. It lightens the dark patches most, so the black patch has the largest error. This is a fault of the chart photo, and your other images do not have it.
+- **If the second number is much larger than the third,** the chart reflected something bright. In this example the reflection is 4.2% as bright as a white surface, which is a lot; about 1% is good. It lightens the dark patches most, so the black and dark brown patches have the largest errors. This is a fault of the chart photo, and your other images do not have it.
 - **If the third number is large,** the cause is the light or the colour matrix. LEDs and other lamps with an uneven spectrum give larger differences than daylight. Try another [matrix](../app/fuse.md#app-settings).
 
-As a guide, a mean of 1 to 2 in the last row is about the best that a 3 × 3 colour matrix can reach. For example, the same camera and chart gave 1.6 in direct sunlight. If the mean is above 4, look for a second light source, for reflections or for a wrongly marked corner.
+As a guide, a mean of 1 to 2 in the last row is about the best that a 3 × 3 colour matrix can reach. For example, the same camera and chart gave 1.4 in direct sunlight. If the mean is above 4, look for a second light source, for reflections or for a wrongly marked corner.
 
 ## Use the white balance
 
-Press the **Use in Fuse** button beside *White for this light*. The app returns to the *Fuse* panel, sets *White* to *My multipliers* and fills in the three factors for red, green and blue, here `2.0110,1.0000,1.4489`. Fuse again to apply them.
+Press the **Use in Fuse** button beside *White for this light*. The app returns to the *Fuse* panel, sets *White* to *My multipliers* and fills in the three factors for red, green and blue, here `1.9641,1.0000,1.4727`. Fuse again to apply them.
 
-In the example, the mean ΔE00 in the row *As rendered* falls from 5.07 to 3.75, and the greys are neutral.
+In the example, the mean ΔE00 in the row *As rendered* falls from 3.71 to 2.59, and the greys are neutral.
 
 Use the same three numbers for **every image in that light**, not only for the one with the chart.
 
@@ -72,7 +72,7 @@ The image written by `--overlay`. Every box must lie completely inside its patch
 The tool prints the option for the next fuse:
 
 ```bash
-rawfuse *.CR3 -o chart-neutral.exr --wb custom:2.0110,1.0000,1.4489
+rawfuse *.CR3 -o chart-neutral.exr --wb custom:1.9641,1.0000,1.4727
 ```
 
 The tool can also use your own measurements of the chart and of the light: see [all its options](../cli/colorchecker.md).

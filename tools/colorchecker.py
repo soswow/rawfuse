@@ -37,19 +37,20 @@ CLASSIC = (
     ("white", 95.19, -1.03, 2.93), ("neutral 8", 81.29, -0.57, 0.44), ("neutral 6.5", 66.89, -0.75, -0.06),
     ("neutral 5", 50.76, -0.13, 0.14), ("neutral 3.5", 35.63, -0.46, -0.48), ("black", 20.64, 0.07, -0.46))
 
-# Datacolor's D50 Lab values of the SpyderCheckr 24, columns E to H of its colour data sheet V2, by
-# row of the upright card.
+# D50, 2 degree Lab values of a SpyderCheckr 24 measured with an X-Rite ColorMunki, each the mean of 6
+# to 26 readings, by row of the upright card. charts/spydercheckr24-measured.csv has the spectra. They fit
+# photographs better than Datacolor's data sheet, whose greys are slightly pink and yellow.
 SPYDER24 = (
-    ("card white", 96.04, 2.16, 2.60), ("primary cyan", 47.12, -32.52, -28.75), ("primary orange", 60.94, 38.21, 61.31),
-    ("aqua", 70.19, -31.85, 1.98), ("20% grey", 80.44, 1.17, 2.05), ("primary magenta", 50.49, 53.45, -13.55),
-    ("blueprint", 37.80, 7.30, -43.04), ("lavender", 54.38, 8.84, -25.71), ("40% grey", 65.52, 0.69, 1.86),
-    ("primary yellow", 83.61, 3.36, 87.02), ("pink", 49.81, 48.50, 15.76), ("evergreen", 42.03, -15.78, 22.93),
-    ("60% grey", 49.62, 0.58, 1.56), ("primary red", 41.05, 60.75, 31.17), ("violet", 28.88, 19.36, -24.48),
-    ("steel blue", 48.82, -5.11, -23.08), ("80% grey", 33.55, 0.35, 1.40), ("primary green", 54.14, -40.76, 34.75),
-    ("apple green", 72.45, -23.57, 60.47), ("classic light skin", 65.10, 18.14, 18.68), ("card black", 16.91, 1.43, -0.81),
-    ("primary blue", 24.75, 13.78, -49.48), ("sunflower", 71.65, 23.74, 72.28), ("classic dark skin", 36.13, 14.15, 15.78))
+    ("card white", 95.30, 0.30, 0.62), ("primary cyan", 49.39, -29.62, -26.50), ("primary orange", 60.80, 37.28, 57.50),
+    ("aqua", 70.17, -33.09, 1.50), ("20% grey", 79.75, 0.21, 0.32), ("primary magenta", 50.11, 48.29, -15.05),
+    ("blueprint", 39.33, 8.17, -42.45), ("lavender", 54.98, 8.27, -25.75), ("40% grey", 65.21, 0.05, 0.49),
+    ("primary yellow", 82.30, 4.49, 82.12), ("pink", 50.51, 47.69, 14.74), ("evergreen", 41.77, -14.07, 20.79),
+    ("60% grey", 49.94, 0.02, 0.21), ("primary red", 41.18, 54.67, 25.89), ("violet", 31.52, 21.51, -23.08),
+    ("steel blue", 49.33, -5.04, -23.14), ("80% grey", 34.56, -0.04, 0.45), ("primary green", 53.96, -37.65, 30.87),
+    ("apple green", 71.44, -22.10, 57.03), ("classic light skin", 64.70, 17.30, 17.55), ("card black", 22.06, -0.36, -0.94),
+    ("primary blue", 28.70, 14.46, -47.73), ("sunflower", 70.56, 22.79, 67.69), ("classic dark skin", 36.26, 14.42, 13.53))
 
-# Charts with published colours: name, patches, and rows and columns.
+# Charts with built-in colours: name, patches, and rows and columns.
 CHARTS = {"classic": ("ColorChecker Classic", CLASSIC, (4, 6)), "spydercheckr24": ("SpyderCheckr 24", SPYDER24, (6, 4))}
 
 # CIE daylight components S0, S1, S2, 380 to 780 nm in steps of 10.
@@ -176,9 +177,9 @@ def observer(folder):
     raise SystemExit("spectral references need cmf/cmf_1931.json from the rawtoaces database; pass --database")
 
 
-def published(chart):
-    """XYZ of a published chart under the ACES white. Only colours under D50 are
-    published, so a different light is approximated by adapting them."""
+def built_in(chart):
+    """XYZ of a built-in chart under the ACES white. Its colours are those under D50, so
+    a different light is approximated by adapting them."""
     return lab_to_xyz(np.array([p[1:] for p in CHARTS[chart][1]]), D50) @ adaptation(D50, ACES_WHITE, BRADFORD).T
 
 
@@ -187,7 +188,7 @@ def references(args, illuminant):
     ACES white, relative to a perfect white diffuser."""
     if args.chart in CHARTS:
         name, patches, grid = CHARTS[args.chart]
-        return [p[0] for p in patches], grid, published(args.chart), f"published D50 colours of the {name}"
+        return [p[0] for p in patches], grid, built_in(args.chart), f"D50 colours of the {name}"
     rows, nm, values = spectra(args.chart)
     try:
         cells = [(int(r["chart_row"]), int(r["chart_col"])) for r in rows]
@@ -251,9 +252,8 @@ def measure(image, grid, corners):
     return result
 
 
-def evaluate(measured, reference, spectrometer=False):
-    """Compares measured AP0 (N x 3) with reference XYZ under the ACES white. With spectrometer,
-    the reference was measured from the chart itself."""
+def evaluate(measured, reference, black_shows_glare=True):
+    """Compares measured AP0 (N x 3) with reference XYZ under the ACES white."""
     xyz = measured @ AP0_TO_XYZ.T
     target = lab(reference, ACES_WHITE)
     # Near-neutral patches between black and paper white set the exposure and the cast.
@@ -274,7 +274,7 @@ def evaluate(measured, reference, spectrometer=False):
     # Patches have some sheen, so how dark black looks depends on the angles of light and camera. A
     # spectrometer has angles of its own, and its black can differ from the photographed one by as much as
     # the glare: leave black out if another dark grey can take its place.
-    if spectrometer and neutral.sum() >= 3 and reference[neutral, 1].min() < 0.1:
+    if not black_shows_glare and neutral.sum() >= 3 and reference[neutral, 1].min() < 0.1:
         greys = neutral
     wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
     glare, clean = None, np.full(len(measured), np.nan)
@@ -341,11 +341,11 @@ def white_balance(report, measured, reference, neutral):
 
 
 def better_match(image, corners, chart, mean):
-    """A published chart, or another order of the corners, that fits the image far better than
+    """A built-in chart, or another order of the corners, that fits the image far better than
     what was asked for: its key, the corners and a description. None if there is none."""
     best = None
     for key, (name, _, grid) in CHARTS.items():
-        reference = published(key)
+        reference = built_in(key)
         for clockwise in (True, False):
             for first in range(4):
                 order = [corners[(first + (k if clockwise else -k)) % 4] for k in range(4)]
@@ -402,7 +402,7 @@ def main():
     parser.add_argument("image", type=Path, help="ACES EXR written by rawfuse")
     parser.add_argument("--corners", type=point, nargs=4, required=True, metavar="ROW,COL")
     parser.add_argument("--chart", default="classic", metavar="classic|spydercheckr24|CSV",
-                        help="published ColorChecker Classic or SpyderCheckr 24 colours, or a CSV of measured patch reflectances with "
+                        help="built-in ColorChecker Classic or SpyderCheckr 24 colours, or a CSV of measured patch reflectances with "
                              "chart_row, chart_col and wavelength columns (default: classic)")
     parser.add_argument("--light", metavar="D55|3200K|CSV",
                         help="the light on the chart, for measured spectra (default: the image's illuminant, or D50)")
@@ -448,7 +448,7 @@ def main():
 
     names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
     patches = measure(image, grid, args.corners)
-    result = evaluate(np.array([p[0] for p in patches]), reference, args.chart not in CHARTS)
+    result = evaluate(np.array([p[0] for p in patches]), reference, args.chart == "classic")
 
     print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
     rows = []
@@ -483,7 +483,7 @@ def main():
         print(f"glare on the chart: {share:.1f}% of a white surface" +
               (" (much: the chart mirrors a bright surface, so trust only the last dE00 line)" if share > 2 else ""))
 
-    # Published colours only: a chart measured by its owner is known to be the right one.
+    # Built-in colours only: a chart measured by its owner is known to be the right one.
     hint = args.chart in CHARTS and better_match(image, args.corners, args.chart, result["balanced_delta"].mean()) or None
     if hint:
         print(f"\nwarning: {hint[2]}")

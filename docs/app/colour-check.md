@@ -46,7 +46,7 @@ The app remembers the marks for the photos of this bracket and for every image f
 If you choose *My measured patches*, two more fields appear:
 
 **Patches**
-: A CSV file with your measured reflectances. [The format](../cli/colorchecker.md#measured-patches) is explained with the command-line tool. The file `charts/spydercheckr24-measured.csv` in the source code of rawfuse is a complete example for the SpyderCheckr 24.
+: A CSV file with your measured reflectances. [The format](../cli/colorchecker.md#measured-patches) is explained with the command-line tool. The file `charts/spydercheckr24-measured.csv` in the source code of rawfuse is a complete example. It holds the measurements behind the built-in *SpyderCheckr 24*, so you do not need it for that chart in daylight.
 
 **Light**
 : The light on the chart, which is needed to calculate the colours of the patches from their reflectances. *As the image assumed* uses the light that the colour matrix was made for. *Named* takes a [standard illuminant](https://en.wikipedia.org/wiki/Standard_illuminant) or colour temperature, such as `D55` or `3200K`. *My measured spectrum* reads a CSV file; *Row in the file* selects the spectrum.
@@ -76,7 +76,7 @@ The numbers are **ΔE00**, the [CIEDE2000 colour difference](https://en.wikipedi
 | And glare removed | the difference that remains after also subtracting the light that the chart reflected |
 
 **Glare on the chart**
-: The light that the surface of the chart reflected towards the camera, as a percentage of a white surface. About 1% is good. The 6% in the picture is a lot: the chart was held by hand and reflected the open sky.
+: The light that the surface of the chart reflected towards the camera, as a percentage of a white surface. About 1% is good. The 4% in the picture is a lot: the chart was held by hand and reflected the open sky.
 
 **White for this light** → *Use in Fuse*
 : The three multipliers that make the greys neutral. The button enters them as *White: My multipliers* in the Fuse panel. Fuse again to apply them.

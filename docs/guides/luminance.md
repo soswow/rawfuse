@@ -25,7 +25,7 @@ You need a light meter that shows [lux](https://en.wikipedia.org/wiki/Lux) and a
 4. Press the **Use in Fuse** button beside *Luminance constant*. The app returns to the *Fuse* panel, sets *Brightness* to *cd/m²* and fills in the constant. Fuse again. For a lens that does not report its aperture, also fill in the *f-number* field.
 
 ```{note}
-The values in the picture only show where the numbers appear. The 1030 lux were not measured in that scene, and the f-number of the lens was not given, so the constant 3.737 is not valid for any camera.
+The values in the picture only show where the numbers appear. The 1030 lux were not measured in that scene, and the f-number of the lens was not given, so the constant 3.774 is not valid for any camera.
 ```
 
 For the command line, first [fuse the chart](colour-chart.md#on-the-command-line) with the correct aperture. Run the following example from the rawfuse source folder, adjusting the image path, corner positions and lux reading. Replace `1.35` in the next command with the constant the tool prints.
