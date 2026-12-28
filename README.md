@@ -8,6 +8,18 @@ Use the command line on macOS or Linux, or the **Rawfuse** Mac app to preview ex
 
 ![A sunset fused from seven exposures and seven more through a dark filter](docs/img/hero.webp)
 
+## The Mac app
+
+[![The Fuse screen with three brackets of a garden](docs/img/brackets.webp)](docs/app/fuse.md)
+
+*[Fuse](docs/app/fuse.md)*: three brackets of one view, 21 photos in all. In the first, a disc on a stick covers the sun to keep its glare out of the lens. The second has the sun in the open, and the third was shot through a dark filter to record the sun itself. The other screens are below. Click a picture to read about that screen.
+
+| [![Drawing an ellipse around the disc that covers the sun](docs/img/mask-ellipse.webp)](docs/app/masks.md) | [![The finished garden image, with the sun back in the sky](docs/img/garden-result.webp)](docs/app/inspect.md) |
+|---|---|
+| *[Masks](docs/app/masks.md)*: mark the disc and the stick, so that the other brackets fill that area. | *[Inspect](docs/app/inspect.md)*: the finished image. The panel shows how many pixels each bracket supplied and the measured strength of the filter. |
+| [![The steps behind one pixel, starting with its reading in every photo](docs/img/explain.webp)](docs/app/inspect.md#how-this-pixel-was-made) | [![A colour chart with measuring boxes and the colour differences](docs/img/colour-result.webp)](docs/app/colour-check.md) |
+| *[How this pixel was made](docs/app/inspect.md#how-this-pixel-was-made)*: follow one pixel from its raw readings to the final colour. | *[Colour check](docs/app/colour-check.md)*: compare a photographed colour chart with its reference values. |
+
 ## Fuse a bracket
 
 Use photos of one view from the same camera, with the same active area and Bayer pattern. Keep the aperture and focus fixed and vary the shutter speed. Make sure the shortest exposure captures the highlights you need. If every photo clips the sun, rawfuse can only estimate its colour and give a lower bound on its brightness.
