@@ -94,7 +94,7 @@ The other fields appear on every bracket but the first:
 
 ![Where the result and the project are saved](../img/p-saveas.webp){.panel}
 
-**The image.** The result starts beside the first photo and is named after the photos, such as `0A1A8675-8681.exr`. If that name is taken, a number is added, so a new fuse never replaces an earlier result by itself. **Change…** picks another name or folder.
+**The image.** By default the result is saved in the folder of the first photo and named after the first and last one, such as `0A1A8675-8681.exr`. If that name is taken, a number is added, so a new fuse never replaces an earlier result by itself. **Change…** picks another name or folder.
 
 **The project.** `….project.json` keeps the photos, masks, chart, settings and the finished image together. Every fuse saves it. **Save** (⌘S) saves it without fusing. The line below its name reads *Project, not saved yet*, *Project, edited* or *Project, saved*. More under [Windows, projects and files](projects.md).
 

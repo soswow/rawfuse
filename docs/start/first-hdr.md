@@ -12,9 +12,9 @@ You need one bracket: at least two or three raw photos of the same view from a t
 
 2. **Drop the raw photos, or their folder, on the window.** They are read where they are; nothing is copied. The list on the right shows each photo with its exposure, and the middle one opens for a look.
 
-3. Check under *2. Save as* where the result goes. It starts beside the photos and is named after them.
+3. Look at *2. Save as*. By default the result is saved in the folder of the photos and named after the first and last one, such as `0A1A8675-8681.exr`. **Change…** picks another name or folder.
 
-4. Press **Fuse 7 Photos & Save**. The line above the button shows what is happening. This bracket of 20-megapixel photos took about 7 seconds.
+4. Press the **Fuse 7 Photos & Save** button. The line above it shows what the program is doing. As a guide, seven 20-megapixel photos take 7 to 10 seconds on an M1 Pro.
 
    ![Progress while fusing](../img/p-fusing.webp){.panel}
 
