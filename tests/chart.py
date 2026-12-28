@@ -93,7 +93,7 @@ class ColorCheckerTests(unittest.TestCase):
 
         # The Mac app keeps the report in its project instead.
         report = image.with_suffix(".json")
-        project = {"groups": [], "result": json.loads(report.read_text()) | {"file": image.name}}
+        project = {"groups": [], "result": {**json.loads(report.read_text()), "file": image.name}}
         image.with_suffix(".project.json").write_text(json.dumps(project))
         report.unlink()
         again = self.check(image, "--corners", *corners, "--lux", 1000)
@@ -177,10 +177,41 @@ class ColorCheckerTests(unittest.TestCase):
         other = self.check(image, "--corners", *corners, "--chart", chart, "--light", light)
         self.assertGreater(other["summary"]["as_rendered"]["max"], 0.2)
 
+    def test_outputs_cannot_replace_inputs_or_each_other(self):
+        image, corners = self.chart(cc.published("classic"), (4, 6), "--flags")
+        report = image.with_suffix(".json")
+        linked = self.folder / "linked.json"
+        linked.symlink_to(report)
+        alternative = self.folder / "alternative.json"
+        alternative.write_bytes(report.read_bytes())
+        original = image.read_bytes(), report.read_bytes()
+        same = self.folder / "same.png"
+        for outputs in (("--json", report), ("--json", linked), ("--overlay", image),
+                        ("--report", alternative, "--json", report),
+                        ("--json", same, "--overlay", same)):
+            done = tool(image, "--corners", *corners, *outputs)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("separate output", done.stderr)
+            self.assertEqual((image.read_bytes(), report.read_bytes()), original)
+            self.assertFalse(same.exists())
+
+    def test_camera_exr_without_report_is_refused(self):
+        image, corners = self.chart(cc.published("classic"), (4, 6), "--space", "camera")
+        image.with_suffix(".json").unlink()
+        done = tool(image, "--corners", *corners)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--space aces", done.stderr)
+
     def test_bad_input_is_refused(self):
         image, corners = self.chart(np.tile(cc.ACES_WHITE * 0.5, (24, 1)), (4, 6))
+        invalid = self.folder / "invalid.json"
+        invalid.write_text("{}")
         for args, message in ((("--corners", *corners[:3], "5000,5000"), "outside the image"),
                               (("--corners", *[corners[0]] * 4), "four different points"),
+                              (("--corners", *corners[:3], "nan,1"), "finite ROW,COL"),
+                              (("--corners", *corners, "--lux", "inf"), "positive value"),
+                              (("--corners", *corners, "--report", self.folder / "missing.json"), "--report"),
+                              (("--corners", *corners, "--report", invalid), "--report"),
                               (("--corners", *corners, "--chart", image), "")):
             done = tool(image, *args)
             self.assertNotEqual(done.returncode, 0)

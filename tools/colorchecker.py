@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure how far a rawfuse ACES image is from a photographed 24-patch chart.
+"""Measure how far a rawfuse ACES image is from a photographed colour chart.
 
     tools/colorchecker.py chart.exr --corners 812,640 830,2210 1890,2190 1870,655
 
@@ -283,17 +283,40 @@ def evaluate(measured, reference):
             "glare": glare, "clean_delta": clean}
 
 
-def read_report(chosen, image, named):
+def check_outputs(args, reports):
+    """Do not overwrite the image, its measurements or the other output."""
+    protected = [args.image, *reports]
+    if args.chart not in CHARTS:
+        protected.append(Path(args.chart))
+        if args.light and Path(args.light).is_file():
+            protected.append(Path(args.light))
+    for output in (args.json, args.overlay):
+        if output is None:
+            continue
+        for path in protected:
+            if output.resolve() == path.resolve() or (output.exists() and path.exists() and output.samefile(path)):
+                raise SystemExit(f"{output}: choose a separate output file from {path}")
+        protected.append(output)
+
+
+def read_report(chosen, image, candidates):
     """What rawfuse wrote about the image: in a file of its own, or as the result of a project."""
-    beside = [image.with_name(named)] if named else []
-    for path in [chosen] if chosen else beside + [image.with_suffix(".project.json"), image.with_suffix(".json")]:
-        if path.is_file():
-            report = json.loads(path.read_text())
-            if "groups" not in report or "inputs" in report:
-                return report
-            result = report.get("result", {})
-            if "inputs" in result and (chosen or Path(result["file"]).name == image.name):
-                return result
+    for path in [chosen] if chosen else candidates:
+        if not path.is_file():
+            continue
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"cannot read report {path}: {error}") from error
+        if not isinstance(report, dict):
+            continue
+        if "inputs" in report:
+            return report
+        result = report.get("result")
+        if isinstance(result, dict) and "inputs" in result and (chosen or Path(result.get("file", "")).name == image.name):
+            return result
+    if chosen:
+        raise SystemExit(f"--report {chosen}: no rawfuse report or project result found")
     return {}
 
 
@@ -356,12 +379,15 @@ def overlay(path, image, boxes, gain):
     out = oiio.ImageOutput.create(str(path))
     if not out or not out.open(str(path), oiio.ImageSpec(picture.shape[1], picture.shape[0], 3, "uint8")):
         raise SystemExit(f"cannot write {path}")
-    out.write_image((picture * 255 + 0.5).astype(np.uint8))
-    out.close()
+    written = out.write_image((picture * 255 + 0.5).astype(np.uint8))
+    if not out.close() or not written:
+        raise SystemExit(f"cannot write {path}: {out.geterror()}")
 
 
 def point(text):
     row, col = (float(v) for v in text.split(","))
+    if not (math.isfinite(row) and math.isfinite(col)):
+        raise argparse.ArgumentTypeError("expected finite ROW,COL")
     return row, col
 
 
@@ -386,15 +412,31 @@ def main():
     source = oiio.ImageInput.open(str(args.image))
     if not source:
         raise SystemExit(oiio.geterror())
-    image = source.read_image(0, 3, "float")
-    channels = source.spec().channelnames
-    flags = None
-    if "flags" in channels:
-        k = channels.index("flags")
-        flags = source.read_image(k, k + 1, "uint")[:, :, 0]
-    named = source.spec().getattribute("rawfuse:report")
-    source.close()
-    report = read_report(args.report, args.image, named)
+    try:
+        spec = source.spec()
+        space = spec.getattribute("rawfuse:space")
+        if space and space != "aces-ap0":
+            raise SystemExit("the image is in camera colours; fuse it with --space aces")
+        named = spec.getattribute("rawfuse:report")
+        reports = [args.image.with_suffix(".project.json"), args.image.with_suffix(".json")]
+        if isinstance(named, str) and named and Path(named).name == named:
+            reports.insert(0, args.image.with_name(named))
+        check_outputs(args, [args.report, *reports] if args.report else reports)
+        channels = spec.channelnames
+        if tuple(channels[:3]) != ("R", "G", "B"):
+            raise SystemExit("expected a rawfuse image with R, G and B channels")
+        image = source.read_image(0, 0, 0, 3, "float")
+        flags = None
+        if "flags" in channels:
+            k = channels.index("flags")
+            flags = source.read_image(0, 0, k, k + 1, "uint")
+        if image is None or ("flags" in channels and flags is None):
+            raise SystemExit(f"cannot read {args.image}: {source.geterror()}")
+        if flags is not None:
+            flags = flags[:, :, 0]
+    finally:
+        source.close()
+    report = read_report(args.report, args.image, reports)
     if report.get("space", "aces-ap0") != "aces-ap0":
         raise SystemExit("the image is in camera colours; fuse it with --space aces")
 
@@ -443,7 +485,7 @@ def main():
     constant = None
     if args.lux is not None:
         scale, f_number = report.get("exposure_reference"), report.get("reference_f_number")
-        if not (args.lux > 0 and scale and f_number):
+        if not (math.isfinite(args.lux) and args.lux > 0 and scale and f_number):
             raise SystemExit("--lux needs a positive value and a rawfuse report that records the f-number")
         # A perfect diffuser under E lux has a luminance of E / pi. In this image it would have the
         # value 1 / gain, which is scale times its rate, and luminance = constant * N² * rate.
