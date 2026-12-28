@@ -49,7 +49,38 @@ struct ColourSetup {
     var light = Light.image
     var lightName = "", lightRow = "1", lux = ""
     var lightFile: URL?
-    var result: ColourResult?
+    /// The same options identify the result on screen and the measurement in progress.
+    var measurementArguments: [String]? {
+        guard corners.count == 4 else { return nil }
+        var arguments = ["--corners"] + corners.map { "\($0.y - 0.5),\($0.x - 0.5)" }  // The tool counts from the middle of the first pixel
+        func add(_ name: String, _ value: String) { if !value.isEmpty { arguments.append("--\(name)=\(value)") } }
+        if kind != .file { add("chart", kind.rawValue) } else {
+            guard let chart else { return nil }
+            add("chart", chart.path)
+            if light == .named {
+                let name = lightName.trimmingCharacters(in: .whitespaces)
+                guard !name.isEmpty else { return nil }
+                add("light", name)
+            }
+            if light == .file {
+                guard let lightFile else { return nil }
+                add("light", lightFile.path)
+                add("light-row", lightRow)
+            }
+        }
+        if bend != .zero { add("bend", "\(bend.y),\(bend.x)") }
+        add("lux", lux.trimmingCharacters(in: .whitespaces))
+        return arguments
+    }
+
+    private var measured: (options: [String], result: ColourResult)?
+    var result: ColourResult? {
+        get { measured?.options == measurementArguments ? measured?.result : nil }
+        set {
+            if let newValue, let options = measurementArguments { measured = (options, newValue) }
+            else { measured = nil }
+        }
+    }
     var measuring = false
 
     /// Where the patches are, once all corners are marked.
@@ -246,7 +277,7 @@ struct ColourSetup {
         fuse.output = url
         fuse.outputChosen = true
         fuse.file = nil  // The project goes beside the result, under its name
-        replaceAllowed = url
+        replaceAllowed = FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     private func chooseSave(_ message: String, name: String, type: String, folder: URL?) -> URL? {
@@ -360,19 +391,20 @@ struct ColourSetup {
             error = "Another window is making \(output.lastPathComponent). Choose another name, or wait until it is done."
             return
         }
-        let existing = fuse.existing, asked = replaceAllowed == output
-        if !existing.isEmpty && !asked {
-            let names = existing.map(\.lastPathComponent).formatted(.list(type: .and))
+        let replacements = fuse.replacements(approved: replaceAllowed)
+        if !replacements.confirm.isEmpty {
+            let names = replacements.confirm.map(\.lastPathComponent).formatted(.list(type: .and))
             guard confirm("Replace \(names)?", "It is already in “\(output.deletingLastPathComponent().lastPathComponent)”.", "Replace") else { return }
         }
         replaceAllowed = nil
         attempt {
             let project = fuse.manifestURL(for: output), report = scratch.appending(path: project.lastPathComponent)
+            let arguments = try fuse.queuedArguments(output: output, force: replacements.force, in: scratch)
             try fuse.save(to: project)
             try? FileManager.default.removeItem(at: report)
             FuseSetup.reserved.insert(output.path)
             // The report goes into the project. The image names the file it is in.
-            start(["--report", report.path] + fuse.arguments(output: output, force: !existing.isEmpty), Job(output: output), report: report, recipe: fuse.recipe, digest: fuse.digest(for: output))
+            start(["--report", report.path] + arguments, Job(output: output), report: report, recipe: fuse.recipe, digest: fuse.digest(for: output))
         }
     }
 
@@ -635,29 +667,22 @@ struct ColourSetup {
     }
 
     func measureColour() {
-        guard let image, colour.corners.count == 4, !colour.measuring else { return }
+        guard let image, let options = colour.measurementArguments, !colour.measuring else { return }
         guard let script = Tool.colorChecker else { error = "colorchecker.py is missing from the app."; return }
         guard let python = Tool.python else { error = "The colour check needs Homebrew’s Python: brew install python numpy openimageio"; return }
         let result = scratch.appending(path: "colourcheck.json")
         try? FileManager.default.removeItem(at: result)
-        var arguments = [script.path, image.url.path, "--json", result.path, "--corners"] + colour.corners.map { "\($0.y - 0.5),\($0.x - 0.5)" }  // The tool counts from the middle of the first pixel
-        func add(_ name: String, _ value: String) { if !value.isEmpty { arguments.append("--\(name)=\(value)") } }
-        if colour.kind != .file { add("chart", colour.kind.rawValue) } else if let chart = colour.chart {
-            add("chart", chart.path)
-            if colour.light == .named { add("light", colour.lightName.trimmingCharacters(in: .whitespaces)) }
-            if colour.light == .file, let file = colour.lightFile { add("light", file.path); add("light-row", colour.lightRow) }
-        }
-        if colour.bend != .zero { add("bend", "\(colour.bend.y),\(colour.bend.x)") }
-        add("lux", colour.lux.trimmingCharacters(in: .whitespaces))
+        let arguments = [script.path, image.url.path, "--json", result.path] + options
+        colour.result = nil
         colour.measuring = true
-        let tool = helper(), measuredState = chartState
+        let tool = helper()
         Task {
             defer { colour.measuring = false; helpers.removeAll { $0 === tool } }
             do {
                 let log = Lines(), status = try await tool.run(python, arguments) { log.add($0) }
                 guard status == 0 else { throw Failure(log.all.last { !$0.isEmpty } ?? "The colour check failed.") }
                 let measured = try Report.decoder.decode(ColourResult.self, from: Data(contentsOf: result))
-                if self.image === image && chartState == measuredState { colour.result = measured }
+                if self.image === image && colour.measurementArguments == options { colour.result = measured }
             } catch { self.error = error.localizedDescription }
         }
     }

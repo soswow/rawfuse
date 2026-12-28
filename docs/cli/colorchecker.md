@@ -71,7 +71,7 @@ Which measurement in the light CSV to use. The first row after the header is **1
 
 ### `--lux LUX`
 
-The [illuminance](https://en.wikipedia.org/wiki/Illuminance) in lux that you measured at the chart. The tool then prints the [`--luminance-constant`](#opt-luminance-constant) for this camera and lens. If the lens does not report its aperture, fuse the image with [`--f-number`](#opt-f-number) first; otherwise the constant is wrong.
+The [illuminance](https://en.wikipedia.org/wiki/Illuminance) in lux that you measured at the chart. The tool then prints the [`--luminance-constant`](#opt-luminance-constant) for this camera and lens. If the lens does not report its aperture, fuse the image with [`--f-number`](#opt-f-number) first. The tool cannot calculate a constant from an assumed aperture.
 
 ### `--overlay OVERLAY`
 

@@ -16,7 +16,7 @@ func testCommand() throws {
     equal(photos.map(\.lastPathComponent), ["a1.dng", "a2.dng", "a10.dng"])  // As the Finder sorts
     var setup = FuseSetup()
     equal(setup.problem, "Add photos first.")
-    setup.add(photos)
+    setup.add(photos + photos)
     setup.add(photos)
     equal(setup.photoCount, 3)
     equal(setup.output, folder.appending(path: "bracket/a1-10.exr"))
@@ -25,7 +25,7 @@ func testCommand() throws {
         try Data().write(to: folder.appending(path: "bracket/\(taken)"))
         setup.nameResult()
         equal(setup.output, folder.appending(path: "bracket/\(next)"))
-        equal(setup.existing, [])
+        equal(setup.replacements().confirm, [])
     }
     for taken in ["a1-10.json", "a1-10-2.exr"] { try FileManager.default.removeItem(at: folder.appending(path: "bracket/\(taken)")) }
     setup.nameResult()
@@ -82,6 +82,12 @@ func testCommand() throws {
     check(json["groups"]![0]["ev"] == nil, "the main bracket has no filter")
     // The filter is compared with the nearest unfiltered bracket before it unless one is chosen.
     equal(json["groups"]![1]["calibration_reference"] as? String, "main")
+    var reordered = setup
+    reordered.moveUp(reordered.brackets[1].id)
+    check(reordered.problem != nil, "moving a filter to the top must not silently discard it")
+    do { try reordered.save(to: invalidProject); check(false, "saved without the filter") } catch is Failure {}
+    reordered.moveUp(reordered.brackets[1].id)
+    equal(reordered.recipe, setup.recipe)
     setup.addBracket()
     setup.add([photos[1]], to: setup.brackets[2].id)
     let open = setup.brackets[2].id
@@ -109,6 +115,11 @@ func testCommand() throws {
     equal(again.brackets.map { $0.photos[0].path }, [folder.path + "/p.dng", folder.path + "/q.dng"])
     equal(again.brackets[0].masks[.valid]?.path, folder.path + "/m.png")
     equal(again.brackets[1].filter, .measured)
+    for invalid in ["missing", "b"] {
+        let bad = #"{"groups":[{"name":"a","frames":["p.dng"]},{"name":"b","frames":["q.dng"],"ev":"auto","calibration_reference":"\#(invalid)"}]}"#
+        try Data(bad.utf8).write(to: file)
+        do { try again.load(file); check(false, "changed a bad reference to the main bracket") } catch is Failure {}
+    }
     equal(again.white, .illuminant)  // A file without settings leaves them
     try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"]}], "settings": {"white": "custom:2,1,1.5", "brightness": "luminance", "f_number": "8"}}"#.utf8).write(to: file)
     try again.load(file)
@@ -290,7 +301,10 @@ func testMask() throws {
     edit { mask.shape(.lasso, [CGPoint(x: 10, y: 10), CGPoint(x: 60.3, y: 10), CGPoint(x: 10, y: 60.3)], erase: false) }
 
     let file = folder.appending(path: "mask.png")
+    let neighbour = folder.appending(path: ".mask.partial.png"), original = Data("another file".utf8)
+    try original.write(to: neighbour)
     try mask.write(to: file)
+    equal(try Data(contentsOf: neighbour), original)
     let again = try Mask(url: file)
     check(again.data == mask.data && again.width == 200 && again.selected == mask.selected, "a saved mask reads back")
     // Inverting a mask for a second purpose must not change the file of the first.
@@ -318,6 +332,18 @@ func testMask() throws {
     edited.url = folder.appending(path: "m.tif")
     equal(edited.saveURL, nil)
     equal(Mask(width: 2, height: 2).saveURL, nil)
+    // LZ4 can produce exactly 256 bytes for this row, including the stream header.
+    let row = Data(repeating: 0, count: 23) + Data(23...255)
+    let ramp = folder.appending(path: "ramp.pgm")
+    try (Data("P5\n256 1\n255\n".utf8) + row).write(to: ramp)
+    let thin = try Mask(url: ramp)
+    undo.beginUndoGrouping()
+    thin.begin()
+    thin.fillAll { _ in 0 }
+    thin.end("Clear", undo)
+    undo.endUndoGrouping()
+    undo.undo()
+    equal(thin.data, Array(row))
     do { _ = try Mask(url: folder.appending(path: "none.png")); check(false, "a missing file must fail") } catch { check(error.localizedDescription.contains("none.png"), "\(error)") }
 }
 
@@ -374,6 +400,14 @@ func requireValue<T>(_ value: T?) throws -> T {
 }
 
 func testFuseAndExplain() async throws -> LoadedImage {
+    let mosaic = PixelReading(row: 0, col: 0, values: ["Y": 0.25, "var": 0.001, "flags": 4, "source": 65535])
+    equal(mosaic.rgb, [0.25, 0.25, 0.25])
+    equal(mosaic.source, 65535)
+    equal(mosaic.flags.map(\.name), ["MOVING"])
+    for value in [Double.nan, .infinity, -1, 0.5, 1e12] {
+        let other = PixelReading(row: 0, col: 0, values: ["flags": value, "source": value])
+        check(other.flags.isEmpty && other.source == nil, "foreign channels need valid integer values")
+    }
     var setup = FuseSetup()
     setup.add(photos)
     let output = folder.appending(path: "it's fused.exr")
@@ -467,6 +501,36 @@ func testStopping() async throws {
     stopped.stop()
     let status = try? await stopped.run(URL(filePath: "/usr/bin/true"), []) { _ in }
     check(status != nil && status != 0, "a program stopped before it starts does not run")
+}
+
+func testChartSettings() {
+    var colour = ColourSetup()
+    colour.corners = [CGPoint(x: 80, y: 60), CGPoint(x: 500, y: 50), CGPoint(x: 520, y: 340), CGPoint(x: 60, y: 300)]
+    colour.kind = .file
+    equal(colour.measurementArguments, nil)
+    colour.chart = folder.appending(path: "patches.csv")
+    colour.light = .named
+    colour.lightName = "  "
+    equal(colour.measurementArguments, nil)
+    colour.lightName = "D55"
+    colour.lux = "1000"
+    let row = ColourResult.Summary.Row(mean: 1, median: 1, max: 1)
+    let result = ColourResult(reference: "test", patches: [], summary: .init(asRendered: row, withGreysMadeNeutral: row, andGlareRemoved: nil),
+                              brightness: nil, luminanceConstant: 2, whiteBalance: nil, glare: nil, warning: nil, suggestion: nil)
+    colour.result = result
+    equal(colour.result?.luminanceConstant, 2)
+    colour.lux = "2000"
+    check(colour.result == nil, "the old constant no longer applies")
+    colour.result = result
+    colour.lightName = "D65"
+    check(colour.result == nil, "the light changed")
+    colour.light = .file
+    equal(colour.measurementArguments, nil)
+    colour.lightFile = folder.appending(path: "light.csv")
+    colour.result = result
+    equal(colour.result?.luminanceConstant, 2)
+    colour.lightRow = "2"
+    check(colour.result == nil, "a different measured spectrum")
 }
 
 /// The boxes drawn while a chart is marked are those that colorchecker.py measures: tests/chart.py has the same numbers.
@@ -573,8 +637,15 @@ func testProject() async throws {
     var opened = FuseSetup()
     try opened.load(file)
     equal(opened.result, nil)  // Not fused yet
-    equal(opened.existing, [])  // Its own project is no file to replace
+    equal(opened.replacements().confirm, [])  // Its own project is no file to replace
+    var other = FuseSetup()
+    other.output = output
+    equal(other.replacements().confirm, [file])
+    check(!other.replacements().force, "only the project exists")
     try await fuse(setup, output)
+    equal(other.replacements(approved: output).confirm, [file])
+    check(other.replacements(approved: output).force, "the image exists too")
+    equal(opened.replacements(approved: output).confirm, [])
     // Made by hand or an earlier version: the image beside it, if its report fits.
     try opened.load(file)
     equal(opened.result?.url.path, output.path)
@@ -649,8 +720,15 @@ func testMovedProject() async throws {
         (setup.output, setup.outputChosen) = (output, true)
         try setup.save(to: setup.manifestURL(for: output))
         let report = folder.appending(path: "scratch.json"), log = Lines()
-        let status = try await Tool().run(Tool.rawfuse, ["--report", report.path] + setup.arguments(output: output, force: true), in: output.deletingLastPathComponent()) { log.add($0) }
+        let arguments = try setup.queuedArguments(output: output, force: true, in: folder)
+        if setup.brackets.count > 1 {
+            var edited = setup
+            edited.brackets[1].photos = [folder.appending(path: "later.dng")]
+            try edited.save(to: edited.projectURL!)
+        }
+        let status = try await Tool().run(Tool.rawfuse, ["--report", report.path] + arguments, in: output.deletingLastPathComponent()) { log.add($0) }
         check(status == 0, log.all.joined(separator: "\n"))
+        try setup.save(to: setup.manifestURL(for: output))
         try setup.finish(FusedResult(url: output, digest: setup.digest(for: output), report: FusedResult.report(at: report)))
         try files.removeItem(at: report)
     }
@@ -1032,6 +1110,7 @@ do {
     try testCommand()
     try testMask()
     try testStacks()
+    testChartSettings()
     try testChartGrid()
     try testChartMemory()
     try await testProject()

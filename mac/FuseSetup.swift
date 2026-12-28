@@ -205,6 +205,9 @@ struct FuseSetup: Equatable {
 
     // A missing or invalid ev would silently lose the filter on reopening the project.
     private var filterProblem: String? {
+        if brackets.first?.isFiltered == true {
+            return "The main bracket has a dark filter. Move an unfiltered bracket to the top or turn off Dark filter."
+        }
         for b in brackets.dropFirst() where b.filter == .known {
             guard let values = Self.numbers(b.stops), values.allSatisfy({ (0...64).contains($0) }) else {
                 return "Give the filter strength of “\(b.name)” in stops from 0 to 64, as one number or R,G,B."
@@ -215,8 +218,8 @@ struct FuseSetup: Equatable {
 
     mutating func add(_ photos: [URL], to id: Bracket.ID? = nil) {
         let index = brackets.firstIndex { $0.id == id } ?? 0
-        let known = Set(brackets[index].photos)
-        brackets[index].photos += photos.filter { !known.contains($0) }
+        var known = Set(brackets[index].photos)
+        brackets[index].photos += photos.filter { known.insert($0).inserted }
     }
 
     /// Results that started fuses have yet to write, in any window.
@@ -585,7 +588,11 @@ struct FuseSetup: Equatable {
         guard new[0].filter == .none else { throw Failure("The first bracket in \(url.lastPathComponent) has a filter. Put an unfiltered one first.") }
         for (i, group) in manifest.groups.enumerated() where group.ev != nil {
             // Without a name rawfuse compares with the first bracket.
-            new[i].reference = (new.first { $0.name == group.calibration_reference } ?? new[0]).id
+            let name = group.calibration_reference ?? new[0].name
+            guard let reference = new.first(where: { $0.name == name }), !reference.isFiltered else {
+                throw Failure("“\(group.name)” must compare with an unfiltered bracket. Check “\(name)” in \(url.lastPathComponent).")
+            }
+            new[i].reference = reference.id
         }
         self = fresh
         outputChosen = false
@@ -636,16 +643,29 @@ struct FuseSetup: Equatable {
     /// The report that rawfuse writes by itself.
     static func oldReport(of image: URL) -> URL { image.deletingPathExtension().appendingPathExtension("json") }
 
-    /// Files the fuse would replace.
-    var existing: [URL] {
-        guard let output else { return [] }
-        return [output, manifestURL(for: output)].filter { $0.path != file?.path && FileManager.default.fileExists(atPath: $0.path) }
+    /// The save dialog approves only the EXR. Its neighbouring project needs its own
+    /// confirmation, and replacing just that project must not enable --force for the EXR.
+    func replacements(approved: URL? = nil) -> (confirm: [URL], force: Bool) {
+        guard let output else { return ([], false) }
+        let existing = [output, manifestURL(for: output)].filter { $0.path != file?.path && FileManager.default.fileExists(atPath: $0.path) }
+        return (existing.filter { $0 != approved }, existing.contains(output))
     }
 
     /// Arguments for rawfuse. Options come first and every path is absolute, so no file
     /// name can be read as an option.
-    func arguments(output: URL, force: Bool) -> [String] {
-        (needsManifest ? ["--groups", manifestURL(for: output).path] : []) + ["-o", output.path] + (force ? ["--force"] : []) + options + plainPhotos
+    func arguments(output: URL, force: Bool, manifest: URL? = nil) -> [String] {
+        let input = needsManifest ? ["--groups", (manifest ?? manifestURL(for: output)).path] : []
+        return input + ["-o", output.path] + (force ? ["--force"] : []) + options + plainPhotos
+    }
+
+    /// A project may be edited and saved while the fuse waits for another window.
+    /// Keep the groups selected at start, with absolute paths for the temporary file.
+    func queuedArguments(output: URL, force: Bool, in scratch: URL) throws -> [String] {
+        let snapshot = scratch.appending(path: "queued.groups.json")
+        if needsManifest {
+            try JSONSerialization.data(withJSONObject: ["groups": groups(in: nil)]).write(to: snapshot, options: .atomic)
+        }
+        return arguments(output: output, force: force, manifest: snapshot)
     }
     /// The photos in the command, when it needs no project.
     private var plainPhotos: [String] { needsManifest ? [] : brackets[0].photos.map(\.path) }

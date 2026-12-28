@@ -39,9 +39,14 @@ struct PixelReading: Equatable {
     let row, col: Int
     let values: [String: Double]
 
-    var rgb: [Double] { ["R", "G", "B"].map { values[$0] ?? values.values.first ?? 0 } }
+    // A diagnostic mosaic has Y alongside variance and flags. Dictionary order is arbitrary.
+    var rgb: [Double] { ["R", "G", "B"].map { values[$0] ?? values["Y"] ?? values.values.first ?? 0 } }
+    var source: Int? {
+        guard let value = values["source"], let id = UInt16(exactly: value) else { return nil }
+        return Int(id)
+    }
     var flags: [Flag] {
-        let bits = UInt32(values["flags"] ?? 0)
+        guard let value = values["flags"], let bits = UInt32(exactly: value) else { return [] }
         return Flag.all.filter { bits & (1 << UInt32($0.id)) != 0 }
     }
     /// One standard deviation per colour, when the file was fused with --variance.
@@ -135,7 +140,7 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
         case .aces: return Self.ap0ToRec709
         case .camera:
             // Only white balanced: recognizable, not colour accurate.
-            let wb = report?.whiteBalance?.multipliers ?? [1, 1, 1]
+            guard let wb = report?.whiteBalance?.multipliers, wb.count == 3 else { return matrix_identity_float3x3 }
             return simd_float3x3(diagonal: SIMD3(Float(wb[0]), Float(wb[1]), Float(wb[2])))
         case .unknown: return matrix_identity_float3x3
         }

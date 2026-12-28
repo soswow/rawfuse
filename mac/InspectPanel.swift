@@ -104,7 +104,7 @@ private struct PixelView: View {
     }
 
     private var source: String? {
-        guard let value = pixel.values["source"].map(Int.init) else { return nil }
+        guard let value = pixel.source else { return nil }
         if value == 0 { return "None" }
         if value == 65535 { return "Several brackets" }
         guard let groups = image.report?.groups, groups.indices.contains(value - 1) else { return "Bracket \(value)" }

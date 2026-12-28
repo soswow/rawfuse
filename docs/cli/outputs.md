@@ -97,6 +97,7 @@ The command line writes `OUT.json` beside `OUT.exr` unless [`--report`](#opt-rep
 | `inputs` | for each photo: path, exposure, ISO, aperture, black and white level, noise and metadata |
 | `groups` | for each bracket: filter strength, how each exposure step was measured, glare offset, and how many pixels it supplied |
 | `white_balance`, `matrix` | what was used |
+| `reference_f_number`, `reference_f_number_known` | the reference aperture and whether it came from the photos or `--f-number`. When unknown, the calculation assumes f/1 |
 | `response` | the sensor's response, for [`--response`](#opt-response) on other brackets |
 | `chromatic_aberration` | the lens's colour fringes, for [`--ca`](#opt-ca) on other images |
 | `alignment` | how each photo moved, with `--align` |

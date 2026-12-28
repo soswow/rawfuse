@@ -66,7 +66,9 @@ final class Mask {
 
     private func rows(_ source: [UInt8], _ top: Int, _ bottom: Int) -> Rows {
         let part = source[top * width..<bottom * width].withUnsafeBytes { NSData(bytes: $0.baseAddress, length: $0.count) }
-        return Rows(top: top, bytes: (try? part.compressed(using: .lz4)) ?? part, count: part.length)
+        // restore uses the length to tell raw rows from compressed ones.
+        let compressed = try? part.compressed(using: .lz4)
+        return Rows(top: top, bytes: compressed.flatMap { $0.length < part.length ? $0 : nil } ?? part, count: part.length)
     }
 
     func begin() { before = data }

@@ -57,7 +57,7 @@ struct ColourPanel: View {
         TextField("Lux at the chart", text: $model.colour.lux, prompt: Text("optional")).help("Gives the constant for cd/m² output")
         HStack {
             Button("Measure") { model.measureColour() }.buttonStyle(.borderedProminent)
-                .disabled(model.colour.corners.count < 4 || model.colour.measuring || (model.colour.kind == .file && (model.colour.chart == nil || model.colour.light == .named && model.colour.lightName.isEmpty || model.colour.light == .file && model.colour.lightFile == nil)))
+                .disabled(model.colour.measuring || model.colour.measurementArguments == nil)
             if model.colour.measuring { ProgressView().controlSize(.small) }
         }
     }

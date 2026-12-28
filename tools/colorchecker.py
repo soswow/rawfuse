@@ -129,7 +129,13 @@ def spectra(path):
     if len(columns) < 10:
         raise SystemExit(f"{path}: needs a header with wavelengths in nm and at least one row")
     columns.sort()
-    return rows, [c[0] for c in columns], np.array([[float(r[c[1]]) for c in columns] for r in rows])
+    try:
+        values = np.array([[float(r[c[1]]) for c in columns] for r in rows])
+    except (TypeError, ValueError):
+        raise SystemExit(f"{path}: every wavelength needs a number in every row")
+    if not np.isfinite(values).all():
+        raise SystemExit(f"{path}: spectral values must be finite")
+    return rows, [c[0] for c in columns], values
 
 
 def daylight(kelvin):
@@ -192,10 +198,12 @@ def references(args, illuminant):
     rows, nm, values = spectra(args.chart)
     try:
         cells = [(int(r["chart_row"]), int(r["chart_col"])) for r in rows]
-    except (KeyError, ValueError):
+    except (KeyError, TypeError, ValueError):
         raise SystemExit(f"{args.chart}: needs integer chart_row and chart_col columns, counted from 0")
     grid = tuple(max(c[k] for c in cells) + 1 for k in (0, 1))
-    if sorted(cells) != [(r, c) for r in range(grid[0]) for c in range(grid[1])] or min(grid) < 2:
+    # Check the dimensions before building a grid from user-supplied indices.
+    if (min(grid) < 2 or grid[0] * grid[1] != len(cells) or len(set(cells)) != len(cells)
+            or any(r < 0 or c < 0 for r, c in cells)):
         raise SystemExit(f"{args.chart}: chart_row and chart_col must fill a grid once")
     order = sorted(range(len(rows)), key=lambda i: cells[i])
     if values.max() > 2:  # Percent
@@ -205,6 +213,8 @@ def references(args, illuminant):
     inside = (WAVELENGTHS >= nm[0]) & (WAVELENGTHS <= nm[-1])
     weight = (observer(args.database) * light_spectrum(light, args.light_row)[:, None])[inside]
     white = weight.sum(0)
+    if not np.isfinite(white).all() or white[1] <= 0:
+        raise SystemExit("the chart and light spectra need visible light in their common wavelength range")
     patches = np.stack([np.interp(WAVELENGTHS[inside], nm, values[i]) for i in order])
     xyz = patches @ weight / white[1]
     names = [rows[i].get("patch_name") or f"{cells[i][0]},{cells[i][1]}" for i in order]
@@ -278,12 +288,16 @@ def line(reference, measured):
 
 def evaluate(measured, reference, black_shows_glare=True):
     """Compares measured AP0 (N x 3) with reference XYZ under the ACES white."""
+    if not np.isfinite(measured).all() or not np.isfinite(reference).all():
+        raise SystemExit("non-finite chart colours; check the image and reference")
     xyz = measured @ AP0_TO_XYZ.T
     target = lab(reference, ACES_WHITE)
     # Near-neutral patches between black and paper white set the exposure and the cast.
     neutral = (np.hypot(target[:, 1], target[:, 2]) < 5) & (target[:, 0] > 30)
     if not neutral.any():
         raise SystemExit("the chart has no grey patches to set the exposure with")
+    if np.any(measured[neutral] <= 0):
+        raise SystemExit("a grey patch measures zero or negative; check --corners and masks")
     # Weighted by 1 / reference², so every grey counts by its relative error.
     gain = 1 / np.mean(xyz[neutral, 1] / reference[neutral, 1])
     if not (math.isfinite(gain) and gain > 0):
@@ -294,13 +308,14 @@ def evaluate(measured, reference, black_shows_glare=True):
     balanced = lab(measured * cast @ AP0_TO_XYZ.T, ACES_WHITE)
     # Light mirrored by the chart's surface adds the same amount to every patch, which shows most on
     # the dark ones: fit the greys, now with the black one, as gain * reference + offset.
-    greys = np.hypot(target[:, 1], target[:, 2]) < 5
+    # The relative-error fit divides by each patch's reference, including black.
+    wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
+    greys = (np.hypot(target[:, 1], target[:, 2]) < 5) & (wanted > 0).all(1)
     # Patches have some sheen, so how dark black looks depends on the angles of light and camera. A
     # spectrometer has angles of its own, and its black can differ from the photographed one by as much as
     # the glare: leave black out if another dark grey can take its place.
     if not black_shows_glare and neutral.sum() >= 3 and reference[neutral, 1].min() < 0.1:
         greys = neutral
-    wanted = reference @ np.linalg.inv(AP0_TO_XYZ).T
     glare, clean, lit = None, np.full(len(measured), np.nan), None
     if greys.sum() >= 3 and reference[greys, 1].min() < 0.1:
         fit = np.array([line(wanted[greys, k], measured[greys, k]) for k in range(3)])
@@ -540,6 +555,12 @@ def main():
     constant = None
     if args.lux is not None:
         scale, f_number = report.get("exposure_reference"), report.get("reference_f_number")
+        # Earlier reports only distinguished the f/1 fallback in their warnings.
+        known = report.get("reference_f_number_known")
+        if known is None and f_number == 1:
+            known = not any("no f-number; assuming the reference aperture" in w for w in report.get("warnings", []))
+        if known is False:
+            raise SystemExit("--lux needs a known aperture; fuse the chart again with --f-number N")
         if not (math.isfinite(args.lux) and args.lux > 0 and scale and f_number):
             raise SystemExit("--lux needs a positive value and a rawfuse report that records the f-number")
         # A perfect diffuser under E lux has a luminance of E / pi. In this image it would have the

@@ -681,7 +681,11 @@ void fuse(Options o, Warnings& warnings) {
         warnings.push_back(std::to_string(differing) + (differing == 1 ? " frame records" : " frames record") + " another camera orientation than the first; "
                            "the output is turned as the first one says");
     const bool luminance = o.normalize == "luminance" || o.luminanceConstant;
-    if (luminance && std::none_of(plain.begin(), plain.end(), [](const auto& f) { return f.metadata.aperture > 0; }))
+    // validateFrames fills missing apertures, using f/1 if the whole bracket lacks one.
+    const bool apertureKnown = std::any_of(plain.begin(), plain.end(), [](const auto& f) {
+        return std::isfinite(f.metadata.aperture) && f.metadata.aperture > 0;
+    });
+    if (luminance && !apertureKnown)
         throw std::runtime_error("luminance needs an aperture, and the first group's frames record none; pass --f-number N");
     const double referenceAperture = validateFrames(frames, warnings);
     auto byExposure = [](const auto& a, const auto& b) { return a.effective < b.effective; };
@@ -882,6 +886,7 @@ void fuse(Options o, Warnings& warnings) {
                     {"values", colour.matrix ? Json(*colour.matrix) : Json(nullptr)}}},
         {"normalize", o.normalize}, {"exposure_reference", scale},
         {"white_luminance", whiteLuminance ? Json(*whiteLuminance) : Json(nullptr)}, {"reference_f_number", referenceAperture},
+        {"reference_f_number_known", apertureKnown},
         {"exposures", o.exposures},
         {"response", {{"method", o.response}, {"fits", responseReport(preparation.exposures.responses)}}},
         {"chromatic_aberration", lateralReport(lateral, o)},

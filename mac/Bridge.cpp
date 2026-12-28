@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -37,7 +38,7 @@ std::unique_ptr<oiio::ImageInput> openInput(const std::string& path) {
     config.attribute("oiio:UnassociatedAlpha", 1);
     auto input = oiio::ImageInput::open(path, &config);
     if (!input) throw std::runtime_error("cannot open " + path + ": " + oiio::geterror());
-    if (input->spec().deep || input->spec().width < 1 || input->spec().height < 1)
+    if (input->spec().deep || input->spec().depth != 1 || input->spec().width < 1 || input->spec().height < 1)
         throw std::runtime_error(path + " is not a flat image");
     return input;
 }
@@ -64,7 +65,8 @@ RFImage* rf_image_open(const char* path, char* error, int errorSize) {
         else if (rgb)
             for (int c = 0; c < 3; ++c) read(colours[c], colours[c] + 1, oiio::TypeFloat, image->pixels.data() + c, pixel);
         else {  // One channel, such as a mosaic, is shown as grey
-            read(0, 1, oiio::TypeFloat, image->pixels.data(), pixel);
+            const int grey = std::max(0, spec.channelindex("Y"));
+            read(grey, grey + 1, oiio::TypeFloat, image->pixels.data(), pixel);
             for (size_t i = 0; i < size; ++i) image->pixels[4 * i + 1] = image->pixels[4 * i + 2] = image->pixels[4 * i];
         }
         if (const int flags = spec.channelindex("flags"); flags >= 0) {
@@ -120,8 +122,13 @@ uint8_t* rf_mask_read(const char* path, int* width, int* height, char* error, in
             throw std::runtime_error("cannot read " + std::string(path) + ": " + input->geterror());
         auto mask = std::make_unique<uint8_t[]>(size);
         for (size_t i = 0; i < size; ++i)
-            for (size_t c = 0; c < n; ++c) if (const float v = std::abs(values[i * n + c]); v != 0)
-                mask[i] = std::max(mask[i], uint8_t(std::clamp(std::lround(v * 255), 1L, 255L)));
+            for (size_t c = 0; c < n; ++c) {
+                const float v = std::abs(values[i * n + c]);
+                if (!std::isfinite(v)) throw std::runtime_error(std::string(path) + ": non-finite mask value");
+                if (v == 0) continue;
+                const auto level = std::lround(std::min(v, 1.0f) * 255);
+                mask[i] = std::max(mask[i], uint8_t(std::max(level, 1L)));
+            }
         // One value besides 0 is a plain selection.
         const auto first = std::find_if(mask.get(), mask.get() + size, [](uint8_t v) { return v != 0; });
         if (std::all_of(first, mask.get() + size, [&](uint8_t v) { return v == 0 || v == *first; }))
@@ -136,17 +143,20 @@ void rf_mask_free(uint8_t* mask) { delete[] mask; }
 
 bool rf_mask_write(const char* path, int width, int height, const uint8_t* data, char* error, int errorSize) {
     return guarded(error, errorSize, false, [&] {
-        // Written beside the target and renamed, so a failure keeps the old mask.
-        const fs::path target(path), partial = target.parent_path() / ("." + target.stem().string() + ".partial.png");
+        // A private directory beside the target keeps simultaneous saves separate.
+        const fs::path target(path);
+        auto folder = (target.parent_path() / ".rawfuse-mask-XXXXXX").string();
+        if (!mkdtemp(folder.data())) throw std::runtime_error("cannot stage mask beside " + target.string());
+        struct Cleanup {
+            fs::path directory;
+            ~Cleanup() { std::error_code ignored; fs::remove_all(directory, ignored); }
+        } cleanup{folder};
+        const auto partial = cleanup.directory / "mask.png";
         const auto output = oiio::ImageOutput::create(partial.string());
         const bool written = output && output->open(partial.string(), oiio::ImageSpec(width, height, 1, oiio::TypeUInt8)) &&
             output->write_image(oiio::TypeUInt8, data) && output->close();
-        if (!written) {
-            const auto reason = output ? output->geterror() : oiio::geterror();
-            std::error_code ignored;
-            fs::remove(partial, ignored);
-            throw std::runtime_error("cannot write " + target.string() + ": " + reason);
-        }
+        if (!written) throw std::runtime_error("cannot write " + target.string() + ": " +
+                                               (output ? output->geterror() : oiio::geterror()));
         fs::rename(partial, target);
         return true;
     });

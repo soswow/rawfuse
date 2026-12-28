@@ -57,7 +57,7 @@ class ColorCheckerTests(unittest.TestCase):
             for value, expected in zip(xyz[:2] / xyz.sum(), xy):
                 self.assertAlmostEqual(value, expected, places=3)
 
-    def chart(self, reference, grid, *args, cast=(1, 1, 1), bow=0):
+    def chart(self, reference, grid, *args, cast=(1, 1, 1), bow=0, aperture=(11, 5)):
         """Fuses a synthetic photograph of patches with the given XYZ, its middle bow pixels too low."""
         to_ap0 = np.array([reference_ap0(e, NEUTRAL) for e in np.eye(3)]).T
         raw = (0.6 * reference @ np.linalg.inv(cc.AP0_TO_XYZ).T) @ np.linalg.inv(to_ap0).T * cast
@@ -74,7 +74,7 @@ class ColorCheckerTests(unittest.TestCase):
             return int(row)
         dng(frame, (1, 1), lambda y, x, c: float(raw[min(max(straight(y, x) - MARGIN, 0) // PITCH, rows - 1) * cols +
                                                      min(max(x - MARGIN, 0) // PITCH, cols - 1)][c]),
-            neutral=tuple((round(n * 1000), 1000) for n in NEUTRAL),
+            neutral=tuple((round(n * 1000), 1000) for n in NEUTRAL), aperture=aperture,
             width=cols * PITCH + 2 * MARGIN, height=rows * PITCH + 2 * MARGIN)
         done = subprocess.run([EXE, "--threads", "2", "--matrix", "metadata", "-o", str(output), str(frame), *args],
                               capture_output=True, text=True)
@@ -111,6 +111,23 @@ class ColorCheckerTests(unittest.TestCase):
         # Turned by 180 degrees, the same corners name other patches.
         wrong = self.check(image, "--corners", *corners[2:], *corners[:2])
         self.assertGreater(wrong["summary"]["as_rendered"]["mean"], 10)
+
+    def test_lux_requires_a_known_aperture(self):
+        reference = cc.built_in("classic")
+        image, corners = self.chart(reference, (4, 6), aperture=(0, 1))
+        self.assertIsNotNone(self.check(image, "--corners", *corners)["brightness"])
+        done = tool(image, "--corners", *corners, "--lux", 1000)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--f-number", done.stderr)
+        report = image.with_suffix(".json")
+        legacy = json.loads(report.read_text())
+        self.assertFalse(legacy.pop("reference_f_number_known"))
+        report.write_text(json.dumps(legacy))
+        self.assertIn("--f-number", tool(image, "--corners", *corners, "--lux", 1000).stderr)
+        for aperture, options, expected in (((1, 1), (), 1), ((0, 1), ("--f-number", "4"), 4)):
+            image, corners = self.chart(reference, (4, 6), "--force", *options, aperture=aperture)
+            result = self.check(image, "--corners", *corners, "--lux", 1000)
+            self.assertAlmostEqual(result["luminance_constant"], 1000 / math.pi / 0.6 / expected ** 2, delta=0.2)
 
     def test_spydercheckr_and_a_mistaken_chart(self):
         image, corners = self.chart(cc.built_in("spydercheckr24"), (6, 4))
@@ -294,6 +311,22 @@ class ColorCheckerTests(unittest.TestCase):
         done = tool(image, "--corners", *corners)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("--space aces", done.stderr)
+
+    def test_zero_grey_does_not_produce_nan_results(self):
+        reference = cc.built_in("classic")
+        measured = reference @ np.linalg.inv(cc.AP0_TO_XYZ).T
+        measured[18] = 0
+        with self.assertRaisesRegex(SystemExit, "grey patch"):
+            cc.evaluate(measured, reference)
+
+    def test_invalid_spectra_are_rejected_before_calibration(self):
+        path = self.folder / "bad.csv"
+        args = type("Args", (), {"chart": str(path)})
+        for value, message in (("nan", "finite"), ("", "needs a number"), ("1", "fill a grid")):
+            path.write_text("chart_row,chart_col,400,410,420,430,440,450,460,470,480,490\n"
+                            f"99,99,1,1,1,1,1,1,1,1,1,{value}\n")
+            with self.assertRaisesRegex(SystemExit, message):
+                cc.references(args, None)
 
     def test_bad_input_is_refused(self):
         image, corners = self.chart(np.tile(cc.ACES_WHITE * 0.5, (24, 1)), (4, 6))

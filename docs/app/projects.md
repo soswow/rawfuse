@@ -28,6 +28,8 @@ A project keeps everything about one stack in `….project.json`, beside the res
 
 The app saves the project before the fuse starts and adds the result after it succeeds. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
 
+A queued fuse keeps the bracket order, file paths and settings you chose when you started it. You can save changes to the project while it waits. The fuse reads the photos and masks from disk when its turn comes, so changes to those files can affect the result.
+
 **File › Open Project…** restores the brackets, the settings and the finished image. The image counts as changed if you saved other settings since, if a photo or mask is missing, or if a mask is newer than the image. The app checks this when it opens the project. If you replace a photo with another one of the same name, fuse again yourself.
 
 ![The project's image is up to date](../img/p-uptodate.webp){.panel}

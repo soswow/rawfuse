@@ -176,7 +176,9 @@ private struct BracketBox: View {
                 Button(bracket.photos.isEmpty ? "Choose Photos…" : "Add More…") { model.choosePhotos(for: bracket.id) }
                 if !bracket.photos.isEmpty { Button("Clear") { bracket.photos = [] } }
             }
-            if !isMain {
+            if isMain && bracket.isFiltered {
+                Toggle("Dark filter (ND)", isOn: $bracket.isFiltered)
+            } else if !isMain {
                 Toggle("Dark filter (ND)", isOn: $bracket.isFiltered).help("Turn on if these photos were taken through a dark filter that the main bracket did not have. They are brightened to match.")
                 if bracket.isFiltered {
                     Toggle("Measure its strength", isOn: $bracket.measuresFilter).help("Compares these photos with another bracket. Turn off to type the strength yourself.")

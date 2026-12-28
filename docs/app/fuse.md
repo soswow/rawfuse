@@ -49,7 +49,7 @@ If there is more than one bracket, each has its own box. **The first one is the 
 : The name of the bracket in *Inspect*, in the messages and in the file names of its masks. Each bracket needs a different name.
 
 **↑**
-: Moves the bracket up. Moved to the top, it becomes the main one.
+: Moves the bracket up. Moved to the top, it becomes the main one. If that bracket has **Dark filter** turned on, put an unfiltered bracket first before saving or fusing.
 
 **Bin**
 : Removes the bracket. Its photos stay on the disk.
