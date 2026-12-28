@@ -269,11 +269,24 @@ def main(exe, folder):
         assert floor[channel][1000] == as_half(0.0005)
     assert report["merge"]["floored_fraction"] == 1
     assert floor["flags"][1000] & 64
+    # A trace includes flags from the final output even if the EXR omits them.
+    for mode in ("bilinear", "splat"):
+        args = (shadow, "--floor", "0.0005", "--explain", "10,10", "--demosaic", mode)
+        trace, (_, plain) = fuse("trace-" + mode, *args)
+        full, (_, flagged) = fuse("flagged-" + mode, *args, "--flags")
+        assert "flags" not in plain and flagged["flags"][dark_index] & 64
+        assert "FLOORED" in trace["explain"][0]["flags"]
+        assert trace["explain"] == full["explain"]
     fuse("invalid-floor", a, "--floor", "0", error="--floor requires a positive float32 value")
 
     fuse("plain", a, error="output already exists")
     fuse("duplicate", a, a, error="duplicate input frame")
     fuse("alias", a, "--force", "--report", a, error="output aliases input")
+    for option in ("--ca", "--response"):
+        report = folder / "plain.json"
+        original = report.read_bytes()
+        fuse("plain", a, option, report, "--force", error="output aliases input")
+        assert report.read_bytes() == original
     linked = folder / "hardlink.dng"
     os.link(a, linked)
     fuse("hardlinked", a, linked, error="duplicate input frame")

@@ -61,6 +61,8 @@ void validatePaths(const Options& o) {
     if (o.vignette != "none" && o.vignette != "dng") inputs.emplace_back(o.vignette);
     if (o.badPixels != "none" && o.badPixels != "dng") inputs.emplace_back(o.badPixels);
     if (o.matrix.rfind("custom:", 0) == 0) inputs.emplace_back(o.matrix.substr(7));
+    for (const auto& path : {o.response, o.lateral})
+        if (fs::path(path).extension() == ".json") inputs.emplace_back(path);
 
     for (size_t i = 0; i < outputs.size(); ++i) {
         const auto& output = outputs[i];
@@ -820,7 +822,7 @@ void fuse(Options o, Warnings& warnings) {
         t.camera = probe.camera;
         t.edge = probe.edge;
         for (size_t c = 0; c < 3; ++c) t.output[c] = output.rgb[i * 3 + c];
-        t.flags = o.flags ? output.flags[i] : t.aligned.flags | (t.edge ? edgeRatio : 0);
+        t.flags = probe.flags;
         printExplanation(std::cout, t, context);
         explained.push_back(explanationReport(t, context));
     }
@@ -900,6 +902,8 @@ void fuse(Options o, Warnings& warnings) {
         stream.close();
     }
 
+    // SIGTERM may arrive during rendering or while writing the staged files.
+    Status::checkCancelled();
     try {
         if (cfaFile) cfaFile->publish(o.force);
         reportFile.publish(o.force);

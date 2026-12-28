@@ -567,9 +567,14 @@ struct Output {
     std::vector<uint16_t> frames;
     std::vector<uint32_t> flags, sources;
     size_t flooredPixels = 0, edgePixels = 0;
-    // Camera RGB and steep-edge use of the --explain pixels, by pixel index.
-    struct Probe { RGB camera{}; bool edge = false; };
+    // Each worker writes only its own pixels' existing entries, even without --flags.
+    struct Probe { RGB camera{}; bool edge = false; uint32_t flags = 0; };
     std::map<size_t, Probe> probes;
+    Probe* probeAt(size_t i) {
+        if (probes.empty()) return nullptr;
+        auto it = probes.find(i);
+        return it == probes.end() ? nullptr : &it->second;
+    }
 };
 Output render(const std::vector<Site>&, const Layout&, const Colour&, double scale,
               const Options&, const std::vector<uint32_t>& sources);

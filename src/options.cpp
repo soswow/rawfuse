@@ -48,7 +48,7 @@ void printHelp() {
 
        rawfuse [options] --groups FILE -o OUT.exr
 
-Merge fixed-camera Bayer exposures into a linear float OpenEXR.
+Merge Bayer raw exposures into a linear OpenEXR. Use --align apply for hand-held brackets.
   --groups FILE                       JSON manifest of brackets, masks and filters
   -o, --output PATH                   Output EXR (required)
   --report PATH                       JSON report (default: OUT.json)
@@ -98,7 +98,9 @@ Merge fixed-camera Bayer exposures into a linear float OpenEXR.
   --aux                               Both --flags and --variance
   --threads N                         Worker limit (all logical cores)
   -v                                  Also list each frame as it is read
-  -q, --quiet                         Print only warnings and errors
+  -q, --quiet                         Suppress progress on stderr (keeps --explain on stdout)
+  -h, --help                          Print this list and exit (use alone)
+  --version                           Print the version and exit (use alone)
 )";
 }
 

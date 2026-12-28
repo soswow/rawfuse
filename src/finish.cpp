@@ -837,28 +837,22 @@ namespace {
 
 // Full-colour sites need no demosaic: each output channel is the colour matrix
 // applied to the pixel's own three channels.
-Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const Matrix& transform,
+void renderPlanes(Output& output, const std::vector<Site>& sites, const Layout& layout, const Matrix& transform,
                     double scale, const Options& o, const std::vector<uint32_t>& sources) {
-    Output output;
-    output.rgb.resize(layout.size() * 3);
-    for (const auto& p : o.explain) output.probes[layout.index(p.row, p.col)];
-    if (o.variance) output.variance.resize(layout.size() * 3);
-    if (o.flags) {
-        output.frames.resize(layout.size());
-        output.flags.resize(layout.size());
-        if (!sources.empty()) output.sources.resize(layout.size());
-    }
     std::atomic<size_t> floors{0};
     parallelRows(layout.height, o.threads, [&](int y) {
         size_t flooredRow = 0;
         for (int x = 0; x < layout.width; ++x) {
             const auto i = layout.index(y, x);
             const Site* pixel = &sites[i * 3];
+            auto* probe = output.probeAt(i);
             if (pixel[0].flags & uncovered) {
                 const float floor = float(o.outputFloor);
                 std::fill_n(output.rgb.data() + i * 3, 3, floor);
                 flooredRow += floor > 0;
-                if (o.flags) output.flags[i] = pixel[0].flags | (floor > 0 ? floored : 0);
+                const auto flags = pixel[0].flags | (floor > 0 ? floored : 0);
+                if (probe) probe->flags = flags;
+                if (o.flags) output.flags[i] = flags;
                 continue;
             }
             RGB camera{};
@@ -868,8 +862,6 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                 valued[c] = !(flags & uncovered) && (flags & (missing | filled)) != missing;
                 camera[c] = valued[c] ? pixel[c].signal : 0;
             }
-            if (!output.probes.empty())
-                if (const auto probe = output.probes.find(i); probe != output.probes.end()) probe->second.camera = camera;
             bool anyFloor = false;
             uint16_t frames = 0;
             uint32_t flags = 0, source = 0;
@@ -883,7 +875,7 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                     anyFloor = true;
                 }
                 output.rgb[i * 3 + c] = float(value);
-                if (!o.flags && !o.variance) continue;
+                if (!o.flags && !o.variance && !probe) continue;
                 double variance = 0;
                 for (size_t k = 0; k < 3; ++k) {
                     const double weight = transform[c][k] * scale;
@@ -901,16 +893,17 @@ Output renderPlanes(const std::vector<Site>& sites, const Layout& layout, const 
                 output.variance[i * 3 + c] = float(variance);
             }
             flooredRow += anyFloor;
+            flags |= (anyFloor ? floored : 0);
+            if (probe) *probe = {camera, false, flags};
             if (o.flags) {
                 output.frames[i] = frames;
-                output.flags[i] = flags | (anyFloor ? floored : 0);
+                output.flags[i] = flags;
                 if (!sources.empty()) output.sources[i] = source;
             }
         }
         floors.fetch_add(flooredRow, std::memory_order_relaxed);
     });
     output.flooredPixels = floors;
-    return output;
 }
 
 } // namespace
@@ -932,7 +925,10 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
         for (auto& row : transform)
             for (int c = 0; c < 3; ++c) row[c] *= colour.wb[c];
     }
-    if (sites.size() == layout.size() * 3) return renderPlanes(sites, layout, transform, scale, o, sources);
+    if (sites.size() == layout.size() * 3) {
+        renderPlanes(output, sites, layout, transform, scale, o, sources);
+        return output;
+    }
 
     const bool useMhc = o.demosaic == "mhc", useEdges = o.edges == "ratio";
     const EdgeEstimator edges{sites, layout};
@@ -941,11 +937,14 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
         size_t flooredRow = 0, edgeRow = 0;
         for (int x = 0; x < layout.width; ++x) {
             const auto i = layout.index(y, x);
+            auto* probe = output.probeAt(i);
             if (sites[i].flags & uncovered) {
                 const float floor = float(o.outputFloor);
                 std::fill_n(output.rgb.data() + i * 3, 3, floor);
                 flooredRow += floor > 0;
-                if (o.flags) output.flags[i] = sites[i].flags | (floor > 0 ? floored : 0);
+                const auto flags = sites[i].flags | (floor > 0 ? floored : 0);
+                if (probe) probe->flags = flags;
+                if (o.flags) output.flags[i] = flags;
                 continue;
             }
             std::array<Kernel, 3> kernels;
@@ -1000,9 +999,6 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 }
             }
 
-            // Each worker writes only its own pixels' existing entries.
-            if (!output.probes.empty())
-                if (const auto probe = output.probes.find(i); probe != output.probes.end()) probe->second = {camera, edge};
             bool anyFloor = false;
             uint16_t frames = 0;
             uint32_t flags = 0, source = 0;
@@ -1016,7 +1012,7 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                     anyFloor = true;
                 }
                 output.rgb[i * 3 + c] = float(value);
-                if (!o.flags && !o.variance) continue;
+                if (!o.flags && !o.variance && !probe) continue;
                 std::array<std::pair<size_t, double>, 48> combined{};
                 int count = 0;
                 for (int k = 0; k < 3; ++k) {
@@ -1056,9 +1052,11 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 output.variance[i * 3 + c] = float(variance);
             }
             flooredRow += anyFloor;
+            flags |= (anyFloor ? floored : 0) | (edge ? edgeRatio : 0);
+            if (probe) *probe = {camera, edge, flags};
             if (o.flags) {
                 output.frames[i] = frames;
-                output.flags[i] = flags | (anyFloor ? floored : 0) | (edge ? edgeRatio : 0);
+                output.flags[i] = flags;
                 if (!sources.empty()) output.sources[i] = source;
             }
         }
