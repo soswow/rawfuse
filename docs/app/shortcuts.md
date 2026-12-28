@@ -31,7 +31,7 @@
 |---|---|---|
 | Start Fuse | ⌘R | |
 | Fuse All Windows | ⌥⌘R | Fuses every stack that is new or changed since its last fuse, one after another |
-| Stop | ⌘. | Cancels the running fuse. No file is written |
+| Stop | ⌘. | Requests cancellation of the fuse. The saved project remains |
 | Add Bracket | | |
 
 ## On the image

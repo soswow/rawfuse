@@ -28,14 +28,14 @@ You need a light meter that shows [lux](https://en.wikipedia.org/wiki/Lux) and a
 The values in the picture only show where the numbers appear. The 1030 lux were not measured in that scene, and the f-number of the lens was not given, so the constant 3.737 is not valid for any camera.
 ```
 
-On the command line, the [colour chart tool](../cli/colorchecker.md) prints the constant when you add `--lux`. Pass it to `rawfuse` in the next fuse:
+For the command line, first [fuse the chart](colour-chart.md#on-the-command-line) with the correct aperture. Run the following example from the rawfuse source folder, adjusting the image path, corner positions and lux reading. Replace `1.35` in the next command with the constant the tool prints.
 
 ```bash
 python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,1701 3536,1761 3527,2230 3723,2271 --lux 1030
 ```
 
 ```bash
-rawfuse shot-*.CR3 -o lit.exr --normalize luminance --luminance-constant 1.35
+rawfuse shot-*.CR3 -o calibrated.exr --normalize luminance --luminance-constant 1.35
 ```
 
 The constant stays valid for this camera and lens at any exposure time. The aperture is part of the formula, but the real f-number differs a little from the marked one, so it is most accurate at the aperture you measured. Measure again for another lens.

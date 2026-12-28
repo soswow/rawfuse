@@ -26,13 +26,13 @@ A project keeps everything about one stack in `….project.json`, beside the res
 - the marks on the colour chart
 - the name of the finished image and the full report about it
 
-Each fuse saves it. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
+The app saves the project before the fuse starts and adds the result after it succeeds. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
 
-**File › Open Project…** restores the brackets, the settings and the finished image. The line above the **Fuse** button says whether anything has changed since that image was made:
+**File › Open Project…** restores the brackets, the settings and the finished image. When the project opens, the app checks the saved settings and the dates of the image, photos and masks. A missing input or one newer than the EXR makes the result out of date. If you change an input outside the app while the project is open, reopen the project or fuse again.
 
 ![The project's image is up to date](../img/p-uptodate.webp){.panel}
 
-The project is also a [brackets file](../cli/groups.md): `rawfuse --groups NAME.project.json` reads the brackets and masks from it. It does not read the settings, so give those as options. The app shows them under *The same on the command line*.
+The project is also a [brackets file](../cli/groups.md): `rawfuse --groups NAME.project.json -o again.exr` reads the brackets and masks from it. It does not read the settings, so give those as options. The app shows them under *The same on the command line*.
 
 Projects of earlier versions, called `….groups.json`, open too and are saved under the new name.
 

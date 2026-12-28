@@ -12,7 +12,7 @@ The fused image, made from 18 DNG files. The right-hand picture contains the sun
 
 The example has six exposures, from about 1/13,500 to 1/13 s, taken three times: with a disc on a stick in front of the sun, without it, and with a dark filter in front of the right lens.
 
-In the brackets file, `main` is the bracket without disc and filter. The `nd` bracket is compared with it (`calibration_reference`) because both see the sun:
+Save this [brackets file](../cli/groups.md) as `groups.json` beside the photos and masks. Here `main` is the bracket without disc and filter. The `nd` bracket is compared with it (`calibration_reference`) because both see the sun:
 
 ```json
 {

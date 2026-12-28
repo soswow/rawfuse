@@ -44,7 +44,7 @@ In the EXR file, the sun's brightest pixel has the value 102 when only the open 
 :::{tab-item} Command line
 :sync: cli
 
-Write a [brackets file](../cli/groups.md), here `sunset.json`, in the folder of the photos. `"ev": "auto"` tells rawfuse that the second bracket was shot through a filter, and to measure its strength:
+Write a [brackets file](../cli/groups.md), here `sunset.groups.json`, in the folder of the photos. `"ev": "auto"` tells rawfuse that the second bracket was shot through a filter, and to measure its strength:
 
 ```json
 {
@@ -65,8 +65,10 @@ Write a [brackets file](../cli/groups.md), here `sunset.json`, in the folder of 
 ```
 
 ```bash
-rawfuse --groups sunset.json -o sunset.exr --flags
+rawfuse --groups sunset.groups.json -o sunset.exr --flags
 ```
+
+Keep `sunset.groups.json` as the input. The command writes its [report](../cli/outputs.md#the-report) to `sunset.json`.
 
 If the filter does not cover the whole picture, also add a [`valid_mask`](sun-blocked.md#the-filters-area).
 :::

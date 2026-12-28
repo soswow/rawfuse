@@ -107,7 +107,7 @@ The rays around the sun are [diffraction spikes](https://en.wikipedia.org/wiki/D
 
 ## On the command line
 
-Make the masks in the app or in any image editor. A mask must have the size of the finished, upright image; white is usable and black is not. Then write `garden.json` in the folder of the photos:
+Make the masks in the app or in any image editor. A mask must have the size of the finished, upright image; white is usable and black is not. Then write `garden.groups.json` in the folder of the photos:
 
 ```json
 {
@@ -136,8 +136,10 @@ Make the masks in the app or in any image editor. A mask must have the size of t
 ```
 
 ```bash
-rawfuse --groups garden.json -o garden.exr --flags
+rawfuse --groups garden.groups.json -o garden.exr --flags
 ```
+
+Keep `garden.groups.json` as the input. The command writes its [report](../cli/outputs.md#the-report) to `garden.json`.
 
 ## Two blocked brackets
 

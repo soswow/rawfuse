@@ -4,18 +4,28 @@ The command line is well suited to repeated work. The examples are for the shell
 
 ## One folder per bracket
 
-This loop expects one folder per bracket inside `shoot`, and writes one image per folder, such as `shoot/view1.exr`:
+This loop runs in Bash on macOS or Linux. It writes one image and report per bracket folder, such as `shoot/view1.exr` and `shoot/view1.json`. Empty folders are skipped. Change `.CR3` to your camera's extension.
 
 ```bash
+bash <<'BASH'
+shopt -s nullglob
+failed=0
 for folder in shoot/*/; do
-  rawfuse -q "$folder"*.CR3 -o "${folder%/}.exr" --wb illuminant:D55 || echo "failed: $folder"
+  photos=("$folder"*.CR3)
+  (( ${#photos[@]} )) || continue
+  rawfuse -q "${photos[@]}" -o "${folder%/}.exr" --wb illuminant:D55 || {
+    echo "failed: $folder" >&2
+    failed=1
+  }
 done
+exit "$failed"
+BASH
 ```
 
 - `-q` leaves only warnings and errors.
-- If you run the loop again, `rawfuse` refuses to replace an image that already exists. It prints *output already exists*, and the loop reports the folder as failed and goes on. Folders without an image are fused. Add `--force` to redo all of them.
+- If you run the loop again, `rawfuse` refuses to replace an image that already exists. It prints *output already exists*, and the loop reports the folder as failed and goes on. A folder needs both output paths free to fuse successfully. Add `--force` to redo all of them.
 - Run one at a time. A single fuse already uses the whole processor.
-- The exit code of the program is 0 when it wrote the files and 2 when it did not. The part after `||` runs in the second case.
+- The exit code of the program is 0 when it wrote the files and 2 when it did not. If any fuse fails, the loop continues and the script exits with status 1.
 
 ## Repeat what the app did
 
@@ -29,17 +39,21 @@ rawfuse --groups 0A1A8654-8674.project.json -o again.exr --flags
 
 ## Write a brackets file
 
-This Python script writes a brackets file for a folder with 14 photos, of which the first seven were shot without the filter and the last seven through it:
+This Python script expects 14 photos in the current folder. Check that sorting by file name puts the seven unfiltered photos first and the seven filtered photos last. The script refuses to overwrite an existing brackets file.
 
 ```python
 import json
 from pathlib import Path
 
 photos = [str(p) for p in sorted(Path(".").glob("*.CR3"))]
-json.dump({"groups": [
+if len(photos) != 14:
+    raise SystemExit(f"Expected 14 photos, found {len(photos)}")
+groups = [
     {"name": "open", "frames": photos[:7]},
-    {"name": "nd", "frames": photos[7:14], "ev": "auto"},
-]}, open("brackets.json", "w"), indent=2)
+    {"name": "nd", "frames": photos[7:], "ev": "auto"},
+]
+with open("brackets.json", "x", encoding="utf-8") as file:
+    json.dump({"groups": groups}, file, indent=2)
 ```
 
 ## Make a mask
@@ -52,7 +66,7 @@ from PIL import Image
 
 height, width = 5496, 3670        # the finished image's size, upright
 row, col, radius, feather = 1470, 1690, 300, 60
-y, x = np.mgrid[:height, :width]
+y, x = np.ogrid[:height, :width]
 distance = np.hypot(y - row, x - col)
 mask = np.clip((radius - distance) / feather, 0, 1)
 Image.fromarray((mask * 255).round().astype(np.uint8)).save("nd-valid-mask.png")
@@ -60,14 +74,16 @@ Image.fromarray((mask * 255).round().astype(np.uint8)).save("nd-valid-mask.png")
 
 ## Check the results
 
-The command line writes a JSON report beside each image. This script goes through all reports in a folder and lists the measured exposure steps and the warnings. The folder must not contain other JSON files, such as projects of the app or brackets files:
+The command line writes a JSON report beside each image. This script goes through all reports in a folder and lists the measured exposure steps and the warnings. It skips projects and brackets files, which have no top-level `rawfuse_version`.
 
 ```python
 import json
 from pathlib import Path
 
 for path in sorted(Path("shoot").glob("*.json")):
-    report = json.loads(path.read_text())
+    report = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(report, dict) or "rawfuse_version" not in report:
+        continue
     steps = [s for g in report["groups"] for s in g["exposure_steps"]]
     measured = sum(s["measured_ratio"] is not None for s in steps)
     print(f"{path.stem}: {measured} of {len(steps)} steps measured, {len(report['warnings'])} warnings")

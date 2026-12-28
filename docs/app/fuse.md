@@ -67,7 +67,7 @@ The other fields appear on every bracket but the first:
 : When this is on, which is the default, rawfuse measures the strength of the filter by comparing these photos with another bracket. Turn it off to type the strength yourself.
 
 **Strength in stops**
-: Shown when it is not measured. One number for all colours, such as `9.8`, or three as `R,G,B`, because dark filters are rarely equally dark for all three.
+: For a manual strength, enter a number from 0 to 64, such as `9.8`, or three values in that range as `R,G,B`. Complete the field before saving or fusing.
 
 **Compare with**
 : The bracket without a filter that this one is compared with to measure the filter. It is shown when there is more than one to choose from. By default it is the nearest one above. If the sun is in the picture, choose a bracket in which the sun is visible too, because both then contain the same proportion of glare.
@@ -150,13 +150,13 @@ The defaults suit most brackets. Click the heading *Settings* to show or hide th
 : Records the noise [variance](https://en.wikipedia.org/wiki/Variance) of each pixel and colour. *Inspect* shows the noise, and denoising programs can use it. It can make the file several times larger and does not change the image.
 
 **Other options**
-: Any further [command-line options](../cli/options.md), written as on the command line, such as `--highlights neutral`. Give files with their full path.
+: Enter additional [processing options](../cli/options.md), such as `--highlights neutral`. Quote paths containing spaces. Relative paths start in the output folder. The app manages the input brackets, output files and replacement prompts. Use Terminal for `--groups`, `-o`, `--output`, `--report`, `--write-cfa` or `--force`.
 
 ## The same on the command line
 
 ![The command that the app runs](../img/p-command.webp){.panel}
 
-Click this heading to see the exact command for the current state of the panel. Copy it to repeat the fuse in Terminal or in a script. If there are several brackets or a mask, the command reads them from the project file with [`--groups`](#opt-groups), so save the project before you run it.
+Click this heading to see the equivalent command for the current settings. In Terminal, change the output name to avoid replacing the existing image. The CLI writes a separate JSON report. If there are several brackets or a mask, the command reads them from the project file with [`--groups`](#opt-groups), so save the project before you run it.
 
 (app-bar)=
 ## The Fuse button
@@ -165,7 +165,7 @@ The **Fuse … Photos & Save** button (⌘R) makes the image and saves it togeth
 
 ![While fusing](../img/p-fusing.webp){.panel}
 
-During the fuse, the line above the button shows the latest message. The **Stop** button (⌘.) cancels the fuse, and no file is written. A fuse uses all processor cores, so only one runs at a time. Other windows show *Waiting for another fuse to finish…* until it is their turn.
+During the fuse, the line above the button shows the latest message. The **Stop** button (⌘.) requests cancellation. The project is already saved. The program checks for cancellation between stages and once more before putting the finished files in place. After that point the fuse can still finish. A fuse uses all processor cores, so only one runs at a time. Other windows show *Waiting for another fuse to finish…* until it is their turn.
 
 ![After a fuse](../img/p-saved.webp){.panel}
 

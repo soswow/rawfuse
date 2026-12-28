@@ -22,7 +22,7 @@ Where to write the [JSON report](outputs.md#the-report). Default: beside the ima
 (opt-force)=
 ### `--force`
 
-Replace files that already exist. Without it the program stops before doing any work.
+Replace existing regular output files. Input paths remain protected, including reports read by `--response` and `--ca`. The output directory must already exist.
 
 (opt-orientation)=
 ### `--orientation auto|sensor`
@@ -54,7 +54,7 @@ Also write the merged mosaic as a second EXR file, for diagnosis. It is written 
 (opt-space)=
 ### `--space aces|camera`
 
-**`aces`** writes linear ACES AP0 (ACES2065-1). `camera` writes the camera's own linear RGB without white balance or matrix, and records both in the file's header.
+**`aces`** writes linear ACES AP0 (ACES2065-1). `camera` writes the camera's own linear RGB without white balance or matrix, and records the multipliers and, when available, the matrix in the header.
 
 (opt-wb)=
 ### `--wb METHOD`
@@ -94,7 +94,7 @@ What the value 1 stands for in the file.
 | Value | The value 1 stands for |
 |---|---|
 | **`geomean`** | a white object that just reaches the clipping level at the middle exposure of the first bracket (the [geometric mean](https://en.wikipedia.org/wiki/Geometric_mean) of its exposures) |
-| `none` | a white object that just reaches the clipping level in one second at ISO 100 and the first bracket's aperture |
+| `none` | a white object that just reaches the clipping level in one second at ISO 100 and the first known aperture of the first bracket |
 | `luminance` | a [luminance](https://en.wikipedia.org/wiki/Luminance) of 1 cd/m². Needs `--space aces` and a known aperture ([`--f-number`](#opt-f-number)) |
 
 The three differ only by a constant factor. rawtoaces multiplies its images by a headroom factor of 6 by default. To get the same scale from it as from `geomean` with a single photo, use `rawtoaces --headroom 1`.
@@ -107,7 +107,7 @@ The constant C in: luminance = C · N² · reading per second at ISO 100, where 
 (opt-f-number)=
 ### `--f-number N`
 
-The aperture of photos that do not record one, as from a manual lens. `--normalize luminance` needs it if no photo of the first bracket records an aperture. It also matters if only some of the photos record one, because exposures are corrected for the aperture.
+The aperture of photos that do not record one, as from a manual lens. `--normalize luminance` and `--luminance-constant` need it if no photo of the first bracket records an aperture. It also matters if only some of the photos record one, because exposures are corrected for the aperture.
 
 (opt-floor)=
 ### `--floor F`
@@ -124,7 +124,7 @@ Raise every value below F to F. F must be positive. This is off by default: in d
 (opt-response)=
 ### `--response auto|linear|REPORT.json`
 
-Real sensors are not perfectly linear: in bright tones, many read a few percent too high or too low. **`auto`** measures this deviation from the photos and corrects it if the measurement is reliable. `linear` corrects nothing. The path of a report or project uses the deviation measured in another bracket from the same camera at the same ISO. This helps with scenes full of moving water or leaves, in which it cannot be measured.
+Real sensors are not perfectly linear: in bright tones, many read a few percent too high or too low. **`auto`** measures this deviation from the photos and corrects it if the measurement is reliable. `linear` corrects nothing. The path of a report or project uses the deviation measured in another bracket from the same camera at the same ISO. This helps with scenes full of moving water or leaves. Supply a `.json` file with at least one applied response fit. For an ISO missing from that report, rawfuse warns and assumes a linear response.
 
 (opt-saturation)=
 ### `--saturation auto|metadata|DN`
@@ -134,7 +134,7 @@ The raw value at which the sensor clips. Some cameras clip at a lower value than
 (opt-low)=
 ### `--low F`
 
-The lowest reading that is used normally in the merge, as a share of the sensor's range from black (0) to clipping (1). Darker readings are mostly noise. Default **0.0083**, which is 0.83%.
+The lowest reading that is used normally in the merge, as a share of the sensor's range from black (0) to clipping (1). Darker readings are mostly noise. Default **0.0083**, which is 0.83%. The two cutoffs must satisfy `0 ≤ low < high ≤ 1`.
 
 (opt-high)=
 ### `--high F`
@@ -144,24 +144,24 @@ The highest reading that is used normally in the merge, as a share of the sensor
 (opt-clip-margin)=
 ### `--clip-margin F`
 
-Readings that are closer to the clipping level than this count as clipped. A share of the sensor's range; default **0.001**, which is 0.1%.
+Readings that are closer to the clipping level than this count as clipped. Use a fraction from 0 up to but excluding 1. The default is **0.001**, or 0.1%.
 
 (opt-clip-dilate)=
 ### `--clip-dilate N`
 
-How many pixels around a clipped pixel are not used either, because charge can spill over from a full pixel to its neighbours ([blooming](https://en.wikipedia.org/wiki/Charge-coupled_device#Blooming)). Default **1**.
+How many pixels around a clipped pixel are not used either, because charge can spill over from a full pixel to its neighbours ([blooming](https://en.wikipedia.org/wiki/Charge-coupled_device#Blooming)). Use an integer from 0 to 65,535. The default is **1**.
 
 (opt-noise)=
 ### `--noise auto|S,O`
 
-The noise model, which sets the weight of each photo in the merge. The variance of a reading x, as a share of the sensor's range from 0 to 1, is S · x + O. S describes the [shot noise](https://en.wikipedia.org/wiki/Shot_noise) and O the read noise. **`auto`** takes both from the DNG file, or measures them from the photos if the file has none. If you give two numbers, they are S and O, for example `--noise 9.8e-06,5.9e-09`. A single photo without a noise profile gets a generic model and a warning.
+The noise model, which sets the weight of each photo in the merge. The variance of a reading x, as a share of the sensor's range from 0 to 1, is S · x + O. S describes the [shot noise](https://en.wikipedia.org/wiki/Shot_noise) and O the read noise. **`auto`** takes both from the DNG file, or measures them from the photos if the file has none. If you give two numbers, they are S and O, for example `--noise 9.8e-06,5.9e-09`. Both coefficients must be nonnegative, with at least one positive. A single photo without a noise profile gets a generic model and a warning.
 
 ## Movement
 
 (opt-reference)=
 ### `--reference auto|N`
 
-The reference photo. Where something moved, only photos that agree with it are used, and `--align` aligns the others to it. **`auto`** takes the photo with the most usable pixels. N is the number of a photo in the first bracket, counted from 1 in the order you gave the photos.
+The reference photo. Where something moved, only photos that agree with it are used, and `--align` aligns the others to it. **`auto`** takes the photo with the most usable 2 × 2 sensor blocks. N is the number of a photo in the first bracket, counted from 1 in the order you gave the photos.
 
 (opt-align)=
 ### `--align off|report|apply`
@@ -171,12 +171,12 @@ The reference photo. Where something moved, only photos that agree with it are u
 (opt-no-deghost)=
 ### `--no-deghost`
 
-Do not look for things that moved. All photos are then merged everywhere, and moving things appear doubled.
+Disable motion rejection. Moving objects may appear doubled. Clipping, masks, faulty pixels and the clipping bounds checked by [`--consistency`](#opt-consistency) can still exclude readings.
 
 (opt-deghost-ev)=
 ### `--deghost-ev EV`
 
-How much a photo may differ from the reference photo before the difference counts as movement, in stops. Default **1**, a factor of two. The comparison uses the mean of 2 × 2 pixels. A lower value finds more movement, but in dark areas it also mistakes noise for movement.
+How much a photo may differ from the reference photo before the difference counts as movement, in stops. Default **1**, a factor of two. Use a nonnegative value. The comparison uses 2 × 2 sensor blocks and requires at least three photos in the bracket. With two photos, a moving object can appear twice without a `MOVING` flag. A lower value finds more movement, but in dark areas it also mistakes noise for movement.
 
 (opt-consistency)=
 ### `--consistency auto|on|off`
@@ -188,17 +188,17 @@ What to do where the reference photo is clipped, so that movement cannot be foun
 (opt-bad-pixels)=
 ### `--bad-pixels dng|none|FILE`
 
-**`dng`** uses the list of faulty pixels in a DNG. `none` ignores it. A text file gives your own list, with one pixel per line: `col row`, separated by a space, and optionally the time since when it is faulty, as a [Unix time](https://en.wikipedia.org/wiki/Unix_time) in seconds. Columns and rows count from 0 on the sensor, before the image is turned upright. Note that the column comes first here, unlike in `--explain`.
+**`dng`** uses the list of faulty pixels in a DNG. `none` ignores it. A text file gives your own list, with one pixel per line: `col row`, separated by a space, and optionally the time since when it is faulty, as a [Unix time](https://en.wikipedia.org/wiki/Unix_time) in seconds. Columns and rows count from 0 at the top left of the active area in sensor order, before the image is turned upright. Note that the column comes first here, unlike in `--explain`.
 
 (opt-camera-timezone)=
 ### `--camera-timezone +HH:MM`
 
-The time zone of the camera's clock, for dated entries in such a list when the files do not say.
+Give the UTC offset of the camera clock at capture, for example `+10:00` or `-05:00`. The DNG's EXIF offset takes priority. If rawfuse cannot determine the capture time in UTC, it applies every dated entry and warns.
 
 (opt-dark-model)=
 ### `--dark-model CSV`
 
-Corrects hot pixels, which have a signal even without light that grows with the exposure time ([dark current](https://en.wikipedia.org/wiki/Dark_current_(physics))). The CSV file has the columns `row,col,offset_dn,rate_dn_per_s`: the position on the sensor, a constant offset in raw units (DN) and a rate in DN per second. rawfuse scales offset and rate to fit each bracket, because the dark current depends on the temperature.
+Corrects hot pixels, which have a signal even without light that grows with the exposure time ([dark current](https://en.wikipedia.org/wiki/Dark_current_(physics))). The CSV file has the columns `row,col,offset_dn,rate_dn_per_s`: the zero-based position in the active area in sensor order, a constant offset in raw units (DN) and a rate in DN per second. rawfuse scales offset and rate to fit each bracket, because the dark current depends on the temperature.
 
 (opt-dark-model-error)=
 ### `--dark-model-error F`
@@ -215,7 +215,7 @@ Correct the [vignetting](https://en.wikipedia.org/wiki/Vignetting), the darkenin
 (opt-ca)=
 ### `--ca auto|off|REPORT.json`
 
-Corrects the lens's lateral [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration): a lens images red and blue at a slightly different size than green, which gives edges coloured fringes. **`auto`** measures this in the image and corrects it, separately for each lens of a dual-fisheye camera. `off` does not correct it. A report or project of another image from the same lens, focus and aperture supplies its measurement, for scenes with too little detail.
+Corrects the lens's lateral [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration): a lens images red and blue at a slightly different size than green, which gives edges coloured fringes. **`auto`** measures this in the image and corrects it, separately for each lens of a dual-fisheye camera. `off` does not correct it. For scenes with too little detail, supply a `.json` report or project with a fit from the same camera model and sensor dimensions. Use the same lens, focus and aperture.
 
 ```{figure} ../img/fringes.webp
 :alt: Leaves against the sky with and without correction
@@ -270,7 +270,7 @@ If a bracket has a typed `ev` and a [`drift_mask`](groups.md#drift_mask), the pr
 (opt-explain)=
 ### `--explain ROW,COL`
 
-Print how the value of one pixel was calculated, from the raw readings to the result. Rows and columns count from 0 at the top left of the finished image. Give it several times for several pixels. [Finding out why a pixel looks odd](../guides/odd-pixel.md) reads an example.
+Write the calculation to standard output and the `explain` array in the report. It includes the final flags even without `--flags`. Rows and columns count from 0 at the top left of the finished image. Give it several times for several pixels. [Finding out why a pixel looks odd](../guides/odd-pixel.md) reads an example.
 
 (opt-verbose)=
 ### `-v`
@@ -280,12 +280,12 @@ Also list each photo as it is read.
 (opt-quiet)=
 ### `-q`, `--quiet`
 
-Print only warnings and errors.
+Suppress progress on standard error, keeping warnings and errors. The output of `--explain` still goes to standard output.
 
 (opt-threads)=
 ### `--threads N`
 
-How many processor threads to use. Default: all.
+Limit the number of worker threads to an integer from 1 to 1,024. The default uses all logical cores.
 
 (opt-help)=
 ### `-h`, `--help`

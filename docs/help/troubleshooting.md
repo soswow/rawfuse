@@ -12,7 +12,7 @@
 : The line below it says what is missing, such as *“nd” has no photos* or *Two brackets have the same name*.
 
 **The image is almost black, or all white.**
-: Only the display exposure is wrong, not the file. Press the **Auto** button below the image.
+: Press **Auto** below the image to adjust the display exposure. If detail is still missing, check for clipping in the shortest photo and for gaps in the masks.
 
 **The disc that covers the sun is still in the picture, and everything else comes from the wrong bracket.**
 : The mask is inverted. *Usable area* must be orange where the bracket is *usable*, not where the disc is. Open the mask, press the **Invert** button and then **Save**, and fuse again.
@@ -50,7 +50,7 @@
 : rawtoaces multiplies its values by a headroom factor of 6 by default, so those of rawfuse are 2.6 stops lower. Only the scale differs. `rawtoaces --headroom 1` gives the same scale as rawfuse.
 
 **Edges are doubled or have coloured rims.**
-: If this affects all edges, the camera moved: set *Camera* to [*Hand-held*](../guides/hand-held.md). If it affects only things that moved, such as leaves or people, lower [`--deghost-ev`](#opt-deghost-ev), for example to 0.5. If only edges near the border of the picture have coloured rims, see [colour fringes](../guides/foliage.md#colour-fringes).
+: If this affects all edges, the camera moved: set *Camera* to [*Hand-held*](../guides/hand-held.md). With only two exposures, moving objects can appear twice. Use at least three for motion rejection. If only moving things such as leaves or people are affected, try lowering [`--deghost-ev`](#opt-deghost-ev), for example to 0.5. If only edges near the border of the picture have coloured rims, see [colour fringes](../guides/foliage.md#colour-fringes).
 
 **A smooth sky shows faint steps.**
 : Look for `exposure steps measured` in the log. For steps that were not measured, rawfuse uses the exposure times recorded by the camera, which are rounded. Next time, shoot in steps of one stop, so that two consecutive photos have more usable pixels in common.

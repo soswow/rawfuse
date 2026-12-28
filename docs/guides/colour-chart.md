@@ -53,14 +53,14 @@ Use the same three numbers for **every image in that light**, not only for the o
 
 ## On the command line
 
-Fuse the bracket of the chart. Then find the row and column of the centre of each corner patch in an image viewer that shows pixel positions. Many viewers show the column (x) first; the tool expects the row first. The tool is in the `tools` folder of the rawfuse source, so run it there or give its full path:
+Fuse the bracket of the chart. Then find the row and column of the centre of each corner patch in an image viewer that shows pixel positions. Many viewers show the column (x) first; the tool expects the row first. Run these commands from the folder with the photos. Replace `/path/to/rawfuse` with the path to the source checkout.
 
 ```bash
-rawfuse *.CR3 -o chart.exr
+rawfuse *.CR3 -o chart.exr --flags
 ```
 
 ```bash
-python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,1701 3536,1761 3527,2230 3723,2271 --overlay boxes.png
+python3 /path/to/rawfuse/tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,1701 3536,1761 3527,2230 3723,2271 --overlay boxes.png
 ```
 
 ```{figure} ../img/chart-overlay.webp

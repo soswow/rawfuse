@@ -9,11 +9,11 @@ The image is an [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.ht
 | | |
 |---|---|
 | Colours | linear ACES AP0, with matching `chromaticities`, or the camera's RGB with [`--space camera`](#opt-space) |
-| Number format | 16-bit [half floats](https://en.wikipedia.org/wiki/Half-precision_floating-point_format) if no value is above 65,504, the largest a half float can hold. Otherwise 32-bit floats, as can happen with the sun in cd/m² |
-| Values below zero | Kept. Noise around black makes some values slightly negative |
-| Orientation | Upright, so no viewer needs to turn it |
+| Number format | 16-bit [half floats](https://en.wikipedia.org/wiki/Half-precision_floating-point_format) when RGB fits in ±65,504. A larger magnitude or a positive [`--floor`](#opt-floor) below 2⁻¹⁴ selects 32-bit floats |
+| Values below zero | Kept by default. Noise around black makes some values slightly negative |
+| Orientation | Upright by default. [`--orientation sensor`](#opt-orientation) preserves sensor order |
 
-Half floats round each value by at most 0.05%, which is far below the noise. The file is about a third of the size of one with 32-bit floats.
+For normal half floats the relative rounding error is at most about 0.05%. Below 2⁻¹⁴ in magnitude the spacing is fixed at 2⁻²⁴, so very small values can round to zero. Check `pixel_type` in the report for the format actually written.
 
 (extra-channels)=
 ## Extra channels
@@ -21,7 +21,7 @@ Half floats round each value by at most 0.05%, which is far below the noise. The
 | Channel | Option | Type | Content |
 |---|---|---|---|
 | `flags` | `--flags` | 32-bit unsigned integer | a bit field. The table below lists the bits |
-| `frames` | `--flags` | half float | the number of photos merged for this pixel |
+| `frames` | `--flags` | half float | the largest frame count among the sensor readings that contributed to this pixel |
 | `source` | `--flags` | 32-bit unsigned integer | the bracket that supplied the pixel: 1 is the first bracket, 2 the second and so on. 0 means none, and 65535 means several |
 | `var.R`, `var.G`, `var.B` | `--variance` | 32-bit float | the [variance](https://en.wikipedia.org/wiki/Variance) of the noise in each value. Its square root is the standard deviation |
 
@@ -42,21 +42,30 @@ Half floats round each value by at most 0.05%, which is far below the noise. The
 | 9 | `RECONSTRUCTED` | the colour of a clipped spot was estimated |
 | 10 | `EDGE_RATIO` | on a steep edge, colour found by ratio |
 
-The flags of a pixel also include those of the neighbouring pixels from which its two missing colours were calculated. A single clipped sensor pixel therefore marks several pixels in the image.
+Flags include readings used in repair, highlight reconstruction and interpolation. A single clipped sensor site can therefore mark several output pixels. The [diagnostic mosaic](#opt-write-cfa) shows the flags before those operations.
 
 ### Reading them in Python
 
-By default, OpenImageIO converts integer channels to floats between 0 and 1, which destroys the bits. Read the `flags` channel as `uint` instead. This example uses OpenImageIO's [Python module](https://openimageio.readthedocs.io/en/latest/pythonbindings.html):
+First save `fused.exr` with `--flags` or `--aux`. OpenImageIO normally maps integer channels to floats between 0 and 1. Request `uint` for `flags` and `source` so you can test individual bits and read group IDs. This example uses OpenImageIO's [Python module](https://openimageio.readthedocs.io/en/latest/pythonbindings.html).
 
 ```python
 import OpenImageIO as oiio
 
 image = oiio.ImageInput.open("fused.exr")
-spec = image.spec()
-i = spec.channelindex("flags")
-flags = image.read_image(0, 0, i, i + 1, "uint")[..., 0]
-clipped = (flags & 1) != 0
-print(f"{clipped.mean():.4%} of the image is clipped")
+if not image:
+    raise OSError(oiio.geterror())
+try:
+    channels = image.spec().channelnames
+    if "flags" not in channels:
+        raise ValueError("Fuse again with --flags or --aux")
+    i = channels.index("flags")
+    flags = image.read_image(0, 0, i, i + 1, "uint")
+    if flags is None:
+        raise OSError(image.geterror())
+finally:
+    image.close()
+clipped = (flags[..., 0] & 1) != 0
+print(f"{clipped.mean():.4%} of pixels have the LOWER_BOUND flag")
 ```
 
 ## The header
@@ -69,18 +78,18 @@ The header of the EXR file records how the image was made. Attributes that do no
 | `rawfuse:space` | `aces-ap0` or `camera` |
 | `rawfuse:whiteBalance` | the multipliers used |
 | `rawfuse:matrix`, `rawfuse:matrixMethod`, `rawfuse:illuminant` | the matrix, where it came from and for which light |
-| `rawfuse:exposureReference` | the factor by which the light per second was multiplied. With the default brightness, this is the bracket's middle exposure in seconds at ISO 100. With `--normalize none` it is 1 |
+| `rawfuse:exposureReference` | the factor by which the light per second was multiplied. With the default brightness, this is the first bracket's geometric mean effective exposure in seconds at ISO 100. With `--normalize none` it is 1 |
 | `rawfuse:referenceFNumber` | the f-number to which the exposures refer. 1 if no photo records one |
 | `rawfuse:orientation` | how the image was turned |
-| `rawfuse:report` | the name of the report |
+| `rawfuse:report` | the report file name, without its directory. In the Mac app this names the project |
 | `whiteLuminance` | the cd/m² of the value 1, when known |
-| `capDate` | when the reference photo was taken |
+| `capDate` | when the reference photo was taken, if known |
 | `expTime`, `isoSpeed`, `aperture` | the exposure that the image corresponds to: the middle exposure time at ISO 100 and the reference aperture. Only with `--normalize geomean` |
 
 (the-report)=
 ## The report
 
-`OUT.json` records everything that was measured and decided. In a project of the Mac app the same content is under `result`. Some useful parts:
+The command line writes `OUT.json` beside `OUT.exr` unless [`--report`](#opt-report) gives another path. In the Mac app the report is under `result` in `OUT.project.json`. Before sharing either file, check for private details such as file paths, capture dates and embedded DNG XMP.
 
 | Key | Content |
 |---|---|
@@ -101,4 +110,4 @@ For example, the measured strength of a filter:
 python3 -c 'import json; print(json.load(open("sunset.json"))["groups"][1]["ev"])'
 ```
 
-The [algorithm reference](../ALGORITHM.md#outputs) describes every part in detail.
+The [algorithm reference](../ALGORITHM.md#outputs) gives more detail on the files and [limits of the noise estimates](../ALGORITHM.md#known-limits).

@@ -19,7 +19,7 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: pip install -r docs/requirements.txt
-      - name: Check that every option is documented
+      - name: Check the reference, local links and examples
         run: python docs/check.py
       - name: Build
         run: sphinx-build -W --keep-going docs build-site

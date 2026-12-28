@@ -1,8 +1,8 @@
 # rawfuse algorithm and output reference
 
-This document describes what `rawfuse` does to its inputs, what it writes, and where its limits are. The [README](../README.md) covers building and the command line.
+This document describes what `rawfuse` does to its inputs, what it writes, and where its limits are. See [Install](start/install.md) and [The command line](cli/index.md) to get started.
 
-`rawfuse` reads unprocessed Bayer mosaics and exposure metadata. It merges the frames in camera space at each sensor site, applies the sensor gains once, demosaics the float mosaic once, and optionally converts to linear ACES AP0 with rawtoaces. The same sensor site must view the same scene point in every frame. The pipeline contains no camera-model table, filename pattern or lens profile; the colour fringes of a lens are measured in the image (step 9). Geometry, flare removal and tonemapping belong to the caller.
+`rawfuse` reads unprocessed Bayer mosaics and exposure metadata. It merges the frames in camera space at each sensor site, applies the sensor gains once, demosaics the float mosaic once, and optionally converts to linear ACES AP0 with rawtoaces. By default, the same sensor site must view the same scene point in every frame. With `--align apply`, the merge samples the other frames at positions estimated from their motion. With `--demosaic splat`, it merges all three colours at each pixel directly. The pipeline contains no camera-model table, filename pattern or lens profile; the colour fringes of a lens are measured in the image (step 9). Step 7 can match smooth differences in glare between brackets. Lens distortion correction, panorama stitching and tone mapping belong to the caller.
 
 ## Inputs
 
@@ -20,7 +20,7 @@ A caller's image may be upright or in sensor order. Its `rawfuse:orientation` at
 
 `rawfuse` reads BlackLevel, WhiteLevel, CFAPattern, CFAPlaneColor, exact Exif exposure time, ISO, f-number, AsShotNeutral, NoiseProfile, ImageDescription, XMP, BaselineExposure and DNG opcodes with its own TIFF/DNG tag walker, because LibRaw does not expose all of them reliably. ImageDescription and XMP are preserved in the JSON report. Opcode headers and parameters are big-endian regardless of TIFF byte order. OpcodeList1 `FixBadPixelsList` supplies defective points and rectangles, and OpcodeList2 `GainMap` supplies phase- and region-specific gains in normalized whole-image coordinates. Other opcodes produce a warning and are not applied. `BaselineExposure` is reported, not applied.
 
-For DNG the exact `ActiveArea` (or the whole raw image when absent) defines the output grid, even when LibRaw rounds odd margins. `CFAPattern` entries are TIFF/EP colour codes (0 red, 1 green, 2 blue), not plane indices. `CFAPlaneColor` assigns those codes to planes and reorders per-plane tags. White balance, noise and matrix columns are converted between native plane order and RGB at the rawtoaces seam. For RGB plane order the pattern is cross-checked against LibRaw. LibRaw assumes green on plane 1, so it is not consulted for other plane orders.
+For DNG the exact `ActiveArea` (or the whole raw image when absent) defines the output grid, even when LibRaw rounds odd margins. `CFAPattern` entries are TIFF/EP colour codes (0 red, 1 green, 2 blue), not plane indices. `CFAPlaneColor` assigns those codes to planes and reorders per-plane tags. White balance, noise and matrix columns are converted between native plane order and RGB at the rawtoaces seam. For RGB plane order the pattern is cross-checked against LibRaw. LibRaw assumes green on plane 1. For non-RGB plane orders, rawfuse rejects `--matrix adobe`. Use `auto`, `metadata` or a custom RGB-to-AP0 matrix. `DefaultCrop` does not change the output grid.
 
 ### Dark model CSV
 
@@ -94,7 +94,7 @@ The noise model sets the merge weights, the variance output and which samples ar
 
 1. **Seed.** Triangular weights inside `[low, high]`: `w1 = max(0, min(x − low, high − x))`, and `seed = Σ w1·L_k / Σ w1`. If no frame lies inside the interval, take the longest usable frame's `L`.
 2. **Inverse-variance merge.** The expected fraction is `x̂_k = max(seed, 0)·E_k`, the weight is `w_k = E_k² / (S·x̂_k + O + extra_k)` for usable frames, and `L = Σ w_k L_k / Σ w_k` with `var(L) = 1 / Σ w_k`. The weight uses the predicted signal rather than the noisy sample, which avoids bias. A sample interpolated over several sites (a moved frame, or a colour the pixel did not measure under `--demosaic splat`) has an interpolation error `(1 − Σw²)·D`, where `D` is the scene detail measured from the least noisy such frame: the spread of its sites beyond ten times what their noise explains. Its weight is multiplied by `1 / (1 + (1 − Σw²)·D / var_m)`, with `var_m` the noise of the merge, so a frame that measured the pixel dominates where detail is far above the noise, and frames whose sites land alike keep the noise weights relative to each other. `var(L)` then propagates the weights. Without interpolated samples the merge is unchanged.
-3. **Motion rejection on 2 × 2 quads**, so all four colours of a quad come from the same frames and motion does not turn into colour fringes. The quad value `Q_k` is the mean of its four sites' `L_k`, defined where all four are usable and at least `low`. The reference is `--reference` (first group only), or the frame with the most quads defined. A quad is moving if any frame has `|ln Q_k − ln Q_ref| > ln 2 · deghost_ev`. The moving mask is dilated by one quad, and moving quads take the reference frame alone where it is usable. This needs at least three frames in the group. No registration or deghosting between independent sweeps is attempted.
+3. **Motion rejection on 2 × 2 quads**, so all four sites of a quad come from the same frames and motion does not turn into colour fringes. The quad value `Q_k` is the mean of its four sites' `L_k`, defined where all four are usable and at least `low`. The reference is `--reference` (first group only), or the frame with the most quads defined. A quad is moving if any frame has `|ln Q_k − ln Q_ref| > ln 2 · deghost_ev`. The moving mask is dilated by one quad, and moving quads take the reference frame alone where it is usable. This needs at least three frames in the group. Alignment can register different brackets against each other, but motion rejection works only within a bracket.
    **Consistency where the reference clips** (`--consistency`, `auto` by default: on with `--align apply`, off otherwise, so unaligned output is unchanged). Quad deghosting cannot look where the reference clips, and there a flickering light (a PWM-dimmed LED sampled by a short exposure at some phase of its cycle) or motion makes the remaining frames disagree; their mean then steps wherever the usable set changes, as rings around each light. A longer exposure averages more of the flicker, so at sites where the reference is not usable the frames no longer than it are consulted from the longest down. If a clipped frame's bound is more than `deghost_ev` above the next usable reading, the short frames caught other phases of the light, dim or at a flash's peak, and the site keeps the bound, flagged `LOWER_BOUND` and `INCONSISTENT`. Otherwise that longest usable reading stands in for the reference: with deghosting on, readings that depart from it by more than `deghost_ev` and 4 σ of their combined noise are dropped, flagged `MOVING`. Frames longer than the reference do not count: hand-held, they are the most blurred and their clipped areas spread along the shake. The report's `consistency` block says whether the rules applied.
 4. **Nothing usable at a site.** Use the shortest near-white fallback if one exists. Otherwise keep the shortest unsaturated reading from the clip dilation zone, flagged `ADJACENT_CLIP_FALLBACK`. For direct saturation the reading is known only to have reached the clipping threshold, so each directly saturated frame bounds the site at `L ≥ (1 − clip_margin − d) / E`, with `d` the frame's modelled dark signal there; the strongest of these bounds is kept, flagged `LOWER_BOUND`. Mark `MISSING` when the site has neither a measurement nor a bound.
 5. **Statistics** go into the report: the fractions of unsupported, shadow-only, lower-bound, missing and moving sites.
@@ -111,7 +111,7 @@ A group with `ev: "auto"`, a `calibration_mask`, a `drift_mask` or a `calibratio
 
 ### 7. Composition
 
-The manifest format is in the [README](../README.md). Validity masks apply before clipping dilation, exposure and noise measurement, dark-model fitting, motion rejection and calibration. Each group is merged in camera space over its validity mask and multiplied by its per-colour attenuation correction `2^ev`; attenuated contributions are flagged `FROM_ND`. At each site a clean sample is preferred over an adjacent-clipping fallback, which is preferred over a lower bound, and between two lower bounds the higher (more informative) bound is kept. A later group replaces an equal-quality sample only inside its `contribution_mask`; everywhere else it fills only what earlier groups measured worse, so a site stays missing only when no group is valid there. A measurement more than 10% below an earlier lower bound contradicts it and is flagged `INCONSISTENT`; a contribution mask takes the measurement anyway. For a filling group the clipped sites within the clip dilation (at least 3 × 3 sites) decide together, so that the colours of a spot come from one group: if the group confirms any of their bounds, it supplies all of them and the adjacent-clipping fallbacks between them; if it only contradicts, the bounds and the fallbacks stay. Decided site by site, a cloud that clips green alone and then moves on turns green, and the sun's surroundings, where bloom clips more than the light would, turn pink. The mosaics of groups no later calibration needs are released after each merge. Missing eligible defects may be repaired, but sites with no eligible contribution stay uncovered.
+The [brackets file reference](cli/groups.md) describes the manifest format. Validity masks apply before clipping dilation, exposure and noise measurement, dark-model fitting, motion rejection and calibration. Each group is merged in camera space over its validity mask and multiplied by its per-colour attenuation correction `2^ev`; attenuated contributions are flagged `FROM_ND`. At each site a clean sample is preferred over an adjacent-clipping fallback, which is preferred over a lower bound, and between two lower bounds the higher (more informative) bound is kept. A later group replaces an equal-quality sample only inside its `contribution_mask`; everywhere else it fills only what earlier groups measured worse, so a site stays missing only when no group is valid there. A measurement more than 10% below an earlier lower bound contradicts it and is flagged `INCONSISTENT`; a contribution mask takes the measurement anyway. For a filling group the clipped sites within the clip dilation (at least 3 × 3 sites) decide together, so that the colours of a spot come from one group: if the group confirms any of their bounds, it supplies all of them and the adjacent-clipping fallbacks between them; if it only contradicts, the bounds and the fallbacks stay. Decided site by site, a cloud that clips green alone and then moves on turns green, and the sun's surroundings, where bloom clips more than the light would, turn pink. The mosaics of groups no later calibration needs are released after each merge. Missing eligible defects may be repaired, but sites with no eligible contribution stay uncovered.
 
 **Soft edges.** A group has the weight `w` that its validity mask gives, from 0 for black to 1 for white. Each site records how far it is covered, `k`, which starts as the first group's `w`. A later group with a sample of equal quality takes the part `max(0, w − k)`, which raises `k` to the larger of the two; so two blocked brackets that end at the same edge fade like one. Inside a contribution mask it first replaces the share `r`, the smaller of `w` and the value of that mask, and `k` becomes `r + (1 − r)k` before the rest is filled. The parts are divided by their sum, so a site that nothing else covers keeps its value. Signals blend linearly after the attenuation correction and offset match, variances with the squared shares; flags are united, and the site's source is 65535. Samples of unequal quality never blend: a clipping bound has no value to average. Sites with `k < 1` stay out of the offset measurement below, since what fades out there, such as the sun's rays, is not glare.
 
@@ -229,9 +229,9 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 **Luminance.** The scene luminance behind a rate is `C · N² · L` cd/m². From ISO 12232's saturation-based speed (`S = 78 / H`) and the usual sensor exposure `H = 0.65 · Lv · t / N²`, the nominal constant is `C = 78 / (100 · 0.65) = 1.2`. Cameras rate their ISO differently and lenses lose light, so the nominal value can be half a stop or more off. `tools/colorchecker.py --lux` measures `C` for a camera and lens; pass it with `--luminance-constant`. With either option the report's `white_luminance` and the EXR's standard `whiteLuminance` give the cd/m² of a neutral 1.0 under any `--normalize`, so a `geomean` file can be converted later. An ND or manual lens that records no aperture needs `--f-number`. Vignetting without a flat field, and light loss the f-number does not describe, stay in the values.
 
 - Signed linear output is preserved. `--floor F` applies a positive minimum to every channel after the flat field, colour and normalization, and counts affected pixels.
-- R, G and B are half floats when every value is within ±65504, the largest half, and float32 otherwise: a bright light source can overflow half, mostly with `--normalize none` or `luminance`. A `--floor` below 6.1e-5, where half loses precision, also keeps float32. Half rounds by at most 1 part in 2048. The report's `pixel_type` is `half` or `float`. Variances are always float32, since most are too small for half.
+- R, G and B are half floats when every value is within ±65504, the largest half, and float32 otherwise: a bright light source can overflow half, mostly with `--normalize none` or `luminance`. A `--floor` below 6.1e-5, where half loses precision, also keeps float32. Normal half values round by at most 1 part in 2048. Subnormal values have a fixed spacing of 2⁻²⁴. The report's `pixel_type` is `half` or `float`. Variances are always float32, since most are too small for half.
 - The EXR is ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
-- Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published atomically with hard links, or by renaming on file systems without them.
+- Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published individually using hard links or renames. Publication of the set is not atomic.
 
 ## Outputs
 
@@ -260,11 +260,11 @@ A non-DNG capture date is LibRaw's local wall-clock timestamp, formatted as loca
 `--variance` adds the first, `--flags` the others and `--aux` all of them.
 
 - `var.R`, `var.G`, `var.B`: variance of the output values (float32).
-- `frames`: number of frames that contributed (half float).
+- `frames` stores the maximum frame count among contributing sites as a half float. Counts above 2,048 may round and counts above 65,504 are capped.
 - `flags` (UINT bit field): bit 0 `LOWER_BOUND`, 1 `FROM_ND`, 2 `MOVING`, 3 `FILLED`, 4 `MISSING`, 5 `INCONSISTENT`, 6 `FLOORED`, 7 `ADJACENT_CLIP_FALLBACK`, 8 `UNCOVERED`, 9 `RECONSTRUCTED`, 10 `EDGE_RATIO`. `FROM_ND` marks any attenuated group's contribution. Repair, highlight and demosaic donors are included, and for `EDGE_RATIO` pixels every site the log-space estimate read.
 - `source` (UINT): 1-based group ID in manifest order (1 for positional frames), 0 for no source, 65535 for mixed sources. RGB source IDs include repair, highlight and demosaic dependencies, including the rim behind a reconstructed highlight and the wider window of a steep-edge estimate.
 
-`--write-cfa PATH` writes a one-channel EXR of the merged mosaic after the flat field and before repair and highlight handling, always in sensor order, with `var` and `flags` channels and the CFA pattern as an attribute. Its source IDs describe selection before repair.
+`--write-cfa PATH` writes the merged mosaic after the flat field and before repair and highlight handling, always in sensor order. `Y` is the unscaled rate, `var` its variance, and `flags` and `source` describe the site before repair. The `rawfuse:cfa` attribute records the Bayer pattern. With `splat`, each site contributes just its own sensor colour.
 
 OpenImageIO normalizes integer channels to [0, 1] when asked for floats, so read `flags` and `source` in their native UINT type.
 
@@ -274,11 +274,11 @@ The report (`OUT.json` by default; the Mac app keeps it as `result` in the proje
 
 ### One pixel's path (`--explain ROW,COL`)
 
-Prints, for a zero-based pixel of the output, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the correction of colour fringes; the 3 × 3 mosaic neighbourhood the demosaic read; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. A pixel measures one colour, so the frame table describes that colour; the other two come from the neighbours, whose own tables are one `--explain` away.
+Prints, for a zero-based pixel of the output, every number between the files and the output: each frame's raw value, black and white level, exposure, rate, noise, share of the merge and state; the group merges and which group was kept; flat field; the correction of colour fringes; a 3 × 3 mosaic neighbourhood for bilinear and MHC, which may also use sites outside this window; white balance; the matrix rows written out; and the output scale. Repeat the option for more pixels. The report stores the same data in `explain`. The frame table describes the colour measured at the sensor site. With `splat` the merge supplies three colours directly and the trace omits the mosaic neighbourhood.
 
 ### Colour accuracy (`tools/colorchecker.py`)
 
-Compares a fused photograph of a 24-patch chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports three figures: as rendered, with the remaining grey cast removed, and with glare removed too. A large first and small second figure means the white balance is off, and the tool prints the `--wb custom:` that corrects it. A large second and small third means the chart mirrors a bright surface: glare adds the same light to every patch, so it is the offset of a line through the greys. A large third figure means the matrix or the light is.
+Compares a fused photograph of a built-in or custom chart with the chart's reference and prints ΔE00 per patch. It fits one exposure factor on the greys, then reports three figures: as rendered, with the remaining grey cast removed, and with glare removed too. A large first and small second figure means the white balance is off, and the tool prints the `--wb custom:` that corrects it. A large second and small third means the chart mirrors a bright surface: glare adds the same light to every patch, so it is the offset of a line through the greys. A large third figure means the matrix or the light is.
 
 - `--chart classic` uses the published D50 colours of the ColorChecker Classic. Under any other light these are only adapted, which adds an error of its own.
 - `--chart spydercheckr24` uses Datacolor's published D50 colours of the SpyderCheckr 24. When another published chart, or another order of the corners, fits much better than what was asked for, the tool says so.
@@ -299,7 +299,7 @@ Datacolor's sheet and ArgyllCMS's own measurement of this chart differ by 1.4, a
 
 ## Errors and warnings
 
-Exit code 2 with a one-line reason: frames of different size, CFA pattern or camera; a non-Bayer or linear raw; a frame without an exposure time; the same file given twice, including through a hard link; an existing output without `--force`; automatic `ev` without enough overlap; a manual `ev` with measured drift over 0.2 EV.
+Exit code 2 with a one-line reason: frames of different size, CFA pattern or camera; a non-Bayer or linear raw; a frame without an exposure time; the same file given twice, including through a hard link; an existing output without `--force`; automatic `ev` without enough overlap; a manual `ev` with measured drift over 0.2 EV unless `--allow-scene-drift` is given.
 
 Progress and outcome lines go to stderr as each stage finishes: the frames read, each bracket's exposure range and how its steps were measured, the noise model, each group's attenuation, the sites it supplies and its offset match, the merge result and the files written. `-q` keeps only warnings and errors; `-v` also lists each frame as it is read.
 
@@ -307,26 +307,27 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 
 ## Program structure
 
-`rawfuse_pipeline` is a static library with a thin command-line front end in `src/main.cpp`.
+`rawfuse_pipeline` is a static library with a thin command-line front end in [`src/main.cpp`](../src/main.cpp).
 
 | Module | Job |
 |---|---|
-| `options` | command-line parsing and validation |
-| `metadata` | TIFF/DNG tag walker and opcode parsing |
-| `raw_frame` | LibRaw reading: mosaic, geometry, levels, CFA, exposure |
-| `saturation` | where the sensor clips, when below the stated white level |
-| `dark_model` | dark-model CSV, fitting, per-site dark signal and extra variance |
-| `bracket` | measured exposure ratios and noise model |
-| `merge` | exposure merge, motion handling and the full-colour merge |
-| `align` | motion estimation between frames; `raw_frame` reads frames through it |
-| `nd` | attenuation calibration and scene drift |
-| `groups` | manifest, group masks and composition |
-| `chromatic` | colour fringes of the lens: measurement and correction |
-| `finish` | flat field, highlights, repair and demosaic, on mosaic or full-colour sites |
-| `colour` | white balance and matrix through rawtoaces |
-| `writer` | EXR and JSON output |
-| `explain` | text and JSON of `--explain` |
-| `pipeline` | orchestration |
+| [`options`](../src/options.cpp) | command-line parsing and validation |
+| [`metadata`](../src/metadata.cpp) | TIFF/DNG tag walker and opcode parsing |
+| [`raw_frame`](../src/raw_frame.cpp) | LibRaw reading: mosaic, geometry, levels, CFA, exposure |
+| [`saturation`](../src/saturation.cpp) | where the sensor clips, when below the stated white level |
+| [`dark_model`](../src/dark_model.cpp) | dark-model CSV, fitting, per-site dark signal and extra variance |
+| [`bracket`](../src/bracket.cpp) | measured exposure ratios, shutter variation and noise model |
+| [`response`](../src/response.cpp) | sensor response measurement and reuse of fitted curves |
+| [`merge`](../src/merge.cpp) | exposure merge, motion handling and the full-colour merge |
+| [`align`](../src/align.cpp) | motion estimation between frames; `raw_frame` reads frames through it |
+| [`nd`](../src/nd.cpp) | attenuation calibration and scene drift |
+| [`groups`](../src/groups.cpp) | manifest, group masks and composition |
+| [`chromatic`](../src/chromatic.cpp) | colour fringes of the lens: measurement and correction |
+| [`finish`](../src/finish.cpp) | flat field, highlights, repair and demosaic, on mosaic or full-colour sites |
+| [`colour`](../src/colour.cpp) | white balance and matrix through rawtoaces |
+| [`writer`](../src/writer.cpp) | EXR output, orientation, mask and flat-field image input |
+| [`explain`](../src/explain.cpp) | text and JSON of `--explain` |
+| [`pipeline`](../src/pipeline.cpp) | orchestration, JSON report, staging and publication of files |
 | `mac/` | the Mac app; it runs the program and is not part of the library |
 
 ## Known limits
@@ -342,6 +343,6 @@ Warnings go to stderr and the report: exposure steps that could not be measured 
 - Automatic attenuation needs enough overlap between the reference and attenuated exposures. Without it, supply a measured `ev`.
 - Without `--align apply`, motion between frames is not compensated. With it and the default demosaic, moved frames are interpolated per colour plane, which softens detail where they dominate; `--demosaic splat` avoids the second interpolation but has no steep-edge estimate. Groups whose motion cannot be measured (sparse ND frames) are read unshifted, and there is no deghosting between independent sweeps.
 - The CLI is the supported interface. `rawfuse_pipeline` is a build target, but there is no installed, versioned C++ package or stable ABI. Its low-level stages assume validated input, and `run()` sets process-wide OpenEXR/OIIO thread limits (restored on return).
-- Peak memory is dominated by decoding all frames of a group at once, roughly 50 MB per full-resolution frame.
+- All groups are decoded before merging. Memory grows with total frame count and image size. The full-colour merge stores three sites per output pixel.
 - The tests use synthetic Bayer DNGs. CI builds and tests on macOS and Linux; Windows is untested, and native raw formats such as CR3 are only checked by hand.
 - One 3 × 3 matrix cannot reproduce every colour, because camera sensitivities are not a linear combination of the eye's. Saturated colours and narrow-band lights (LEDs, lasers, sodium lamps) have the largest errors. The whole image shares one illuminant.

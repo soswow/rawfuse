@@ -2,7 +2,7 @@
 
 `tools/colorchecker.py` measures how accurate the colours of a fused image are. It reads the patches of a [colour chart](https://en.wikipedia.org/wiki/ColorChecker) in the image and compares them with the chart's reference colours. The *Colour check* panel of the app runs the same tool. It needs Python with numpy and OpenImageIO, and an image in ACES AP0, the default of rawfuse.
 
-The tool is in the `tools` folder of the rawfuse source. Run the examples there, or give its full path.
+Run this example from the root of the rawfuse checkout and adjust the path to `chart.exr`. After `cmake --install`, the script is also available under `share/rawfuse/colorchecker.py` in the installation prefix.
 
 ```bash
 python3 tools/colorchecker.py chart.exr --chart spydercheckr24 --corners 3727,1701 3536,1761 3527,2230 3723,2271 --overlay boxes.png
@@ -40,10 +40,10 @@ The centres of the four corner patches: top left, top right, bottom right and bo
 
 ### `--chart classic|spydercheckr24|CSV`
 
-**`classic`** is the ColorChecker Classic from X-Rite or Calibrite, and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both use the manufacturer's published colours for [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. The path of a CSV file uses your own measurements of a chart instead, with any number of patches in a rectangular grid.
+**`classic`** is the ColorChecker Classic from X-Rite or Calibrite (November 2014 and newer), and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both use the manufacturer's published colours for [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. The path of a CSV file uses your own measurements of a chart instead, with at least two rows and two columns. Include a neutral patch with reference L* above 30 to set the exposure.
 
 (measured-patches)=
-The CSV file has one line per patch. The columns are `patch_name`, `chart_row` and `chart_col`, both counted from 0 at the top left, and one column for each wavelength, named by its number in nm. The values are reflectances, either in percent or from 0 to 1:
+Include one row for each patch. Use integer `chart_row` and `chart_col` indices starting at 0 in the top left, with no gaps or duplicates. `patch_name` is optional. Supply at least ten wavelength columns named in nanometres, covering the visible range. Use one scale throughout the file. The tool treats values as percentages if the largest exceeds 2, otherwise as fractions. The first few columns look like this.
 
 ```text
 patch_name,chart_row,chart_col,400,410,420,…
@@ -56,7 +56,7 @@ The light on the chart. It is used only with your own measurements, to calculate
 
 ### `--light-row LIGHT_ROW`
 
-Which row of that file to use. Default **1**.
+Which measurement in the light CSV to use. The first row after the header is **1**, the default.
 
 ### `--lux LUX`
 
@@ -68,11 +68,11 @@ Write a PNG or JPEG with the measured boxes. Always look at it once.
 
 ### `--json JSON`
 
-Also write the results as JSON.
+Write the measurements, summary and suggestions to a separate file, such as `--json chart-check.json`. Choose distinct paths for this file and the overlay. Existing output files are replaced. Keep the input image, original report, project and CSV files separate.
 
 ### `--report REPORT`
 
-The report or project that belongs to the image. By default, the tool uses the report whose name is stored in the header of the image.
+The report or project that belongs to the image. The tool first looks beside the image for the file named in its header, then tries `NAME.project.json` and `NAME.json`. Give the path explicitly if the report is in another folder. Without a report you can compare colours, but the tool cannot suggest camera white balance or calculate the luminance constant.
 
 ### `--database DATABASE`
 

@@ -1,113 +1,117 @@
 # Install
 
-There is no ready-made download of rawfuse yet, so you build it from its source code. On a Mac this takes a few commands. The command-line program also builds on Linux, where it is tested automatically. The app needs a Mac.
+Build rawfuse from source on macOS or Linux. The command line runs on both. The optional Mac app also needs Xcode and a Mac with Metal.
 
-## What you need
+## 1. Install the dependencies
 
-- For the program: a C++17 compiler, CMake 3.18 or newer, pkg-config, LibRaw 0.21 or newer, OpenImageIO, OpenEXR 3, nlohmann/json, and the C++ library of [rawtoaces](https://github.com/AcademySoftwareFoundation/rawtoaces) 2.2, which itself needs Eigen and Ceres Solver.
-- For the tests: Python 3.8 or newer.
-- For the Mac app: also Xcode, Ninja and a Mac with Metal.
-- For the [colour check](../app/colour-check.md): Homebrew's Python with numpy and OpenImageIO's Python module.
+Use a C++17 compiler, CMake 3.18 or newer, Ninja, pkg-config, LibRaw 0.21 or newer, OpenImageIO, OpenEXR 3 and nlohmann/json 3.9 or newer. The next step builds rawtoaces 2.2 with Eigen and Ceres Solver. Use the same installation of OpenImageIO for both builds.
 
-## On a Mac with Homebrew
+The tests need Python 3.8 or newer. The [colour check](../cli/colorchecker.md) also needs NumPy and OpenImageIO's Python bindings.
 
-The example keeps everything inside the source folder, under `build/local`, and expects the rawtoaces source beside the rawfuse source.
+### macOS with Homebrew
 
-1. Get both sources.
-
-   ```bash
-   git clone https://github.com/soswow/rawtoaces-hdr-fuser.git
-   ```
-
-   ```bash
-   git clone https://github.com/AcademySoftwareFoundation/rawtoaces.git
-   ```
-
-2. Install the build tools and libraries with [Homebrew](https://brew.sh/). `python` is needed for the tests and, together with `numpy`, for the colour check.
-
-   ```bash
-   brew install cmake ninja pkgconf libraw openimageio openexr nlohmann-json eigen ceres-solver lensfun exiftool python numpy
-   ```
-
-3. Go into the rawfuse source folder. All further commands are run there.
-
-   ```bash
-   cd rawtoaces-hdr-fuser
-   ```
-
-   Then build rawtoaces:
-
-   ```bash
-   cmake -S ../rawtoaces -B build/rawtoaces -G Ninja -DCMAKE_BUILD_TYPE=Release \
-       -DCMAKE_INSTALL_PREFIX="$PWD/build/local" -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
-       -DEigen3_DIR="$(brew --prefix eigen)/share/eigen3/cmake" \
-       -DRTA_BUILD_PYTHON_BINDINGS=OFF -DRTA_BUILD_TESTS=OFF -DRTA_INSTALL_DATABASE=ON
-   ```
-
-   ```bash
-   cmake --build build/rawtoaces --parallel && cmake --install build/rawtoaces
-   ```
-
-   `RTA_INSTALL_DATABASE=ON` also installs the measured [spectral sensitivities](https://en.wikipedia.org/wiki/Spectral_sensitivity) of a number of cameras, which give the best colour. After the build, [copy them to where rawfuse looks for them](#camera-data).
-
-4. Build rawfuse and the app.
-
-   ```bash
-   cmake -S . -B build-mac -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAWFUSE_MAC_APP=ON \
-       -DCMAKE_PREFIX_PATH="$PWD/build/local;$(brew --prefix)"
-   ```
-
-   ```bash
-   cmake --build build-mac
-   ```
-
-5. Open the app, or run the program.
-
-   ```bash
-   open build-mac/Rawfuse.app
-   ```
-
-   ```bash
-   build-mac/rawfuse --version
-   ```
-
-6. Make the command available as plain `rawfuse`, as all examples in this documentation use it. This holds for the open Terminal window; add the line with the full path to `~/.zshrc` to keep it.
-
-   ```bash
-   export PATH="$PWD/build-mac:$PATH"
-   ```
-
-If you only want the command-line program, leave out `-DRAWFUSE_MAC_APP=ON` in step 4. To build without the tests, add `-DBUILD_TESTING=OFF`.
-
-```{note}
-The app uses the Homebrew libraries installed on the Mac that built it, so a copy does not run on another Mac. Build it there instead.
-```
-
-## On Linux
-
-Install the same libraries from your distribution. Then follow steps 1, 3 and 4 above, but leave out `-DRAWFUSE_MAC_APP=ON` and every part that contains `$(brew --prefix …)`. The project's [CI file](https://github.com/soswow/rawtoaces-hdr-fuser/blob/main/.github/workflows/ci.yml) lists the packages that work on Ubuntu, and the rawtoaces commit (`RAWTOACES_COMMIT`) that rawfuse is tested with. If the newest rawtoaces does not build, check out that commit.
-
-## Check the build
+Install Xcode for the app, or the Command Line Tools for a command-line build. Then install the dependencies with [Homebrew](https://brew.sh/).
 
 ```bash
-ctest --test-dir build-mac --output-on-failure --parallel 6
+brew install cmake ninja pkgconf libraw openimageio openexr nlohmann-json eigen ceres-solver exiftool python numpy
 ```
 
-The tests generate their own small raw files, so no photos are needed. The colour chart test is skipped when numpy or OpenImageIO's Python module is missing.
+### Ubuntu
+
+These are the packages used by the [test workflow](https://github.com/soswow/rawtoaces-hdr-fuser/blob/main/.github/workflows/ci.yml), plus Git and the compiler tools. On other distributions check the library versions above.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git build-essential cmake ninja-build pkg-config libraw-dev \
+    libopenimageio-dev openimageio-tools libopenexr-dev nlohmann-json3-dev \
+    libeigen3-dev libceres-dev libopencv-dev libimage-exiftool-perl \
+    python3 python3-numpy python3-openimageio
+```
+
+## 2. Get the sources
+
+If you already have the rawfuse source, open its folder in Terminal and skip the first two lines. If rawtoaces 2.2 is already installed, skip the last two lines as well. All further commands start in that folder.
+
+```bash
+git clone https://github.com/soswow/rawtoaces-hdr-fuser.git
+cd rawtoaces-hdr-fuser
+git clone https://github.com/AcademySoftwareFoundation/rawtoaces.git build/rawtoaces-src
+git -C build/rawtoaces-src checkout --detach c796d675a20e6329bd75b2ab68ae29a7e1c25258
+```
+
+The last line selects the rawtoaces revision used in rawfuse's automated tests. With an existing installation, go to step 4 and replace `$PWD/build/local` there with their installation prefix.
+
+## 3. Build rawtoaces
+
+The following commands install the libraries under `build/local`. On a Mac, set the Homebrew prefix first.
+
+```bash
+if [ "$(uname)" = Darwin ]; then
+    export CMAKE_PREFIX_PATH="$(brew --prefix eigen):$(brew --prefix)${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+fi
+cmake -S build/rawtoaces-src -B build/rawtoaces -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX="$PWD/build/local" -DRTA_BUILD_PYTHON_BINDINGS=OFF \
+    -DRTA_BUILD_TESTS=OFF -DRTA_ENABLE_LENSFUN=OFF -DRTA_INSTALL_DATABASE=ON
+cmake --build build/rawtoaces --parallel
+cmake --install build/rawtoaces
+```
+
+`RTA_INSTALL_DATABASE=ON` downloads measured camera sensitivities for [spectral colour](#camera-data). Set it to `OFF` to skip this download. The colour chart tool uses OpenImageIO's Python bindings and works without the rawtoaces Python bindings.
+
+## 4. Build rawfuse
+
+Choose **one** configuration. Add `-DBUILD_TESTING=OFF` if you do not want to build the tests. To select a specific Python for the tests, add `-DPython3_EXECUTABLE=/path/to/python3`.
+
+**Mac app and command line**
+
+```bash
+cmake -S . -B build-fuser -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$PWD/build/local" -DRAWFUSE_MAC_APP=ON
+```
+
+**Command line only, on either system**
+
+```bash
+cmake -S . -B build-fuser -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$PWD/build/local" -DRAWFUSE_MAC_APP=OFF
+```
+
+For either configuration, build and test in the same directory.
+
+```bash
+cmake --build build-fuser --parallel
+(cd build-fuser && ctest --output-on-failure --parallel 4)
+export PATH="$PWD/build-fuser:$PATH"
+rawfuse --version
+```
+
+The tests generate their own small raw files. The colour chart test is skipped if Python cannot import NumPy or OpenImageIO. Check the interpreter used by the app on a Mac with `"$(brew --prefix)/bin/python3" -c 'import numpy, OpenImageIO'`.
+
+The `PATH` change lasts for this terminal session. To keep it, put the export in your shell startup file with the absolute path to the build directory in place of `$PWD/build-fuser`.
 
 (camera-data)=
-## Camera data for the best colour
+## 5. Enable the camera data (optional)
 
-rawfuse chooses the colour matrix itself. If the database of rawtoaces contains the measured spectral sensitivities of your camera, rawfuse computes the colour matrix from them. Otherwise it uses the colour matrices in the raw file, or LibRaw's matrix for the camera. rawfuse looks for the database in `/opt/homebrew/share/rawtoaces/data` and `/usr/local/share/rawtoaces/data`, not in `build/local`. Copy it to one of these places, where both the program and the app find it:
-
-```bash
-cp -R build/local/share/rawtoaces "$(brew --prefix)/share/"
-```
-
-If you only use the command line, you can set an environment variable instead of copying. The app does not see it when you start it from the Finder.
+For command-line use, point rawtoaces at the database installed in step 3. Run this from the source folder before changing to your photos' folder.
 
 ```bash
 export RAWTOACES_DATA_PATH="$PWD/build/local/share/rawtoaces/data"
 ```
 
-The line that starts with `colour:` in the program's output, and *Matrix* under [Inspect](../app/inspect.md), say which matrix was used: `spectral` was computed from the database, `metadata` was taken from the raw file.
+For the **Mac app launched from Finder**, shell variables usually do not apply. rawtoaces searches `/usr/local/share/rawtoaces/data` and, on macOS, `/opt/homebrew/share/rawtoaces/data`. If you have no database there, copy the installed folder to the standard Homebrew prefix.
+
+```bash
+cp -R build/local/share/rawtoaces "$(brew --prefix)/share/"
+```
+
+With the default [matrix setting](#opt-matrix), the `colour:` line of the log and *Matrix* under [Inspect](../app/inspect.md) show the method used. `spectral` means rawtoaces used measured sensitivities for your camera. If the data is absent or the camera is unknown, rawfuse can fall back to `metadata` using colour information from the raw file or LibRaw.
+
+## 6. Make the first image
+
+On a Mac, start the app with the following command. Keep the local libraries in place. The app depends on them and the Homebrew installation on this Mac, so build it again on any other Mac.
+
+```bash
+open build-fuser/Rawfuse.app
+```
+
+For either interface, follow [Your first HDR](first-hdr.md) with a bracket of your own.

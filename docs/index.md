@@ -22,7 +22,7 @@ It comes as a command-line program, `rawfuse`, and as a Mac app, *Rawfuse*, whic
 :link: start/first-hdr
 :link-type: doc
 
-Install it, fuse your first bracket and see what is in the file.
+Build rawfuse, fuse your first bracket and see what is in the file.
 :::
 
 :::{grid-item-card} Guides
@@ -52,7 +52,7 @@ Every option, the brackets file and the files it writes.
 - **It merges before it develops.** Most HDR programs first convert each raw photo to a colour image and then merge those images. rawfuse merges the raw sensor readings pixel by pixel and converts the result to colour once, at the end.
 - **It measures exposures instead of trusting the camera's settings.** A shutter set to 1/125 s may really open for 1/131 s. rawfuse compares the photos with each other to measure the real exposure ratios, the noise and the linearity of the sensor. It also measures the [chromatic aberration](https://en.wikipedia.org/wiki/Chromatic_aberration) of the lens in the merged image.
 - **It takes several brackets of one view.** One may be shot through a dark filter to record the sun, another with the sun covered to keep its glare out. Masks say where each can be trusted.
-- **It says what it does not know.** Pixels that were clipped, affected by movement or filled in are flagged, and the value of any pixel can be traced back to the raw readings.
+- **It says what it does not know.** You can trace any pixel back to its raw readings. The app saves flags for clipping, movement and repairs by default. On the command line, add [`--flags`](#opt-flags) to save them.
 
 ```{toctree}
 :hidden:

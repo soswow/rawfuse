@@ -1,6 +1,6 @@
 # Your first HDR
 
-You need one bracket: raw photos of the same view, shot from a tripod at different exposure times. Two are the minimum; five to seven are typical. The example is a garden in seven exposures, from 1/800 to 1/13 s. [Shooting for rawfuse](../guides/shooting.md) has advice for the camera.
+[Install rawfuse](install.md), then choose raw photos of the same view, shot from a tripod at different exposure times. A single photo works for testing. Use at least two exposures to extend the range, and at least three for motion rejection. Five to seven are typical. The example is a garden in seven exposures, from 1/800 to 1/13 s. [Shooting for rawfuse](../guides/shooting.md) has advice for the camera.
 
 ::::{tab-set}
 :::{tab-item} Mac app
@@ -59,7 +59,7 @@ You need one bracket: raw photos of the same view, shot from a tripod at differe
 | File | What it is |
 |---|---|
 | `….exr` | the image: linear, ACES AP0, turned upright |
-| `….project.json` (app) | the photos, masks and settings, and the report of the fuse. Open it to go on later |
+| `….project.json` (app) | paths to photos and masks, the settings and the report. Open it to go on later |
 | `….json` (command line) | the report: the measured exposures, noise and colour matrix, the settings used and the warnings |
 
 ## Use it in another program

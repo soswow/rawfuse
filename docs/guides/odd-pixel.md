@@ -76,7 +76,7 @@ The sensor pixel measured only green here (`a G site`). Red and blue come from i
 
 | What you see | Cause | What helps |
 |---|---|---|
-| The rate of one photo differs, the others agree | Something moved | The photo should have the weight `-` and the pixel the flag `MOVING`. If not, lower [`--deghost-ev`](#opt-deghost-ev) |
+| The rate of one photo differs, the others agree | Something moved | The photo should have the weight `-` and the pixel the flag `MOVING`. Use at least three photos for motion rejection, then try lowering [`--deghost-ev`](#opt-deghost-ev) |
 | The rates rise or fall steadily from the shortest to the longest photo | The light changed only in this part of the picture during the bracket, for example under a moving cloud | Shoot the bracket faster. A change of the whole light is corrected with the exposures |
 | All photos are clipped | Nothing was short enough | [A dark filter](sun-nd.md) |
 | Two brackets differ by a constant factor | The filter's strength is wrong | Mark [the filter's area](sun-blocked.md#the-filters-area) |

@@ -24,10 +24,11 @@ rawfuse --groups brackets.json -o fused.exr
 
 - All photos must come from the same camera, with the same size and Bayer pattern.
 - `-o` is required. `FRAME...` and `--groups` cannot be used together.
+- Use a different path for each output and keep them separate from every input, including calibration reports. For example, `-o sunset.exr` writes `sunset.json`, so name the brackets file `sunset.groups.json` or choose another [`--report`](#opt-report) path.
 - Existing files are not replaced unless you give [`--force`](#opt-force).
-- If an option is given twice, the last one counts. `--explain` is the exception: it can be repeated.
+- For options that take a value, the last value wins. Each [`--explain`](#opt-explain) adds a pixel. `-q` takes precedence over `-v`.
 - Everything after `--` is taken as a file name. You need this only for file names that start with a hyphen.
-- The output files are written under temporary names and renamed at the end. If the program fails, no incomplete file remains.
+- The program writes temporary files first, then publishes the mosaic, report and image in that order. It attempts to roll back a failed publication. An interruption or drive failure can leave only part of the set.
 
 (cli-messages)=
 ## Reading the output
@@ -72,5 +73,5 @@ rawfuse: wrote sunset.exr (ACES AP0, half float) and sunset.json in 11.5 s; 1 wa
 
 | Code | Meaning |
 |---|---|
-| 0 | The files were written |
-| 2 | Nothing was written. The last line says why |
+| 0 | The files were written, or help or version information was printed |
+| 2 | The command failed. The last line on standard error says why |
