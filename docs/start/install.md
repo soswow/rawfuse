@@ -18,7 +18,7 @@ brew install cmake ninja pkgconf libraw openimageio openexr nlohmann-json eigen 
 
 ### Ubuntu
 
-These are the packages used by the [test workflow](https://github.com/soswow/rawtoaces-hdr-fuser/blob/main/.github/workflows/ci.yml), plus Git and the compiler tools. On other distributions check the library versions above.
+These are the packages used by the [test workflow](https://github.com/soswow/rawfuse/blob/main/.github/workflows/ci.yml), plus Git and the compiler tools. On other distributions check the library versions above.
 
 ```bash
 sudo apt-get update
@@ -33,8 +33,8 @@ sudo apt-get install -y git build-essential cmake ninja-build pkg-config libraw-
 If you already have the rawfuse source, open its folder in Terminal and skip the first two lines. If rawtoaces 2.2 is already installed, skip the last two lines as well. All further commands start in that folder.
 
 ```bash
-git clone https://github.com/soswow/rawtoaces-hdr-fuser.git
-cd rawtoaces-hdr-fuser
+git clone https://github.com/soswow/rawfuse.git
+cd rawfuse
 git clone https://github.com/AcademySoftwareFoundation/rawtoaces.git build/rawtoaces-src
 git -C build/rawtoaces-src checkout --detach c796d675a20e6329bd75b2ab68ae29a7e1c25258
 ```

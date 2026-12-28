@@ -4,7 +4,7 @@ rawfuse merges a bracket of Bayer RAW photos into one linear HDR [OpenEXR](https
 
 Use the command line on macOS or Linux, or the **Rawfuse** Mac app to preview exposures, paint masks and inspect individual pixels. The app runs the same command-line program.
 
-**[Read the illustrated manual](https://soswow.github.io/rawtoaces-hdr-fuser/)** · [Build and install](docs/start/install.md) · [First HDR](docs/start/first-hdr.md) · [Troubleshooting](docs/help/troubleshooting.md)
+**[Read the illustrated manual](https://soswow.github.io/rawfuse/)** · [Build and install](docs/start/install.md) · [First HDR](docs/start/first-hdr.md) · [Troubleshooting](docs/help/troubleshooting.md)
 
 ![A sunset fused from seven exposures and seven more through a dark filter](docs/img/hero.webp)
 

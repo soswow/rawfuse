@@ -18,7 +18,7 @@ html_title = f"rawfuse {release}"
 html_static_path = ["static"]
 html_css_files = ["style.css"]
 html_theme_options = {
-    "source_repository": "https://github.com/soswow/rawtoaces-hdr-fuser/",
+    "source_repository": "https://github.com/soswow/rawfuse/",
     "source_branch": "main",
     "source_directory": "docs/",
     "footer_icons": [],
@@ -28,7 +28,7 @@ copybutton_exclude = ".linenos, .gp, .go"
 
 def outside_links(app, docname, source):
     """ALGORITHM.md and ALIGNMENT.md also link to files outside docs/, which GitHub shows."""
-    source[0] = source[0].replace("](../", "](https://github.com/soswow/rawtoaces-hdr-fuser/blob/main/") if docname.isupper() else source[0]
+    source[0] = source[0].replace("](../", "](https://github.com/soswow/rawfuse/blob/main/") if docname.isupper() else source[0]
 
 
 def setup(app):
