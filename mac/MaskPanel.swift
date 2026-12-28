@@ -22,9 +22,6 @@ struct MaskPanel: View {
                     }
                     Text(role.effect).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if model.mask == nil { Text(chosen.masks[role] == nil ? "There is no such mask yet." : "The mask does not fit this image.").foregroundStyle(.secondary) }
-                    if role.canFeather && (model.mask != nil || chosen.masks[role] != nil), let index = model.fuse.brackets.firstIndex(where: { $0.id == chosen.id }) {
-                        FeatherWidth(feather: $model.fuse.brackets[index].feather)
-                    }
                     HStack { Button("New Mask") { model.newMask() }; Button("Load…") { model.loadMask() } }
                 } header: { Text("Mask") } footer: { Text("Orange is selected; where it is weaker, the bracket is mixed with the others. A mask tells the fuse where a bracket can be trusted, or which area it should replace.") }
                 if let mask = model.mask {
@@ -61,18 +58,6 @@ struct MaskPanel: View {
                 }
             }.formStyle(.grouped)
         }
-    }
-}
-
-/// How softly a bracket ends at the edge of its masks.
-struct FeatherWidth: View {
-    @Binding var feather: Double
-
-    var body: some View {
-        LabeledContent("Feather all edges") {
-            Slider(value: Binding { feather } set: { feather = $0.rounded() }, in: 0...max(300, feather))
-            Text("\(Int(feather)) px").monospacedDigit().frame(width: 58, alignment: .trailing)
-        }.help("The bracket fades in over this many pixels inside the edge of its area, instead of starting there at once. Paint the edge just clear of what is in the way: the fade never goes past it. For one soft edge, paint it with a feathered brush instead.")
     }
 }
 

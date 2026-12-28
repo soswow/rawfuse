@@ -80,8 +80,6 @@ func testCommand() throws {
     setup.brackets[1].matchGlare = false
     setup.brackets[2].reference = setup.brackets[0].id
     setup.brackets[2].masks[.drift] = URL(filePath: "/x/d.png")
-    setup.brackets[2].feather = 40
-    setup.brackets[0].feather = 7  // Has no mask to feather
     let file = folder.appending(path: "set.project.json")
     try setup.manifest!.write(to: file)
     var again = FuseSetup()
@@ -93,7 +91,6 @@ func testCommand() throws {
     check(again.white == .illuminant && again.align == .apply && !again.removeFringes, "the settings come back")
     check(String(decoding: again.manifest!, as: UTF8.self).components(separatedBy: "drift_mask").count == 2, "only the filtered bracket has a drift mask")
     equal(again.brackets.map(\.photos.count), [3, 1, 1])
-    equal(again.brackets.map(\.feather), [0, 0, 40])
     try Data(#"{"groups": [{"name": "a", "frames": ["p.dng"], "valid_mask": "m.png"}, {"name": "b", "frames": ["q.dng"], "ev": "auto"}]}"#.utf8).write(to: file)
     try again.load(file)
     equal(again.brackets.map { $0.photos[0].path }, [folder.path + "/p.dng", folder.path + "/q.dng"])
@@ -388,7 +385,6 @@ func testFuseAndExplain() async throws -> LoadedImage {
     mask.fillAll { _ in 255 }
     try mask.write(to: folder.appending(path: "valid.png"))
     setup.brackets[1].masks[.valid] = folder.appending(path: "valid.png")
-    setup.brackets[1].feather = 5
     setup.chart = .init(photos: photos.map { $0.standardizedFileURL.path }, width: 96, height: 64, kind: "classic", corners: Array(repeating: CGPoint(x: 1, y: 2), count: 4))
     let grouped = folder.appending(path: "grouped.exr")
     try await fuse(setup, grouped)

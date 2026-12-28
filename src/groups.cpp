@@ -55,53 +55,6 @@ int quality(const Site& site) {
     return 3;
 }
 
-// A group's weight at each pixel: 0 just outside the mask, rising smoothly to 1 over
-// `feather` pixels inside it. The image's border is no edge. Empty: 1 everywhere.
-std::vector<float> fade(const Mask& mask, const Layout& layout, double feather, unsigned threads) {
-    if (mask.empty() || feather <= 0) return {};
-    // Exact distances to the nearest excluded pixel, from those along the columns. They
-    // only matter up to where the weight reaches 1.
-    const double full = feather + 1;
-    const int far = int(std::ceil(full));
-    const size_t width = size_t(layout.width);
-    std::vector<int> down(layout.size());
-    for (size_t i = 0; i < down.size(); ++i)
-        down[i] = !mask[i] ? 0 : i < width ? far : std::min(far, down[i - width] + 1);
-    for (size_t i = down.size() - width; i-- > 0;) down[i] = std::min(down[i], down[i + width] + 1);
-    std::vector<float> weight(layout.size());
-    parallelRows(layout.height, threads, [&](int y) {
-        const int* column = &down[layout.index(y, 0)];
-        // The lower envelope of the parabolas (x - k)² + column[k]².
-        auto height = [&](int k) { return double(column[k]) * column[k] + double(k) * k; };
-        std::vector<int> centre(width);
-        std::vector<double> from(width);
-        size_t last = 0;
-        for (int k = 1; k < layout.width; ++k) {
-            auto meets = [&] { return (height(k) - height(centre[last])) / (2.0 * (k - centre[last])); };
-            double start = meets();
-            while (last > 0 && start <= from[last]) {
-                --last;
-                start = meets();
-            }
-            centre[++last] = k;
-            from[last] = start;
-        }
-        for (size_t x = 0, k = 0; x < width; ++x) {
-            while (k < last && from[k + 1] < double(x)) ++k;
-            const double t = std::min(1.0, std::hypot(double(x) - centre[k], column[centre[k]]) / full);
-            weight[layout.index(y, int(x))] = float(t * t * (3 - 2 * t));
-        }
-    });
-    return weight;
-}
-
-// The product of two weights, either of which may be empty for 1 everywhere.
-std::vector<float> times(std::vector<float> a, const std::vector<float>& b) {
-    if (a.empty()) return b;
-    for (size_t i = 0; i < b.size(); ++i) a[i] *= b[i];
-    return a;
-}
-
 // Offset matching works on cells of matchCell² sites, per colour.
 constexpr int matchCell = 32;
 constexpr size_t matchMinimum = 16;
@@ -324,7 +277,7 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
         for (const auto& entry : entries) {
             validateKeys(entry, {"name", "frames", "valid_mask", "contribution_mask",
                                  "calibration_mask", "drift_mask", "calibration_reference", "ev",
-                                 "match", "feather"});
+                                 "match"});
             InputGroup group;
             group.name = entry.at("name").get<std::string>();
             if (group.name.empty() || indices.count(group.name))
@@ -356,13 +309,6 @@ std::vector<InputGroup> readGroups(const fs::path& path) {
                 if (match != "offset" && match != "none")
                     throw std::runtime_error(group.name + ": match must be offset or none");
                 group.matchOffset = match == "offset";
-            }
-            if (entry.contains("feather")) {
-                group.feather = entry.at("feather").get<double>();
-                if (!(group.feather >= 0 && group.feather <= 10000))
-                    throw std::runtime_error(group.name + ": feather must be between 0 and 10000 pixels");
-                if (group.feather > 0 && group.validMask.empty() && group.contributionMask.empty())
-                    throw std::runtime_error(group.name + ": feather needs a valid_mask or a contribution_mask");
             }
             if (group.ev)
                 for (const double ev : *group.ev)
@@ -418,11 +364,11 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
     result.mosaic.sites.resize(layout.size() * channels, {0, 0, uint16_t(missing | uncovered), 0});
     Mask shadows(layout.size() * channels);
     // How much of a site the groups so far cover. Later groups blend in for the rest.
-    // Empty without feathering or grey masks, when every group covers its sites fully.
+    // Empty without grey in a mask, when every group covers its sites fully.
     std::vector<float> coverage;
     bool blends = false;
     for (size_t g = 0; g < frames.size(); ++g)
-        blends |= o.groups[g].feather > 0 || !sidecars.validStrength[g].empty() || !sidecars.contributionStrength[g].empty();
+        blends |= !sidecars.validStrength[g].empty() || !sidecars.contributionStrength[g].empty();
     if (blends)
         coverage.resize(layout.size() * channels);
     auto coveredAt = [&](size_t j) { return coverage.empty() ? 1.0f : coverage[j]; };
@@ -472,9 +418,8 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
             trace.groups.push_back(std::move(t));
         }
         auto replacesAt = [&](size_t i) { return !g || (!contributionMask.empty() && contributionMask[i]); };
-        const auto validWeight = times(fade(selection, layout, group.feather, o.threads), sidecars.validStrength[g]);
-        const auto replaceWeight = g ? times(fade(contributionMask, layout, group.feather, o.threads), sidecars.contributionStrength[g])
-                                     : std::vector<float>();
+        const auto& validWeight = sidecars.validStrength[g];
+        const auto& replaceWeight = sidecars.contributionStrength[g];
         auto weightAt = [&](size_t i) { return validWeight.empty() ? 1.0f : validWeight[i]; };
 
         // An additive offset between this group and the composite so far (the open
@@ -681,7 +626,7 @@ GroupMerge mergeGroups(const FrameGroups& frames, const Sidecars& sidecars,
                     }
                     site.flags |= inconsistent;
                 }
-                // Between measurements of equal quality a feathered edge blends: the group
+                // Between measurements of equal quality a soft edge blends: the group
                 // takes the weight it replaces with, and what the earlier ones leave uncovered.
                 double share = 1;
                 if (rank == held && rank > 1) {

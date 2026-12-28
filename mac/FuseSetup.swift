@@ -24,8 +24,6 @@ enum MaskRole: String, CaseIterable, Identifiable {
     }
     /// These describe a filter and mean nothing without one.
     var needsFilter: Bool { self == .calibration || self == .drift }
-    /// These decide where the bracket shows, so their edges can be soft.
-    var canFeather: Bool { self == .valid || self == .contribution }
 }
 
 /// What tells the photos of one bracket apart.
@@ -58,8 +56,6 @@ struct Bracket: Identifiable, Equatable {
     var reference: Bracket.ID?  // The filter is measured against this one; nil: the nearest before
     var matchGlare = true
     var masks: [MaskRole: URL] = [:]
-    var feather = 0.0  // Pixels over which the bracket fades in from the edge of its masks
-    var canFeather: Bool { masks.keys.contains(where: \.canFeather) }
 }
 
 enum Align: String, CaseIterable, Codable { case off, apply, report }
@@ -463,7 +459,6 @@ struct FuseSetup: Equatable {
             if filtered, let reference = reference(of: bracket) { group["calibration_reference"] = reference.name }
             if index > 0 && !bracket.matchGlare { group["match"] = "none" }
             for role in roles(for: bracket) { if let url = bracket.masks[role] { group[role.rawValue] = url.path } }
-            if bracket.feather > 0 && bracket.canFeather { group["feather"] = bracket.feather }
             return group
         }
     }
@@ -485,7 +480,6 @@ struct FuseSetup: Equatable {
             struct Group: Decodable {
                 let name: String, frames: [String], ev: Strength?
                 let valid_mask, contribution_mask, calibration_mask, drift_mask, calibration_reference, match: String?
-                let feather: Double?
             }
             struct Result: Decodable { let file: String, made_from: String? }
             let groups: [Group], result: Result?
@@ -508,7 +502,6 @@ struct FuseSetup: Equatable {
             case nil: break
             }
             bracket.matchGlare = group.match != "none"
-            bracket.feather = group.feather ?? 0
             let masks: [(MaskRole, String?)] = [(.valid, group.valid_mask), (.contribution, group.contribution_mask), (.calibration, group.calibration_mask), (.drift, group.drift_mask)]
             for (role, path) in masks { if let path { bracket.masks[role] = file(path) } }
             return bracket

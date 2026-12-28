@@ -849,7 +849,7 @@ void fuse(Options o, Warnings& warnings) {
         for (auto& f : byInput) inputs.push_back(std::move(f));
         groupsReport.push_back({{"name", spec.name}, {"source_id", g + 1}, {"frames", storage[g].size()},
             {"valid_mask", spec.validMask.string()}, {"contribution_mask", spec.contributionMask.string()},
-            {"feather", spec.feather}, {"ev", rgbReport(result.ev)}, {"calibration_reference", spec.calibrationReference},
+            {"ev", rgbReport(result.ev)}, {"calibration_reference", spec.calibrationReference},
             {"calibration", result.calibration ?
                 calibrationReport(*result.calibration, bool(spec.ev), spec) : Json(nullptr)},
             {"exposure_steps", stepsReport(preparation.exposures.steps[g])},

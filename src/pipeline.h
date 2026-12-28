@@ -34,7 +34,6 @@ struct InputGroup {
     std::optional<RGB> ev;
     bool autoEV = false;
     bool matchOffset = true;  // "match": "offset" (default) or "none"
-    double feather = 0;       // Pixels over which the group fades in from the edge of its masks
 };
 
 struct Options {
@@ -374,7 +373,7 @@ struct GroupTrace {
     std::vector<FrameTrace> frames;
     Site merged;
     double gain = 1, offset = 0;
-    double share = 0;  // Of the composite; between 0 and 1 where feathered groups blend
+    double share = 0;  // Of the composite; between 0 and 1 where groups blend
 };
 struct PixelTrace {
     Point at{};
@@ -486,7 +485,7 @@ struct GroupMerge {
     MergeResult mosaic;
     std::vector<uint32_t> sources;
     std::vector<GroupResult> groups;
-    size_t blendedSites = 0;  // Shared by several groups through feathering
+    size_t blendedSites = 0;  // Shared by several groups through grey masks
 };
 std::vector<InputGroup> readGroups(const fs::path&);
 GroupMerge mergeGroups(const FrameGroups&, const Sidecars&, const Options&, Warnings&,

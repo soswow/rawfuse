@@ -111,7 +111,7 @@ struct Trace: Decodable {
         let frames: [Frame]
         let merged: Site
         let used: Bool
-        let share: Double?  // Of the value here; under 1 at a feathered edge
+        let share: Double?  // Of the value here; under 1 at a soft edge
         let gain, offset: Double
     }
     let row, col: Int
