@@ -49,6 +49,10 @@ func testCommand() throws {
     check(setup.problem != nil, "a light needs a name")
     setup.whiteText = " D55 "
     setup.align = .apply
+    for option in ["-o", "—output", "--report", "--groups", "--force", "--write-cfa"] {
+        setup.other = "--threads 2 " + option + " extra"
+        check(setup.problem != nil, "Other options cannot redirect the fuse with \(option)")
+    }
     setup.other = "--noise '3e-5,2e-8' --threads 2"
     setup.removeFringes = false
     equal(setup.arguments(output: out, force: true).dropLast(3), ["-o", "/x/o.exr", "--force", "--wb", "illuminant:D55", "--ca", "off", "--align", "apply", "--flags", "--noise", "3e-5,2e-8", "--threads", "2"])
@@ -60,6 +64,13 @@ func testCommand() throws {
     equal(setup.brackets[1].filter, .measured)
     setup.brackets[1].measuresFilter = false
     check(setup.problem != nil, "a known filter needs its strength")
+    let invalidProject = folder.appending(path: "invalid.project.json")
+    for invalid in ["", "nan", "inf", "1,-1,2", "65"] {
+        setup.brackets[1].stops = invalid
+        check(setup.problem != nil, "invalid filter strength \(invalid)")
+        do { try setup.save(to: invalidProject); check(false, "saved invalid filter") } catch is Failure {}
+        check(!FileManager.default.fileExists(atPath: invalidProject.path), "no partial project")
+    }
     setup.brackets[1].stops = "9.5, 10,10.5"
     setup.brackets[1].masks[.contribution] = URL(filePath: "/x/m.png")
     equal(setup.problem, nil)
@@ -164,6 +175,8 @@ func testCommand() throws {
     equal(FuseSetup.numbers("1,2"), nil)
     equal(FuseSetup.words("—align apply --bad-pixels “my list.txt”"), ["--align", "apply", "--bad-pixels", "my list.txt"])
 
+    equal(Explanation.arguments(repeating: ["-o", "a.exr", "--", "--force", "-o", "f.dng"], row: 3, col: 4, output: out),
+          ["-o", "/x/o.exr", "--force", "-q", "--explain", "3,4", "--", "--force", "-o", "f.dng"])
     equal(Explanation.arguments(repeating: ["--aux", "--force", "-o", "a.exr", "--explain", "1,1", "f.dng"], row: 3, col: 4, output: out),
           ["-o", "/x/o.exr", "--force", "-q", "--explain", "3,4", "--aux", "f.dng"])
 }
@@ -546,7 +559,14 @@ func testProject() async throws {
     check(!opened.isResultCurrent && opened.isEdited, "another mask")
     opened.result = FusedResult(url: output, digest: opened.digest(for: output), report: opened.result?.report)
     check(!opened.isResultCurrent, "a mask painted after the fuse")
+    try FileManager.default.removeItem(at: url)
+    check(!opened.isResultCurrent, "a missing mask")
     opened.brackets[0].masks = [:]
+    opened.brackets[0].photos.append(folder.appending(path: "missing.dng"))
+    opened.result = FusedResult(url: output, digest: opened.digest(for: output), report: opened.result?.report)
+    check(!opened.isResultCurrent, "a missing photo")
+    opened.brackets[0].photos.removeLast()
+    opened.result = setup.result
     opened.white = .reference
     try opened.save(to: file)
     var again = FuseSetup()

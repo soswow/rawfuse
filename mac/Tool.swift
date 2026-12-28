@@ -81,9 +81,10 @@ struct Explanation {
     static func arguments(repeating command: [String], row: Int, col: Int, output: URL, isTurned: Bool = true) -> [String] {
         var result = ["-o", output.path, "--force", "-q", "--explain", "\(row),\(col)"] + (isTurned ? [] : ["--orientation", "sensor"])
         var skip = false
-        for word in command {
+        for (index, word) in command.enumerated() {
             if skip { skip = false; continue }
             switch word {
+            case "--": return result + command[index...]  // All remaining words are file names.
             case "-o", "--output", "--report", "--write-cfa", "--explain": skip = true
             case "--force": break
             default: result.append(word)

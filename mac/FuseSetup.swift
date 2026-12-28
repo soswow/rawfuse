@@ -184,9 +184,12 @@ struct FuseSetup: Equatable {
         if photoCount == 0 { return "Add photos first." }
         if let empty = brackets.first(where: \.photos.isEmpty) { return "“\(empty.name)” has no photos." }
         if Set(brackets.map(\.name)).count < brackets.count { return "Two brackets have the same name." }
-        if let b = brackets.dropFirst().first(where: { $0.filter == .known && Self.numbers($0.stops) == nil }) {
-            return "Give the filter strength of “\(b.name)” in stops, such as 9.8, or as R,G,B."
+        // These paths and replacement decisions belong to the app's Save and Fuse dialogs.
+        let managed = ["-o", "--output", "--report", "--groups", "--force", "--write-cfa"]
+        if let option = Self.words(other).first(where: managed.contains) {
+            return "Remove \(option) from Other options. Use Terminal to control input and output files directly."
         }
+        if let filterProblem { return filterProblem }
         if let b = brackets.dropFirst().first(where: { $0.filter != .none && reference(of: $0) == nil }) {
             return "“\(b.name)” needs an unfiltered bracket to compare with."
         }
@@ -197,6 +200,16 @@ struct FuseSetup: Equatable {
         default: break
         }
         return output == nil ? "Choose where to save the result." : nil
+    }
+
+    // A missing or invalid ev would silently lose the filter on reopening the project.
+    private var filterProblem: String? {
+        for b in brackets.dropFirst() where b.filter == .known {
+            guard let values = Self.numbers(b.stops), values.allSatisfy({ (0...64).contains($0) }) else {
+                return "Give the filter strength of “\(b.name)” in stops from 0 to 64, as one number or R,G,B."
+            }
+        }
+        return nil
     }
 
     mutating func add(_ photos: [URL], to id: Bracket.ID? = nil) {
@@ -461,6 +474,7 @@ struct FuseSetup: Equatable {
     var projectURL: URL? { file ?? output.map(manifestURL) }
 
     mutating func save(to url: URL) throws {
+        if let filterProblem { throw Failure(filterProblem) }
         guard let data = project(for: url) else { throw Failure("The project cannot be written.") }
         try data.write(to: url, options: .atomic)
         (file, canMove) = (url, true)
@@ -485,7 +499,10 @@ struct FuseSetup: Equatable {
         guard let result, [digest(for: result.url), digest()].contains(result.digest) else { return false }
         func date(_ url: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date }
         guard let made = date(result.url) else { return false }
-        return brackets.allSatisfy { bracket in roles(for: bracket).allSatisfy { bracket.masks[$0].flatMap(date).map { $0 <= made } ?? true } }
+        return brackets.allSatisfy { bracket in
+            let masks = roles(for: bracket).compactMap { bracket.masks[$0] }
+            return (bracket.photos + masks).allSatisfy { date($0).map { $0 <= made } ?? false }
+        }
     }
 
     /// A result of a project that does not name it: the image beside it, called the same.
