@@ -9,8 +9,9 @@ final class Tool: @unchecked Sendable {  // Process is safe to terminate from an
 
     /// Starts `program` and returns its exit status, not 0 when it was stopped before.
     /// `line` gets each line it prints.
-    func run(_ program: URL, _ arguments: [String], in directory: URL? = nil, line: @escaping @Sendable (String) -> Void) async throws -> Int32 {
+    func run(_ program: URL, _ arguments: [String], in directory: URL? = nil, quality: QualityOfService = .userInitiated, line: @escaping @Sendable (String) -> Void) async throws -> Int32 {
         let pipe = Pipe()
+        process.qualityOfService = quality
         process.executableURL = program
         process.arguments = arguments
         process.currentDirectoryURL = directory
@@ -54,7 +55,7 @@ final class Tool: @unchecked Sendable {  // Process is safe to terminate from an
 /// core busy and takes about 2 GB.
 @MainActor final class Turns {
     static let shared = Turns()
-    private var busy = false
+    private(set) var busy = false
     private var waiting: [(tool: Tool, start: CheckedContinuation<Bool, Never>)] = []
 
     /// Runs `work` when it is this tool's turn. Returns nil if it left the queue before.

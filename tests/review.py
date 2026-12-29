@@ -1554,6 +1554,11 @@ class ColourTests(ReviewBase):
                     close(sum(f["weight"] for f in used), 1, 1e-9)
                     close(sum(f["weight"] * f["rate"] for f in used), group["merged"]["value"], 1e-5)
                     self.assertTrue(group["used"])
+        # Not packing the file changes no pixel.
+        packed, plain = (read_exr(self.folder / f"{name}.exr") for name in ("packed", "unpacked")
+                         if self.fuse(name, *frames, "--aux", "--compression", "zip" if name == "packed" else "none"))
+        self.assertEqual([packed[0]["compression"][1], plain[0]["compression"][1]], [b"\x03", b"\x00"])
+        self.assertEqual(packed[1], plain[1])
         self.fuse("explain-outside", *frames, "--explain", f"{SIZE},0", error="outside the 128 x 128")
 
 

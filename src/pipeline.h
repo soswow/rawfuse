@@ -11,6 +11,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -49,7 +50,7 @@ struct Options {
     std::optional<Matrix> customMatrix;  // Parsed --matrix custom:FILE
     std::string vignette = "dng", highlights = "reconstruct", demosaic = "bilinear";
     std::string edges = "ratio", align = "off", consistency = "auto";
-    std::string orientation = "auto";
+    std::string orientation = "auto", compression = "zip";
     double outputFloor = 0;
     int reference = 0, clipDilate = 1;
     unsigned threads = 1;
@@ -563,11 +564,27 @@ struct Colour {
     std::vector<std::string> databases;  // Spectral database search path
 };
 Colour configureColour(const std::vector<RawFrame>&, size_t, const Options&, Warnings&);
+// Values of a whole image that are not set to 0 first: one thread would do that, and for
+// images of this size it takes longer than computing them. Whoever makes one writes every value.
+template<class T>
+struct Unset : std::allocator<T> {
+    template<class U> struct rebind { using other = Unset<U>; };
+    template<class U> void construct(U* p) noexcept { ::new (static_cast<void*>(p)) U; }
+    template<class U, class... Args> void construct(U* p, Args&&... args) { ::new (static_cast<void*>(p)) U(std::forward<Args>(args)...); }
+};
+template<class T> using Plane = std::vector<T, Unset<T>>;
+
 struct Output {
-    std::vector<float> rgb, variance;
-    std::vector<uint16_t> frames;
-    std::vector<uint32_t> flags, sources;
+    Plane<float> rgb, variance;
+    Plane<uint16_t> frames;
+    Plane<uint32_t> flags, sources;
     size_t flooredPixels = 0, edgePixels = 0;
+    // What a pixel without a value has besides its colour.
+    void leaveEmpty(size_t i, uint32_t itsFlags) {
+        if (!variance.empty()) std::fill_n(variance.data() + i * 3, 3, 0.0f);
+        if (!flags.empty()) flags[i] = itsFlags, frames[i] = 0;
+        if (!sources.empty()) sources[i] = 0;
+    }
     // Each worker writes only its own pixels' existing entries, even without --flags.
     struct Probe { RGB camera{}; bool edge = false; uint32_t flags = 0; };
     std::map<size_t, Probe> probes;
@@ -594,7 +611,7 @@ void writeCfa(const fs::path&, const Layout&, const std::vector<Site>&, const Op
 void printHelp();
 Options parseOptions(int, char**);
 void run(const Options&);
-extern std::atomic<bool> cancelled;  // Makes run() throw at its next step
+extern std::atomic<bool> cancelled;  // Makes run() throw at its next step or rows
 
 double number(const std::string&);
 std::vector<double> numberList(const std::string&, size_t expected);
@@ -603,9 +620,10 @@ double median(std::vector<double>&);  // Requires a nonempty input
 // moment, which stays accurate for integer-quantized data where the MAD does not.
 double robustVariance(std::vector<double>);  // Requires a nonempty input
 
+// `step` rows at a time go to a worker: 1 for few and long ones.
 template<class Function>
-void parallelRows(int rows, unsigned threads, Function function) {
-    const unsigned workers = std::min(threads, unsigned((rows + 7) / 8));
+void parallelRows(int rows, unsigned threads, Function function, int step = 8) {
+    const unsigned workers = std::min(threads, unsigned((rows + step - 1) / step));
     if (workers < 2) {
         for (int row = 0; row < rows; ++row) function(row);
         return;
@@ -615,8 +633,9 @@ void parallelRows(int rows, unsigned threads, Function function) {
     std::exception_ptr failure;
     auto work = [&] {
         try {
-            for (int start = next.fetch_add(8); start < rows; start = next.fetch_add(8)) {
-                for (int row = start; row < std::min(start + 8, rows); ++row) function(row);
+            for (int start = next.fetch_add(step); start < rows; start = next.fetch_add(step)) {
+                if (cancelled) throw std::runtime_error("cancelled");
+                for (int row = start; row < std::min(start + step, rows); ++row) function(row);
             }
         } catch (...) {
             std::lock_guard<std::mutex> lock(errorMutex);

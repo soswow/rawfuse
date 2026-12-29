@@ -15,7 +15,7 @@ struct ViewState: Equatable {
 
 /// Draws a float image with Metal. Values stay linear floats up to the last step, so
 /// exposure and colour conversion are exact at any zoom.
-final class Renderer {
+final class Renderer: @unchecked Sendable {  // Off the main thread, only prepare() is used
     static let format = MTLPixelFormat.rgba16Float
 
     let device: MTLDevice
@@ -26,6 +26,12 @@ final class Renderer {
     private let noFlags, noMask: MTLTexture
     private var picture, flags, mask: MTLTexture?
     private var toScreen = matrix_identity_float3x3
+
+    /// An image in graphics memory, ready to be shown.
+    struct Prepared: @unchecked Sendable {  // Nothing writes to its textures any more
+        fileprivate let picture: MTLTexture, flags: MTLTexture?
+        fileprivate let toScreen: simd_float3x3
+    }
 
     // Same layout as in the shader.
     private struct Uniforms {
@@ -73,9 +79,15 @@ final class Renderer {
         return texture
     }
 
-    func setImage(_ image: LoadedImage?) throws {
-        (picture, flags, mask) = (nil, nil, nil)
-        guard let image else { return }
+    func setImage(_ image: LoadedImage?) throws { show(try image.map(prepare)) }
+
+    func show(_ image: Prepared?) {
+        (picture, flags, mask) = (image?.picture, image?.flags, nil)
+        toScreen = image?.toScreen ?? matrix_identity_float3x3
+    }
+
+    /// Copies an image to graphics memory. Works on any thread, as it changes nothing here.
+    func prepare(_ image: LoadedImage) throws -> Prepared {
         let whole = MTLRegionMake2D(0, 0, image.width, image.height)
         let picture = try texture(.rgba32Float, image.width, image.height, mipmapped: true)
         picture.replace(region: whole, mipmapLevel: 0, withBytes: image.pixels, bytesPerRow: 16 * image.width)
@@ -101,8 +113,7 @@ final class Renderer {
         commands.commit()
         commands.waitUntilCompleted()
         if let error = commands.error { throw error }
-        toScreen = image.toScreen
-        (self.picture, self.flags) = (picture, flags)
+        return Prepared(picture: picture, flags: flags, toScreen: image.toScreen)
     }
 
     func setMask(_ source: Mask?) throws {

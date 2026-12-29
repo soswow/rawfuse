@@ -4,7 +4,7 @@ rawfuse writes an image and a report. This page describes both.
 
 ## The image
 
-The image is an [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.html) file with the channels `R`, `G` and `B`, compressed with ZIP (lossless). It has the full size of the sensor's active area, which can be slightly larger than the camera's JPEG files.
+The image is an [OpenEXR](https://openexr.com/en/latest/TechnicalIntroduction.html) file with the channels `R`, `G` and `B`, compressed with ZIP (lossless) unless you choose [`--compression none`](options.md#opt-compression). It has the full size of the sensor's active area, which can be slightly larger than the camera's JPEG files.
 
 | | |
 |---|---|

@@ -852,7 +852,7 @@ void renderPlanes(Output& output, const std::vector<Site>& sites, const Layout& 
                 flooredRow += floor > 0;
                 const auto flags = pixel[0].flags | (floor > 0 ? floored : 0);
                 if (probe) probe->flags = flags;
-                if (o.flags) output.flags[i] = flags;
+                output.leaveEmpty(i, flags);
                 continue;
             }
             RGB camera{};
@@ -933,6 +933,94 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
     const bool useMhc = o.demosaic == "mhc", useEdges = o.edges == "ratio";
     const EdgeEstimator edges{sites, layout};
     std::atomic<size_t> floors{0}, edgePixels{0};
+
+    // Writes a pixel and returns whether the floor raised it.
+    auto store = [&](size_t i, const RGB& camera, const RGB& variance, uint16_t frames, uint32_t flags, uint32_t source, bool edge) {
+        bool anyFloor = false;
+        for (size_t c = 0; c < 3; ++c) {
+            double value = 0;
+            for (size_t k = 0; k < 3; ++k) value += transform[c][k] * camera[k];
+            value *= scale;
+            if (!std::isfinite(float(value))) throw std::runtime_error("output radiance overflows float32");
+            if (o.outputFloor > 0 && value < o.outputFloor) {
+                value = o.outputFloor;
+                anyFloor = true;
+            }
+            output.rgb[i * 3 + c] = float(value);
+            if (!o.variance) continue;
+            if (!std::isfinite(float(variance[c]))) throw std::runtime_error("output variance overflows float32");
+            output.variance[i * 3 + c] = float(variance[c]);
+        }
+        flags |= (anyFloor ? floored : 0) | (edge ? edgeRatio : 0);
+        if (auto* probe = output.probeAt(i)) *probe = {camera, edge, flags};
+        if (o.flags) {
+            output.frames[i] = frames;
+            output.flags[i] = flags;
+            if (!sources.empty()) output.sources[i] = source;
+        }
+        return anyFloor;
+    };
+
+    // Nearly every pixel lies inside the image, on sites that all have a measured value and
+    // beside no steep edge. Its bilinear kernels are then the same at every second row and
+    // column. The arithmetic below is that of the general case, in the same order, so both
+    // give the same bits.
+    struct Near {
+        int size = 0;
+        float weight = 0;                    // The same for each of its sites
+        std::array<std::ptrdiff_t, 4> at{};  // From the pixel
+        RGB gain{};                          // Of a site's signal in each output colour
+    };
+    std::array<std::array<Near, 3>, 4> nears;
+    bool simple = !useMhc && layout.height > 4 && layout.width > 4;
+    for (int phase = 0; simple && phase < 4; ++phase)
+        for (int k = 0; k < 3; ++k) {
+            const int row = 2 + phase / 2, col = 2 + phase % 2;
+            const auto kernel = bilinear(layout, row, col, k);
+            auto& entry = nears[size_t(phase)][size_t(k)];
+            entry.size = kernel.size;
+            entry.weight = kernel.taps[0].weight;
+            for (int j = 0; j < kernel.size; ++j)
+                entry.at[size_t(j)] = std::ptrdiff_t(kernel.taps[size_t(j)].index) - std::ptrdiff_t(layout.index(row, col));
+            for (size_t c = 0; c < 3; ++c) {
+                entry.gain[c] = transform[c][size_t(k)] * entry.weight * scale;
+                simple &= entry.gain[c] != 0;  // The general case leaves out sites without a share
+            }
+        }
+    // Returns nothing when the pixel needs the general case, else whether the floor raised it.
+    auto renderSimply = [&](size_t i, const std::array<Near, 3>& kernels) -> std::optional<bool> {
+        RGB camera{}, variance{};
+        uint16_t frames = 0;
+        uint32_t flags = 0, source = 0;
+        bool steep = false;
+        for (size_t k = 0; k < 3; ++k) {
+            const auto& kernel = kernels[k];
+            float lo = INFINITY, hi = -INFINITY;
+            for (int j = 0; j < kernel.size; ++j) {
+                const size_t index = i + size_t(kernel.at[size_t(j)]);
+                const auto& site = sites[index];
+                camera[k] += site.signal * kernel.weight;
+                lo = std::min(lo, site.signal);
+                hi = std::max(hi, site.signal);
+                flags |= site.flags;
+                frames = std::max(frames, site.frames);
+                for (size_t c = 0; c < 3; ++c) variance[c] += kernel.gain[c] * kernel.gain[c] * site.variance;
+                if (!sources.empty() && sources[index])
+                    source = !source || source == sources[index] ? sources[index] : mixedSource;
+            }
+            steep |= hi > 1.99f * lo;  // A little below edgeStart, so that no logarithm is needed here
+        }
+        if (flags & (missing | filled | uncovered)) return std::nullopt;
+        if (useEdges && steep) {
+            // Only sites that logarithms can use make it an edge.
+            bool usable = true;
+            for (const auto& kernel : kernels)
+                for (int j = 0; j < kernel.size && kernel.size > 1; ++j)
+                    usable &= edges.usable(sites[i + size_t(kernel.at[size_t(j)])]);
+            if (usable) return std::nullopt;
+        }
+        return store(i, camera, variance, frames, flags, source, false);
+    };
     parallelRows(layout.height, o.threads, [&](int y) {
         size_t flooredRow = 0, edgeRow = 0;
         for (int x = 0; x < layout.width; ++x) {
@@ -944,9 +1032,14 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 flooredRow += floor > 0;
                 const auto flags = sites[i].flags | (floor > 0 ? floored : 0);
                 if (probe) probe->flags = flags;
-                if (o.flags) output.flags[i] = flags;
+                output.leaveEmpty(i, flags);
                 continue;
             }
+            if (simple && y > 0 && x > 0 && y + 1 < layout.height && x + 1 < layout.width)
+                if (const auto raised = renderSimply(i, nears[size_t((y & 1) * 2 + (x & 1))])) {
+                    flooredRow += *raised;
+                    continue;
+                }
             std::array<Kernel, 3> kernels;
             RGB camera{};
             bool sharp = useMhc;
@@ -999,20 +1092,10 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                 }
             }
 
-            bool anyFloor = false;
             uint16_t frames = 0;
             uint32_t flags = 0, source = 0;
-            for (int c = 0; c < 3; ++c) {
-                double value = 0;
-                for (int k = 0; k < 3; ++k) value += transform[c][k] * camera[k];
-                value *= scale;
-                if (!std::isfinite(float(value))) throw std::runtime_error("output radiance overflows float32");
-                if (o.outputFloor > 0 && value < o.outputFloor) {
-                    value = o.outputFloor;
-                    anyFloor = true;
-                }
-                output.rgb[i * 3 + c] = float(value);
-                if (!o.flags && !o.variance && !probe) continue;
+            RGB variance{};
+            for (int c = 0; c < 3 && (o.flags || o.variance || probe); ++c) {
                 std::array<std::pair<size_t, double>, 48> combined{};
                 int count = 0;
                 for (int k = 0; k < 3; ++k) {
@@ -1038,27 +1121,16 @@ Output render(const std::vector<Site>& sites, const Layout& layout, const Colour
                         source = !source || source == contributor ? contributor : mixedSource;
                     }
                 };
-                double variance = 0;
                 for (auto it = combined.begin(); it != combined.begin() + count; ++it) {
                     if (!it->second) continue;
-                    variance += it->second * it->second * sites[it->first].variance;
+                    variance[size_t(c)] += it->second * it->second * sites[it->first].variance;
                     depend(it->first);
                 }
                 for (int k = 0; k < 3; ++k)
                     if (transform[c][k] != 0)
                         for (int j = 0; j < edgeUsed[k].size; ++j) depend(edgeUsed[k].index[j]);
-                if (!o.variance) continue;
-                if (!std::isfinite(float(variance))) throw std::runtime_error("output variance overflows float32");
-                output.variance[i * 3 + c] = float(variance);
             }
-            flooredRow += anyFloor;
-            flags |= (anyFloor ? floored : 0) | (edge ? edgeRatio : 0);
-            if (probe) *probe = {camera, edge, flags};
-            if (o.flags) {
-                output.frames[i] = frames;
-                output.flags[i] = flags;
-                if (!sources.empty()) output.sources[i] = source;
-            }
+            flooredRow += store(i, camera, variance, frames, flags, source, edge);
         }
         floors.fetch_add(flooredRow, std::memory_order_relaxed);
         edgePixels.fetch_add(edgeRow, std::memory_order_relaxed);

@@ -141,6 +141,9 @@ struct ColourSetup {
     private var shown: URL?      // The photo in view; nil for a finished image
     private var preparing: URL?  // The photo that will be in view next
     @ObservationIgnored private var preparer: Tool?
+    @ObservationIgnored private var developed: [Developed] = []  // The last used last
+    @ObservationIgnored private var ahead: (photo: URL, tool: Tool, start: ContinuousClock.Instant)?  // Being developed before anyone asks
+    @ObservationIgnored private var unreadable: Set<URL> = []  // Those that failed ahead, not tried again
     @ObservationIgnored private var recalled: ChartState?  // The chart as last saved or read
     var maskBracket: Bracket.ID?  // The bracket and use of the mask to paint
     var maskRole = MaskRole.valid
@@ -150,10 +153,21 @@ struct ColourSetup {
     @ObservationIgnored private var helpers: [Tool] = []  // Other running programs
     @ObservationIgnored private var isClosed = false
     @ObservationIgnored let scratch: URL = {
-        let url = FileManager.default.temporaryDirectory.appending(path: "rawfuse-app-\(UUID().uuidString)")
+        let url = FileManager.default.temporaryDirectory.appending(path: "rawfuse-app-\(getpid())-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
+
+    /// Deletes what windows left behind when the app crashed or was killed. The folder's name
+    /// starts with the process it belongs to, and those of running ones stay.
+    nonisolated static func clearLeftovers(in place: URL = FileManager.default.temporaryDirectory) {
+        for folder in (try? FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: nil)) ?? [] {
+            let parts = folder.lastPathComponent.split(separator: "-", maxSplits: 3).map(String.init)  // rawfuse-app-PROCESS-UUID
+            guard parts.count == 4, parts[..<2] == ["rawfuse", "app"], let process = pid_t(parts[2]), process > 0, UUID(uuidString: parts[3]) != nil,
+                  kill(process, 0) != 0, errno == ESRCH else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
 
     /// Shows the error of a failed action.
     func attempt(_ action: () throws -> Void) {
@@ -316,20 +330,23 @@ struct ColourSetup {
             defer {
                 opening = nil
                 if photo != nil && preparing == photo { preparing = nil }
-                if let (url, next, photo) = waiting { waiting = nil; open(url, then: next, photo: photo) }
+                if let (url, next, photo) = waiting { waiting = nil; open(url, then: next, photo: photo) } else { lookAhead() }
             }
             do {
                 let renderer = try renderer.get()
-                let loaded = try await Task.detached(priority: .userInitiated) { try LoadedImage(url: url) }.value
+                let (loaded, prepared) = try await Task.detached(priority: .userInitiated) {
+                    let image = try LoadedImage(url: url)
+                    return (image, try renderer.prepare(image))
+                }.value
                 guard !isClosed else { return }
                 let sameSize = loaded.width == image?.width && loaded.height == image?.height
                 if let mask, !sameSize {
                     if !mask.isSaved && !confirm("Discard the unsaved mask?", "\(url.lastPathComponent) has another size, so the mask does not fit it.", "Discard") { return }
                     setMask(nil)
                 }
-                try renderer.setImage(loaded)
+                renderer.show(prepared)
                 try renderer.setMask(mask)
-                let old = image?.url, brightness = photo.flatMap { bracketBrightness(for: $0, loaded) }
+                let brightness = photo.flatMap { bracketBrightness(for: $0, loaded) }
                 (image, shown) = (loaded, photo)
                 (pixel, explanation) = (nil, nil)
                 recallChart(in: loaded)
@@ -339,7 +356,7 @@ struct ColourSetup {
                 if let next { panel = next }
                 if panel == .masks { showBracketMask() }
                 if url.path.hasPrefix(scratch.path) == false { NSDocumentController.shared.noteNewRecentDocumentURL(url) }
-                if let old, old != url, old.path.hasPrefix(scratch.path) { try? FileManager.default.removeItem(at: old) }
+                trimDeveloped()
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -425,16 +442,20 @@ struct ColourSetup {
         if let bracket = fuse.brackets.first(where: { $0.photos.contains(photo) }), bracket.id != maskBracket, !hasUnsavedMask { aimMask(at: bracket) }
         guard viewed != photo else { return }
         stopPreparing()
-        previews += 1
-        let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr"), tool = helper()
-        (preparing, preparer) = (photo, tool)
+        preparing = photo
+        if let ready = ready(photo) { open(ready, then: nil, photo: photo); return }
+        // One that is being developed opens when it is done, but starting again with all speed is
+        // quicker when it has only begun.
+        if let ahead, ahead.photo == photo, ahead.start.duration(to: .now) > .seconds(1) { return }
+        stopLookingAhead()
+        let tool = helper()
+        preparer = tool
         Task {
             defer { helpers.removeAll { $0 === tool } }
             do {
                 // One photo is quick, so looking at it does not wait for a fuse.
-                let log = Lines(), status = try await tool.run(Tool.rawfuse, ["-o", output.path, "--aux", photo.path], in: scratch) { log.add($0) }
+                let output = try await develop(photo, tool, packed: false, .userInitiated)
                 guard preparer === tool, !isClosed else { return }  // Another one was chosen since
-                guard status == 0 else { throw Failure(log.all.last ?? "\(photo.lastPathComponent) cannot be read.") }
                 open(output, then: nil, photo: photo)
             } catch {
                 guard preparer === tool else { return }
@@ -442,6 +463,79 @@ struct ColourSetup {
                 self.error = error.localizedDescription
             }
         }
+    }
+
+    /// A photo made into an image to look at, kept so that going back to it is quick.
+    private struct Developed { let photo: URL, file: URL, modified: Date?, isPacked: Bool, size: Int }
+
+    private static func modified(_ url: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+
+    /// The image of a photo, if there is one and the photo has not changed since.
+    func ready(_ photo: URL) -> URL? {
+        guard let index = developed.lastIndex(where: { $0.photo == photo && $0.modified == Self.modified(photo) }) else { return nil }
+        developed.append(developed.remove(at: index))
+        return developed[developed.count - 1].file
+    }
+
+    private func develop(_ photo: URL, _ tool: Tool, packed: Bool, _ quality: QualityOfService) async throws -> URL {
+        previews += 1
+        let output = scratch.appending(path: "\(photo.deletingPathExtension().lastPathComponent) \(previews).exr"), modified = Self.modified(photo)
+        let log = Lines(), status = try await tool.run(Tool.rawfuse, ["-o", output.path, "--aux", "--compression", packed ? "zip" : "none", photo.path], in: scratch, quality: quality) { log.add($0) }
+        guard status == 0 else { throw Failure(log.all.last ?? "\(photo.lastPathComponent) cannot be read.") }
+        let size = (try? FileManager.default.attributesOfItem(atPath: output.path))?[.size] as? Int
+        developed.append(Developed(photo: photo, file: output, modified: modified, isPacked: packed, size: size ?? 0))
+        trimDeveloped()
+        return output
+    }
+
+    /// How much disk space the developed photos may take: a quarter of what is free, up to 3 GB.
+    private var room: Int {
+        let free = try? scratch.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        return min(3_000_000_000, Int(free ?? 0) / 4)
+    }
+
+    /// Deletes the images used longest ago when they take too much space, but not the one in view.
+    private func trimDeveloped() {
+        var excess = developed.map(\.size).reduce(0, +) - room
+        developed.removeAll { old in
+            guard excess > 0, old.file != image?.url, old.photo != preparing else { return false }
+            for file in [old.file, old.file.deletingPathExtension().appendingPathExtension("json")] { try? FileManager.default.removeItem(at: file) }
+            excess -= old.size
+            return true
+        }
+    }
+
+    /// Develops the other photos of the bracket in view, the nearest first, while nothing
+    /// else needs the processor. A click on one of them then shows it at once.
+    private func lookAhead() {
+        guard ahead == nil, !isClosed, preparing == nil, let shown, !isFusing, !Turns.shared.busy, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              let photos = fuse.brackets.first(where: { $0.photos.contains(shown) })?.photos, let at = photos.firstIndex(of: shown),
+              let largest = developed.map(\.size).max(), largest > 0 else { return }
+        let packed = developed.filter(\.isPacked).map(\.size).max() ?? largest  // What each takes, beside the one in view
+        let nearest = photos.indices.sorted { (abs($0 - at), -$0) < (abs($1 - at), -$1) }.dropFirst().prefix(max(0, (room - largest) / packed)).map { photos[$0] }
+        guard let photo = nearest.reversed().filter({ ready($0) == nil && !unreadable.contains($0) }).last else { return }  // Asking marks the nearest as used last
+        let tool = helper()
+        ahead = (photo, tool, .now)
+        Task {
+            let result: Result<URL, Error>
+            do { result = .success(try await develop(photo, tool, packed: true, .utility)) } catch { result = .failure(error) }
+            helpers.removeAll { $0 === tool }
+            guard ahead?.tool === tool, !isClosed else { return }  // Stopped
+            ahead = nil
+            if case .failure = result { unreadable.insert(photo) }
+            guard preparing == photo else { return lookAhead() }
+            switch result {
+            case .success(let file): open(file, then: nil, photo: photo)
+            case .failure(let error):
+                stopPreparing()
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func stopLookingAhead() {
+        ahead?.tool.stop()
+        self.ahead = nil
     }
 
     /// Shows a bracket by its middle photo.
@@ -464,6 +558,7 @@ struct ColourSetup {
 
     private func start(_ arguments: [String], _ job: Job, report: URL, recipe: [String], digest: String) {
         self.job = job
+        if ahead?.photo != preparing { stopLookingAhead() }  // Else someone waits for it
         func run() async throws -> Int32 {
             if job.state == .waiting { job.state = .running }
             return try await job.tool.run(Tool.rawfuse, arguments, in: job.output.deletingLastPathComponent()) { line in

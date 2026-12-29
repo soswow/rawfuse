@@ -380,8 +380,32 @@ struct GreenPlane {
 // The smear of one colour, from sites much darker than what surrounds them: there
 // the light that strays from bright neighbours shows. The colour's ratio to green is
 // taken from sums over cells about 100 sites wide, which the bright parts decide.
-void measureSmear(const Sites& sites, const GreenPlane& green, Lens& lens, int colour, const Options& o) {
-    auto& curve = lens.curves[size_t(colour)];
+struct Smear {
+    // Unknowns: each share at each knot. At the centre there is no outward, so only
+    // the point itself and the rings are free there.
+    static constexpr size_t shares = LateralCurve::shares, knots = LateralCurve::knots, unknowns = shares * knots;
+    static constexpr size_t own = 4, lines = LateralCurve::along.size();
+    static_assert(LateralCurve::along[own] == 0);
+    struct Sample { LateralCurve::Shares light; double value, scale, part; size_t knot; bool half; };
+    using Weights = std::array<double, unknowns>;
+
+    // Fits do not depend on each other, so they run side by side.
+    struct Fit { int half; bool sharp; };  // The half of the image it is made on (-1: all), and whether nothing smears
+    static constexpr std::array<Fit, 5> fits{{{-1, false}, {0, true}, {0, false}, {1, true}, {1, false}}};
+
+    LateralCurve* curve;
+    std::vector<Sample> samples;  // None when the image has too few such sites
+    std::array<Weights, fits.size()> fitted;
+
+    Smear(const Sites&, const GreenPlane&, Lens&, int colour, const Options&);
+    static double misfit(const Sample&, const Weights&);
+    Weights fit(Fit) const;
+    void judge();
+};
+
+Smear::Smear(const Sites& sites, const GreenPlane& green, Lens& lens, int colour, const Options& o)
+    : curve(&lens.curves[size_t(colour)]) {
+    auto& curve = *this->curve;
     const auto& layout = sites.layout;
     const int cellRows = (layout.height + hueCell - 1) / hueCell, cellCols = (layout.width + hueCell - 1) / hueCell;
     struct Cell { double colour = 0, green = 0, colours = 0, greens = 0; };
@@ -430,13 +454,7 @@ void measureSmear(const Sites& sites, const GreenPlane& green, Lens& lens, int c
     curve.smearSites = std::min(points.size(), smearSamples);
     if (points.size() < minimumSmear) return;
 
-    // Unknowns: each share at each knot. At the centre there is no outward, so only
-    // the point itself and the rings are free there.
-    constexpr size_t shares = LateralCurve::shares, knots = LateralCurve::knots, unknowns = shares * knots;
-    constexpr size_t own = 4, lines = LateralCurve::along.size();
-    static_assert(LateralCurve::along[own] == 0);
-    struct Sample { LateralCurve::Shares light; double value, scale, part; size_t knot; bool half; };
-    std::vector<Sample> samples(curve.smearSites);
+    samples.resize(curve.smearSites);
     const double stride = double(points.size()) / double(samples.size());
     parallelRows(int(samples.size()), o.threads, [&](int n) {
         const auto [y, x] = points[size_t(double(n) * stride)];
@@ -452,66 +470,66 @@ void measureSmear(const Sites& sites, const GreenPlane& green, Lens& lens, int c
         s.part = at - double(s.knot);
         s.half = (y / 64 + x / 64) % 2;
     });
-    using Weights = std::array<double, unknowns>;
-    auto misfit = [&](const Sample& s, const Weights& w) {
-        double sum = 0;
-        for (size_t j = 0; j < shares; ++j)
-            sum += s.light[j] * ((1 - s.part) * w[s.knot * shares + j] + s.part * w[(s.knot + 1) * shares + j]);
-        return (sum - s.value) * s.scale;
-    };
-    // Nonnegative robust least squares, by coordinate descent on the normal equations.
-    auto fit = [&](int half, bool sharp) {
-        std::vector<char> free(unknowns, 0);
-        for (size_t k = 0; k < knots; ++k)
-            for (size_t j = 0; j < shares; ++j) free[k * shares + j] = j == own || (!sharp && (k > 0 || j >= lines));
-        Weights w{};
-        for (size_t k = 0; k < knots; ++k) w[k * shares + own] = 1;
-        for (int round = 0; round < 8; ++round) {
-            std::vector<double> size;
-            for (const auto& s : samples) if (half < 0 || s.half == bool(half)) size.push_back(std::abs(misfit(s, w)));
-            if (size.empty()) return w;
-            const double typical = std::max(1e-6, median(size));
-            std::vector<double> normal(unknowns * unknowns, 0), right(unknowns, 0);
-            for (const auto& s : samples) {
-                if (half >= 0 && s.half != bool(half)) continue;
-                const double e = misfit(s, w) / (2 * typical), weight = s.scale * s.scale / (1 + e * e);
-                std::array<double, 2 * shares> a;
-                for (size_t j = 0; j < shares; ++j) a[j] = (1 - s.part) * s.light[j], a[shares + j] = s.part * s.light[j];
-                const size_t base = s.knot * shares;
-                for (size_t i = 0; i < 2 * shares; ++i) {
-                    right[base + i] += weight * a[i] * s.value;
-                    for (size_t j = 0; j < 2 * shares; ++j) normal[(base + i) * unknowns + base + j] += weight * a[i] * a[j];
-                }
+}
+
+double Smear::misfit(const Sample& s, const Weights& w) {
+    double sum = 0;
+    for (size_t j = 0; j < shares; ++j)
+        sum += s.light[j] * ((1 - s.part) * w[s.knot * shares + j] + s.part * w[(s.knot + 1) * shares + j]);
+    return (sum - s.value) * s.scale;
+}
+
+// Nonnegative robust least squares, by coordinate descent on the normal equations.
+Smear::Weights Smear::fit(Fit kind) const {
+    const auto [half, sharp] = kind;
+    std::vector<char> free(unknowns, 0);
+    for (size_t k = 0; k < knots; ++k)
+        for (size_t j = 0; j < shares; ++j) free[k * shares + j] = j == own || (!sharp && (k > 0 || j >= lines));
+    Weights w{};
+    for (size_t k = 0; k < knots; ++k) w[k * shares + own] = 1;
+    for (int round = 0; round < 8; ++round) {
+        std::vector<double> size;
+        for (const auto& s : samples) if (half < 0 || s.half == bool(half)) size.push_back(std::abs(misfit(s, w)));
+        if (size.empty()) return w;
+        const double typical = std::max(1e-6, median(size));
+        std::vector<double> normal(unknowns * unknowns, 0), right(unknowns, 0);
+        for (const auto& s : samples) {
+            if (half >= 0 && s.half != bool(half)) continue;
+            const double e = misfit(s, w) / (2 * typical), weight = s.scale * s.scale / (1 + e * e);
+            std::array<double, 2 * shares> a;
+            for (size_t j = 0; j < shares; ++j) a[j] = (1 - s.part) * s.light[j], a[shares + j] = s.part * s.light[j];
+            const size_t base = s.knot * shares;
+            for (size_t i = 0; i < 2 * shares; ++i) {
+                right[base + i] += weight * a[i] * s.value;
+                for (size_t j = 0; j < 2 * shares; ++j) normal[(base + i) * unknowns + base + j] += weight * a[i] * a[j];
             }
-            for (int sweep = 0; sweep < 400; ++sweep)
-                for (size_t i = 0; i < unknowns; ++i) {
-                    if (!free[i] || !(normal[i * unknowns + i] > 0)) continue;
-                    double rest = right[i];
-                    for (size_t j = 0; j < unknowns; ++j) if (j != i) rest -= normal[i * unknowns + j] * w[j];
-                    w[i] = std::max(0.0, rest / normal[i * unknowns + i]);
-                }
         }
-        return w;
-    };
-    // Judged on the half of the image it was not fitted to.
-    std::vector<double> before, after;
-    for (int half : {0, 1}) {
-        const auto sharp = fit(half, true), smear = fit(half, false);
-        for (const auto& s : samples)
-            if (s.half != bool(half)) {
-                before.push_back(std::abs(misfit(s, sharp)));
-                after.push_back(std::abs(misfit(s, smear)));
+        for (int sweep = 0; sweep < 400; ++sweep)
+            for (size_t i = 0; i < unknowns; ++i) {
+                if (!free[i] || !(normal[i * unknowns + i] > 0)) continue;
+                double rest = right[i];
+                for (size_t j = 0; j < unknowns; ++j) if (j != i) rest -= normal[i * unknowns + j] * w[j];
+                w[i] = std::max(0.0, rest / normal[i * unknowns + i]);
             }
     }
-    curve.smearBefore = median(before);
-    curve.smearAfter = median(after);
-    const auto w = fit(-1, false);
-    curve.smeared = curve.smearAfter < smearGain * curve.smearBefore;
+    return w;
+}
+
+void Smear::judge() {
+    // On the half of the image it was not fitted to.
+    std::vector<double> before, after;
+    for (size_t n = 1; n < fits.size(); ++n)
+        for (const auto& s : samples)
+            if (s.half != bool(fits[n].half)) (fits[n].sharp ? before : after).push_back(std::abs(misfit(s, fitted[n])));
+    curve->smearBefore = median(before);
+    curve->smearAfter = median(after);
+    const auto& w = fitted[0];
+    curve->smeared = curve->smearAfter < smearGain * curve->smearBefore;
     for (size_t k = 0; k < knots; ++k) {
         double sum = 0;
         for (size_t j = 0; j < shares; ++j) sum += w[k * shares + j];
-        if (!(sum > 0)) curve.smeared = false;
-        for (size_t j = 0; j < shares; ++j) curve.smear[k][j] = sum > 0 ? w[k * shares + j] / sum : j == own;
+        if (!(sum > 0)) curve->smeared = false;
+        for (size_t j = 0; j < shares; ++j) curve->smear[k][j] = sum > 0 ? w[k * shares + j] / sum : j == own;
     }
 }
 
@@ -555,21 +573,17 @@ LateralFit measureLateral(const std::vector<Site>& all, const Layout& layout, co
     const int rows = layout.height / tileSize, cols = layout.width / tileSize;
     std::array<std::vector<std::optional<Tile>>, 3> found;
     for (auto& list : found) list.resize(size_t(rows) * size_t(cols));
-    std::atomic<int> next{0};
-    // parallelRows hands out eight rows at a time, too many of so few.
-    parallelRows(int(o.threads) * 8, o.threads, [&](int) {
-        for (int k = next.fetch_add(1); k < rows * cols; k = next.fetch_add(1)) {
-            const int top = (layout.height - rows * tileSize) / 2 + k / cols * tileSize;
-            const int left = (layout.width - cols * tileSize) / 2 + k % cols * tileSize;
-            const TileView view(sites, top, left);
-            for (int c : {0, 2})
-                if (auto tile = measureTile(view, c)) {
-                    tile->row = top + (tileSize - 1) / 2.0;
-                    tile->col = left + (tileSize - 1) / 2.0;
-                    found[size_t(c)][size_t(k)] = tile;
-                }
-        }
-    });
+    parallelRows(rows * cols, o.threads, [&](int k) {
+        const int top = (layout.height - rows * tileSize) / 2 + k / cols * tileSize;
+        const int left = (layout.width - cols * tileSize) / 2 + k % cols * tileSize;
+        const TileView view(sites, top, left);
+        for (int c : {0, 2})
+            if (auto tile = measureTile(view, c)) {
+                tile->row = top + (tileSize - 1) / 2.0;
+                tile->col = left + (tileSize - 1) / 2.0;
+                found[size_t(c)][size_t(k)] = tile;
+            }
+    }, 1);
     auto fitLens = [&](Lens lens) {
         for (size_t c : {size_t(0), size_t(2)}) {
             std::vector<Tile> tiles;
@@ -600,9 +614,19 @@ LateralFit measureLateral(const std::vector<Site>& all, const Layout& layout, co
     }
     if (fit.applied()) {
         const GreenPlane green(sites, o);
+        std::vector<Smear> smears;
         for (auto& lens : fit.lenses)
             for (int c : {0, 2})
-                if (lens.curves[size_t(c)].applied) measureSmear(sites, green, lens, c, o);
+                if (lens.curves[size_t(c)].applied) {
+                    smears.emplace_back(sites, green, lens, c, o);
+                    if (smears.back().samples.empty()) smears.pop_back();
+                }
+        constexpr int each = int(Smear::fits.size());
+        parallelRows(int(smears.size()) * each, o.threads, [&](int n) {
+            auto& smear = smears[size_t(n / each)];
+            smear.fitted[size_t(n % each)] = smear.fit(Smear::fits[size_t(n % each)]);
+        }, 1);
+        for (auto& smear : smears) smear.judge();
     }
     return fit;
 }

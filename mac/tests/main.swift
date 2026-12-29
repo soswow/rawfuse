@@ -965,6 +965,52 @@ func testRendering(_ image: LoadedImage) throws {
     check(changed.allSatisfy { half[$0] != full[$0] && half[$0] != drawnPlain[$0] }, "grey has a weaker tint")
 }
 
+/// The other photos of a bracket are made ready while one is in view, and show the same image.
+@MainActor func testLookingAhead() async throws {
+    _ = NSApplication.shared
+    let folder = folder.appending(path: "ahead"), files = FileManager.default
+    try files.createDirectory(at: folder, withIntermediateDirectories: true)
+    let copies = photos.map { folder.appending(path: $0.lastPathComponent) }
+    for (from, to) in zip(photos, copies) { try files.copyItem(at: from, to: to) }
+    let model = AppModel()
+    func until(_ what: String, line: Int = #line, _ done: () -> Bool) async throws {
+        for _ in 0..<500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        check(done(), what, line: line)
+    }
+    model.fuse.add(copies)
+    model.preview(copies[1])
+    try await until("the photo shows") { model.image != nil && model.busy == nil }
+    if ProcessInfo.processInfo.isLowPowerModeEnabled { model.close(); return }  // Then nothing is made ahead
+    try await until("its neighbours are ready") { copies.allSatisfy { model.ready($0) != nil } }
+    let ready = model.ready(copies[2])
+    model.preview(copies[2])
+    try await until("a neighbour shows") { model.busy == nil && model.image?.url == ready }
+    let direct = folder.appending(path: "direct.exr")
+    let status = try await Tool().run(Tool.rawfuse, ["-o", direct.path, "--aux", copies[2].path]) { _ in }
+    equal(status, 0)
+    let shown = try requireValue(model.image), expected = try LoadedImage(url: direct), count = 4 * expected.width * expected.height
+    check(Array(UnsafeBufferPointer(start: shown.pixels, count: count)) == Array(UnsafeBufferPointer(start: expected.pixels, count: count)), "the same image")
+    // A photo that changed on disk is made again.
+    try files.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: copies[0].path)
+    equal(model.ready(copies[0]), nil)
+    // Clicking through quickly ends at the last one.
+    for photo in [copies[0], copies[1], copies[0]] { model.preview(photo) }
+    try await until("the last click counts") { model.busy == nil && model.subtitle.contains("a1.dng") }
+    check(model.error == nil, model.error ?? "")
+    model.close()
+    check(!files.fileExists(atPath: model.scratch.path), "nothing is left")
+    // A crash leaves its folder, which the next start deletes. Those in use and of others stay.
+    let gone = Process()
+    gone.executableURL = URL(filePath: "/usr/bin/true")
+    try gone.run()
+    gone.waitUntilExit()
+    let id = UUID().uuidString, temporary = folder.appending(path: "temporary")
+    let names = ["rawfuse-app-\(gone.processIdentifier)-\(id)", "rawfuse-app-\(getpid())-\(id)", "rawfuse-app-\(id)", "rawfuse-app-1-mine"]
+    for name in names { try files.createDirectory(at: temporary.appending(path: name), withIntermediateDirectories: true) }
+    AppModel.clearLeftovers(in: temporary)
+    equal(try Set(files.contentsOfDirectory(atPath: temporary.path)), Set(names.dropFirst()))
+}
+
 /// Space moves the image while a mask is painted, also in the middle of a shape.
 @MainActor func testMovingWhilePainting(_ image: LoadedImage) async throws {
     _ = NSApplication.shared
@@ -1195,6 +1241,7 @@ do {
     try await testOrientation()
     let image = try await testFuseAndExplain()
     try testRendering(image)
+    try await testLookingAhead()
     try await testMovingWhilePainting(image)
 } catch { failures += 1; print("error: \(error.localizedDescription)") }
 print(failures == 0 ? "all passed" : "\(failures) failed")

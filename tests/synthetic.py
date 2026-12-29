@@ -169,15 +169,15 @@ def read_exr(path):
         types[name] = {0: "I", 1: "e", 2: "f"}[channel_data[end + 1]]
         offset = end + 17
 
-    assert attrs["compression"][1] == b"\x03"  # ZIP, 16 scanlines per chunk
+    lines = {b"\x00": 1, b"\x03": 16}[attrs["compression"][1]]  # Scanlines per chunk: none, ZIP
     channels = {name: [] for name in types}
     bytes_per_row = width * sum(struct.calcsize(fmt) for fmt in types.values())
-    for first_row in range(0, height, 16):
-        chunk, = struct.unpack_from("<Q", data, pos + (first_row // 16) * 8)
+    for first_row in range(0, height, lines):
+        chunk, = struct.unpack_from("<Q", data, pos + (first_row // lines) * 8)
         y, length = struct.unpack_from("<2i", data, chunk)
         assert y == first_row
         raw = data[chunk + 8:chunk + 8 + length]
-        rows = min(16, height - y)
+        rows = min(lines, height - y)
         if length < rows * bytes_per_row:
             predicted = bytearray(zlib.decompress(raw))
             for i in range(1, len(predicted)):

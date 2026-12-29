@@ -1,5 +1,10 @@
 #include "Bridge.h"
 
+#include <OpenEXR/ImfChannelList.h>
+#include <OpenEXR/ImfFrameBuffer.h>
+#include <OpenEXR/ImfHeader.h>
+#include <OpenEXR/ImfInputFile.h>
+#include <OpenEXR/ImfThreading.h>
 #include <OpenImageIO/imageio.h>
 
 #include <algorithm>
@@ -8,17 +13,19 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
 namespace fs = std::filesystem;
 namespace oiio = OIIO;
+namespace exr = OPENEXR_IMF_NAMESPACE;
 
 struct RFImage {
     std::string path, attribute;
     oiio::ImageSpec spec;
-    std::vector<float> pixels;
-    std::vector<uint32_t> flags;
+    std::unique_ptr<float[]> pixels;
+    std::unique_ptr<uint32_t[]> flags;
 };
 
 namespace {
@@ -42,6 +49,36 @@ std::unique_ptr<oiio::ImageInput> openInput(const std::string& path) {
         throw std::runtime_error(path + " is not a flat image");
     return input;
 }
+
+// Reads colours and flags in one pass, on all processor cores. OpenImageIO would unpack the
+// file once for the colours and again for the flags. Returns false for what it does not
+// cover: other formats, several parts, and images without these three colours.
+bool readEXR(const std::string& path, RFImage& image) {
+    const auto& spec = image.spec;
+    if (std::min({spec.channelindex("R"), spec.channelindex("G"), spec.channelindex("B")}) < 0) return false;
+    try {
+        const int threads = std::max(1, int(std::thread::hardware_concurrency()));
+        if (exr::globalThreadCount() < threads) exr::setGlobalThreadCount(threads);
+        exr::InputFile file(path.c_str(), threads);
+        const auto& window = file.header().dataWindow();
+        const auto& channels = file.header().channels();
+        const int width = window.max.x - window.min.x + 1, height = window.max.y - window.min.y + 1;
+        if (width != spec.width || height != spec.height || !channels.findChannel("R") || !channels.findChannel("G") || !channels.findChannel("B")) return false;
+        exr::FrameBuffer buffer;
+        const auto add = [&](const char* name, exr::PixelType type, void* data, size_t stride, double fill = 0) {
+            // The file's first pixel may not be at 0, 0.
+            buffer.insert(name, exr::Slice::Make(type, data, window, stride, stride * size_t(width), 1, 1, fill));
+        };
+        constexpr const char* names[] = {"R", "G", "B", "rawfuse: no such channel"};  // Alpha is 1, whatever the file has
+        for (int c = 0; c < 4; ++c) add(names[c], exr::FLOAT, image.pixels.get() + c, 4 * sizeof(float), c == 3);
+        if (image.flags) add("flags", exr::UINT, image.flags.get(), sizeof(uint32_t));
+        file.setFrameBuffer(buffer);
+        file.readPixels(window.min.y, window.max.y);
+        return true;
+    } catch (const std::exception&) {
+        return false;  // OpenImageIO reads it, or says what is wrong
+    }
+}
 }
 
 RFImage* rf_image_open(const char* path, char* error, int errorSize) {
@@ -52,27 +89,29 @@ RFImage* rf_image_open(const char* path, char* error, int errorSize) {
         image->spec = input->spec();
         const auto& spec = image->spec;
         const size_t size = size_t(spec.width) * size_t(spec.height);
+        // Not set to 0 first, as every value is read.
+        image->pixels.reset(new float[size * 4]);
+        const int flags = spec.channelindex("flags");
+        if (flags >= 0) image->flags.reset(new uint32_t[size]);
+        if (readEXR(image->path, *image)) return image.release();
         int colours[3] = {spec.channelindex("R"), spec.channelindex("G"), spec.channelindex("B")};
         const bool rgb = *std::min_element(colours, colours + 3) >= 0;
-        image->pixels.assign(size * 4, 1.0f);
+        std::fill_n(image->pixels.get(), size * 4, 1.0f);
         const auto read = [&](int first, int last, oiio::TypeDesc type, void* data, oiio::stride_t stride) {
             if (!input->read_image(0, 0, first, last, type, data, stride))
                 throw std::runtime_error("cannot read " + image->path + ": " + input->geterror());
         };
         constexpr oiio::stride_t pixel = 4 * sizeof(float);
         if (rgb && colours[1] == colours[0] + 1 && colours[2] == colours[1] + 1)
-            read(colours[0], colours[2] + 1, oiio::TypeFloat, image->pixels.data(), pixel);
+            read(colours[0], colours[2] + 1, oiio::TypeFloat, image->pixels.get(), pixel);
         else if (rgb)
-            for (int c = 0; c < 3; ++c) read(colours[c], colours[c] + 1, oiio::TypeFloat, image->pixels.data() + c, pixel);
+            for (int c = 0; c < 3; ++c) read(colours[c], colours[c] + 1, oiio::TypeFloat, image->pixels.get() + c, pixel);
         else {  // One channel, such as a mosaic, is shown as grey
             const int grey = std::max(0, spec.channelindex("Y"));
-            read(grey, grey + 1, oiio::TypeFloat, image->pixels.data(), pixel);
+            read(grey, grey + 1, oiio::TypeFloat, image->pixels.get(), pixel);
             for (size_t i = 0; i < size; ++i) image->pixels[4 * i + 1] = image->pixels[4 * i + 2] = image->pixels[4 * i];
         }
-        if (const int flags = spec.channelindex("flags"); flags >= 0) {
-            image->flags.resize(size);
-            read(flags, flags + 1, oiio::TypeUInt32, image->flags.data(), oiio::AutoStride);
-        }
+        if (flags >= 0) read(flags, flags + 1, oiio::TypeUInt32, image->flags.get(), oiio::AutoStride);
         return image.release();
     });
 }
@@ -80,8 +119,8 @@ RFImage* rf_image_open(const char* path, char* error, int errorSize) {
 void rf_image_free(RFImage* image) { delete image; }
 int rf_image_width(const RFImage* image) { return image->spec.width; }
 int rf_image_height(const RFImage* image) { return image->spec.height; }
-const float* rf_image_pixels(const RFImage* image) { return image->pixels.data(); }
-const uint32_t* rf_image_flags(const RFImage* image) { return image->flags.empty() ? nullptr : image->flags.data(); }
+const float* rf_image_pixels(const RFImage* image) { return image->pixels.get(); }
+const uint32_t* rf_image_flags(const RFImage* image) { return image->flags.get(); }
 int rf_image_channels(const RFImage* image) { return image->spec.nchannels; }
 const char* rf_image_channel(const RFImage* image, int index) { return image->spec.channelnames[size_t(index)].c_str(); }
 

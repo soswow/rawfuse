@@ -7,7 +7,7 @@ set(CMAKE_Swift_LANGUAGE_VERSION 5)
 
 add_library(rawfuse_bridge STATIC Bridge.cpp)
 target_compile_features(rawfuse_bridge PRIVATE cxx_std_17)
-target_link_libraries(rawfuse_bridge PRIVATE OpenImageIO::OpenImageIO)
+target_link_libraries(rawfuse_bridge PRIVATE OpenImageIO::OpenImageIO OpenEXR::OpenEXR)
 
 function(rawfuse_swift target)
     target_compile_options(${target} PRIVATE "SHELL:-import-objc-header ${CMAKE_CURRENT_SOURCE_DIR}/Bridge.h")

@@ -68,10 +68,10 @@ void headerAttributes(exr::Header& header, const RawFrame& reference, const Colo
 namespace {
 
 // Moves pixels between sensor order and upright.
-template<class T>
-std::vector<T> turned(const std::vector<T>& in, size_t channels, const Layout& sensor, const Orientation& by,
-                      bool toSensor, unsigned threads) {
-    std::vector<T> out(in.size());
+template<class Values>
+Values turned(const Values& in, size_t channels, const Layout& sensor, const Orientation& by,
+              bool toSensor, unsigned threads) {
+    Values out(in.size());
     const auto upright = by.upright(sensor);
     parallelRows(upright.height, threads, [&](int row) {
         for (int col = 0; col < upright.width; ++col) {
@@ -173,18 +173,24 @@ bool writeImage(const fs::path& path, const Layout& layout, const Output& output
                 const RawFrame& ref, const Colour& colour,
                 double scale, double referenceAperture, std::optional<double> whiteLuminance, const Options& o) {
     exr::Header header(layout.width, layout.height);
-    header.compression() = exr::ZIP_COMPRESSION;
+    header.compression() = o.compression == "none" ? exr::NO_COMPRESSION : exr::ZIP_COMPRESSION;
     headerAttributes(header, ref, colour, scale, referenceAperture, whiteLuminance, o);
     exr::FrameBuffer buffer;
     constexpr const char* rgbNames[] = {"R", "G", "B"};
     constexpr const char* varNames[] = {"var.R", "var.G", "var.B"};
     // Half rounds by at most 1 part in 2048, below the noise, and takes a third of the space.
     // Variances stay float: most are too small for half, as a tiny --floor is, which must not become 0.
-    std::vector<imath::half> frameCounts, rgb;
-    const bool fits = (o.outputFloor <= 0 || o.outputFloor >= HALF_NRM_MIN) &&
-        std::all_of(output.rgb.begin(), output.rgb.end(),
-                    [](float value) { return std::abs(value) <= HALF_MAX; });
-    if (fits) rgb.assign(output.rgb.begin(), output.rgb.end());
+    Plane<imath::half> frameCounts, rgb;
+    std::atomic<bool> fits{o.outputFloor <= 0 || o.outputFloor >= HALF_NRM_MIN};
+    if (fits) {
+        rgb.resize(output.rgb.size());
+        const size_t values = size_t(layout.width) * 3;
+        parallelRows(layout.height, o.threads, [&](int row) {
+            const float* from = output.rgb.data() + size_t(row) * values;
+            if (!std::all_of(from, from + values, [](float value) { return std::abs(value) <= HALF_MAX; })) fits = false;
+            if (fits) std::copy(from, from + values, rgb.data() + size_t(row) * values);
+        });
+    }
     for (int c = 0; c < 3; ++c) {
         if (fits) addChannel(header, buffer, rgbNames[c], exr::HALF, rgb.data() + c, 3 * sizeof(imath::half), layout.width);
         else addChannel(header, buffer, rgbNames[c], exr::FLOAT, output.rgb.data() + c, 3 * sizeof(float), layout.width);
@@ -192,8 +198,11 @@ bool writeImage(const fs::path& path, const Layout& layout, const Output& output
             addChannel(header, buffer, varNames[c], exr::FLOAT, output.variance.data() + c, 3 * sizeof(float), layout.width);
     }
     if (o.flags) {
-        frameCounts.reserve(output.frames.size());
-        for (const auto count : output.frames) frameCounts.emplace_back(float(std::min(int(count), 65504)));
+        frameCounts.resize(output.frames.size());
+        parallelRows(layout.height, o.threads, [&](int row) {
+            for (size_t i = layout.index(row, 0); i < layout.index(row + 1, 0); ++i)
+                frameCounts[i] = float(std::min(int(output.frames[i]), 65504));
+        });
         addChannel(header, buffer, "frames", exr::HALF, frameCounts.data(), sizeof(imath::half), layout.width);
         addChannel(header, buffer, "flags", exr::UINT, output.flags.data(), sizeof(uint32_t), layout.width);
         if (!output.sources.empty())

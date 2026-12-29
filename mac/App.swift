@@ -17,7 +17,10 @@ import SwiftUI
 final class Delegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) { Stacks.shared.receive(urls) }
     /// SwiftUI opens no first window when the app is started by opening files.
-    func applicationDidFinishLaunching(_ notification: Notification) { DispatchQueue.main.async { Stacks.shared.openNext() } }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        DispatchQueue.main.async { Stacks.shared.openNext() }
+        Task.detached(priority: .utility) { AppModel.clearLeftovers() }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { Stacks.shared.mayQuit ? .terminateNow : .terminateCancel }
     func applicationWillTerminate(_ notification: Notification) { Stacks.shared.models.forEach { $0.close() } }

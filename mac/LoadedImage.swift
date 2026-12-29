@@ -102,13 +102,24 @@ final class LoadedImage: @unchecked Sendable {  // Never changes after init
     }
 
     private static func peak(_ pixels: UnsafePointer<Float>, count: Int) -> Float {
-        var peak: Float = 0
-        for i in 0..<count { for c in 0..<3 {
-            let value = pixels[4 * i + c]
-            if value > peak && value < .infinity { peak = value }
-        } }
-        return peak
+        let parts = 64
+        return [Float](unsafeUninitializedCapacity: parts) { peaks, used in
+            let peaks = UncheckedPeaks(first: peaks.baseAddress!), pixels = UncheckedPixels(first: pixels)
+            DispatchQueue.concurrentPerform(iterations: parts) { part in
+                var peak: Float = 0
+                for i in count * part / parts..<count * (part + 1) / parts { for c in 0..<3 {
+                    let value = pixels.first[4 * i + c]
+                    if value > peak && value < .infinity { peak = value }
+                } }
+                (peaks.first + part).initialize(to: peak)
+            }
+            used = parts
+        }.max()!
     }
+
+    // Each part reads its own pixels and writes its own peak.
+    private struct UncheckedPeaks: @unchecked Sendable { let first: UnsafeMutablePointer<Float> }
+    private struct UncheckedPixels: @unchecked Sendable { let first: UnsafePointer<Float> }
 
     private static func levels(_ pixels: UnsafePointer<Float>, count: Int) -> (Float, Float) {
         var sample = stride(from: 0, to: count, by: max(1, count / 200_003)).map { pixels[4 * $0 + 1] }.filter { $0 > 0 && $0.isFinite }

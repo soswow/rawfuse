@@ -44,6 +44,11 @@ Add the channels `var.R`, `var.G` and `var.B` with the [variance](https://en.wik
 
 Both `--flags` and `--variance`.
 
+(opt-compression)=
+### `--compression zip|none`
+
+**`zip`** packs the image without loss. `none` writes it faster, but the file becomes two or more times larger. The pixels are the same.
+
 (opt-write-cfa)=
 ### `--write-cfa PATH`
 

@@ -233,7 +233,7 @@ The merge produces a rate `L`: the sensor signal, as a fraction of saturation, p
 
 - Signed linear output is preserved. `--floor F` applies a positive minimum to every channel after the flat field, colour and normalization, and counts affected pixels.
 - R, G and B are half floats when every value is within ±65504, the largest half, and float32 otherwise: a bright light source can overflow half, mostly with `--normalize none` or `luminance`. A `--floor` below 6.1e-5, where half loses precision, also keeps float32. Normal half values round by at most 1 part in 2048. Subnormal values have a fixed spacing of 2⁻²⁴. The report's `pixel_type` is `half` or `float`. Variances are always float32, since most are too small for half.
-- The EXR is ZIP-compressed, with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
+- The EXR is ZIP-compressed (`--compression none`: not compressed), with channels R, G, B at the full active-area size and `chromaticities` set to AP0 for `--space aces`.
 - Non-finite merged CFA signal or variance, and non-finite output RGB or variance, abort before any output is published. Outputs are staged and published individually using hard links or renames. Publication of the set is not atomic.
 
 ## Outputs

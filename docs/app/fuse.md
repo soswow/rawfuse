@@ -8,7 +8,7 @@ In the Fuse panel you prepare and start a fuse. From top to bottom it contains t
 
 Drop photos or folders on the window or on this list. Each row shows a photo with its exposure time, and its aperture and ISO when the file has them.
 
-- **Click a photo** to display it. Short exposures show detail in the brightest areas, long ones in the shadows. All photos of a bracket are displayed at the same display exposure, so a short exposure looks dark. Displaying a photo does not select it for the fuse: every photo in the list is always used.
+- **Click a photo** to display it. Short exposures show detail in the brightest areas, long ones in the shadows. All photos of a bracket are displayed at the same display exposure, so a short exposure looks dark. Displaying a photo does not select it for the fuse: every photo in the list is always used. While nothing is being fused, the app prepares the other photos of the bracket in the background, so that a click shows them quickly. This takes up to 3 GB of temporary disk space per window, less when the disk is nearly full.
 - **✕** takes a photo out of the list. The file stays on the disk.
 - **Right-click** a photo for *View This Photo* and *Show in Finder*.
 

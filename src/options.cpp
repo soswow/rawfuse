@@ -98,6 +98,7 @@ Merge Bayer raw exposures into a linear OpenEXR. Use --align apply for hand-held
   --flags                             Include flags, frame count and source channels
   --variance                          Include each colour's noise variance; doubles the size or more
   --aux                               Both --flags and --variance
+  --compression zip|none              Pack the EXR, or write it faster and two or more times larger (zip)
   --threads N                         Worker limit (all logical cores)
   -v                                  Also list each frame as it is read
   -q, --quiet                         Suppress progress on stderr (keeps --explain on stdout)
@@ -131,7 +132,7 @@ Options parseOptions(int argc, char** argv) {
         {"--edges", &Options::edges}, {"--align", &Options::align}, {"--consistency", &Options::consistency},
         {"--exposures", &Options::exposures}, {"--saturation", &Options::saturation},
         {"--response", &Options::response}, {"--ca", &Options::lateral},
-        {"--orientation", &Options::orientation}};
+        {"--orientation", &Options::orientation}, {"--compression", &Options::compression}};
     const std::unordered_map<std::string, fs::path Options::*> paths{
         {"-o", &Options::output}, {"--output", &Options::output}, {"--report", &Options::report},
         {"--write-cfa", &Options::writeCfa}, {"--dark-model", &Options::darkModel},
@@ -219,6 +220,7 @@ Options parseOptions(int argc, char** argv) {
     oneOf("--highlights", o.highlights, {"reconstruct", "neutral", "bound"});
     oneOf("--demosaic", o.demosaic, {"bilinear", "mhc", "splat"});
     oneOf("--orientation", o.orientation, {"auto", "sensor"});
+    oneOf("--compression", o.compression, {"zip", "none"});
     oneOf("--edges", o.edges, {"ratio", "linear"});
     oneOf("--align", o.align, {"off", "report", "apply"});
     oneOf("--consistency", o.consistency, {"auto", "on", "off"});
