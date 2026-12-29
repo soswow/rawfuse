@@ -482,7 +482,7 @@ struct ColourSetup {
             FuseSetup.reserved.remove(job.output.path)
             if job.state == .done {
                 (finished, fused) = (job.output, recipe)
-                attempt { try fuse.finish(FusedResult(url: job.output, digest: digest, report: FusedResult.report(at: report))) }
+                attempt { try fuse.finish(FusedResult(url: job.output, digest: digest, report: FusedResult.report(at: report, brackets: FuseSetup.queuedBrackets(in: scratch)))) }
             }
             fuse.nameResult()  // Where the next result goes
             guard !isClosed else { return }

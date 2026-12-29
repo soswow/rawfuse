@@ -77,15 +77,17 @@ struct Explanation {
     let matchesImage: Bool
 
     /// The recorded command without its outputs, writing to `output` instead. Images of
-    /// versions that did not turn them stay in sensor order.
-    static func arguments(repeating command: [String], row: Int, col: Int, output: URL, isTurned: Bool = true) -> [String] {
-        var result = ["-o", output.path, "--force", "-q", "--explain", "\(row),\(col)"] + (isTurned ? [] : ["--orientation", "sensor"])
+    /// versions that did not turn them stay in sensor order. `brackets` takes the place of the
+    /// project, which may have other brackets by now.
+    static func arguments(repeating command: [String], row: Int, col: Int, output: URL, brackets: URL? = nil, isTurned: Bool = true) -> [String] {
+        var result = ["-o", output.path, "--force", "-q", "--explain", "\(row),\(col)"] + (isTurned ? [] : ["--orientation", "sensor"]) + (brackets.map { ["--groups", $0.path] } ?? [])
         var skip = false
         for (index, word) in command.enumerated() {
             if skip { skip = false; continue }
             switch word {
             case "--": return result + command[index...]  // All remaining words are file names.
             case "-o", "--output", "--report", "--write-cfa", "--explain": skip = true
+            case "--groups" where brackets != nil: skip = true
             case "--force": break
             default: result.append(word)
             }
@@ -98,8 +100,13 @@ struct Explanation {
             throw Failure("This image’s report does not record how it was made. Fuse it again with this version.")
         }
         let output = scratch.appending(path: "explain.exr"), log = Lines()
+        var brackets: URL?
+        if let data = try image.report?.bracketsFile() {
+            brackets = scratch.appending(path: "explain.groups.json")
+            try data.write(to: brackets!, options: .atomic)
+        }
         let folder = image.report?.workingDirectory.map { URL(filePath: $0) }
-        let status = try await tool.run(Tool.rawfuse, arguments(repeating: command, row: row, col: col, output: output, isTurned: image.report?.orientation != nil), in: folder) { log.add($0) }
+        let status = try await tool.run(Tool.rawfuse, arguments(repeating: command, row: row, col: col, output: output, brackets: brackets, isTurned: image.report?.orientation != nil), in: folder) { log.add($0) }
         defer { try? FileManager.default.removeItem(at: output) }
         guard status == 0 else { throw Failure("Repeating the fuse failed: \(log.all.last ?? "no message")") }
         let report = try Report.decode(Data(contentsOf: output.deletingPathExtension().appendingPathExtension("json")))

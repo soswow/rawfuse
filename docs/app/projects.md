@@ -24,7 +24,7 @@ A project keeps everything about one stack in `….project.json`, beside the res
 - the brackets with their photos, filters and masks
 - the settings
 - the marks on the colour chart
-- the name of the finished image and the full report about it
+- the name of the finished image, the full report about it and the brackets it was made from
 
 The app saves the project before the fuse starts and adds the result after it succeeds. *Save* (⌘S) saves it without fusing. The project does not contain the photos and masks themselves, only their paths.
 

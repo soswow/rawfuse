@@ -28,10 +28,6 @@ what is not done.
   off by 8% leave a 0.056 EV step at the seam.
 - **A single frame cannot reveal a wrong white level.** `--saturation auto` needs a bracket;
   `--saturation DN` sets it by hand.
-- **Explain This Pixel uses the project's current brackets.** If you save a project with other
-  photos after a fuse, the old image is explained with the new photos. The app warns when the
-  pixel's value no longer fits, but two brackets can give the same value. Save the brackets of
-  each fuse with its result.
 - **LED edges are coloured in hand-held brackets.** Short frames take their motion from a
   neighbour, off by up to one site at a point light.
 

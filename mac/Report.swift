@@ -32,6 +32,26 @@ struct Report: Decodable {
             return r * sensorWidth + c
         }
     }
+    /// What a bracket was fused with, as in a brackets file.
+    enum Setting: Codable {
+        case text(String), texts([String]), number(Double), numbers([Double])
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let one = try? value.decode(String.self) { self = .text(one) }
+            else if let one = try? value.decode(Double.self) { self = .number(one) }
+            else if let all = try? value.decode([String].self) { self = .texts(all) }
+            else { self = .numbers(try value.decode([Double].self)) }
+        }
+        func encode(to encoder: Encoder) throws {
+            var value = encoder.singleValueContainer()
+            switch self {
+            case .text(let one): try value.encode(one)
+            case .texts(let all): try value.encode(all)
+            case .number(let one): try value.encode(one)
+            case .numbers(let all): try value.encode(all)
+            }
+        }
+    }
     struct WhiteBalance: Decodable { let method: String; let multipliers: [Double] }
     struct Matrix: Decodable { let method: String; let resolved, illuminant: String?; let values: [[Double]]? }
 
@@ -61,6 +81,7 @@ struct Report: Decodable {
     let pixelType: String?  // Of the colour: half or float
     let inputs: [Input]
     let groups: [Group]
+    let brackets: [[String: Setting]]?  // Only in projects, and not in those of older versions
     let width, height: Int
     let orientation: Orientation?
     let make, model, cfa, space: String
@@ -86,6 +107,25 @@ struct Report: Decodable {
             self = project.result
             workingDirectory = workingDirectory.map { ProjectPath.url($0, in: url.deletingLastPathComponent()).path }  // A project names it from its own folder
         } else if let report = try? Self.decode(data) { self = report } else { return nil }
+    }
+
+    /// The brackets as a file for rawfuse, with full paths.
+    func bracketsFile() throws -> Data? {
+        guard let brackets else { return nil }
+        let folder = URL(filePath: workingDirectory ?? "/", directoryHint: .isDirectory)
+        func full(_ path: String) -> String { ProjectPath.url(path, in: folder).path }
+        let groups = brackets.map { bracket in
+            var bracket = bracket
+            for (key, setting) in bracket {
+                switch setting {
+                case .texts(let photos) where key == "frames": bracket[key] = .texts(photos.map(full))
+                case .text(let mask) where key.hasSuffix("_mask"): bracket[key] = .text(full(mask))
+                default: break
+                }
+            }
+            return bracket
+        }
+        return try JSONEncoder().encode(["groups": groups])
     }
 
     static func decode(_ data: Data) throws -> Report { try decoder.decode(Report.self, from: data) }

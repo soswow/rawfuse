@@ -127,12 +127,16 @@ struct FusedResult: Equatable {
         return record
     }
 
-    /// The report that rawfuse wrote to a file, without that file's name in the command.
-    static func report(at url: URL) -> Data? {
+    /// The report that rawfuse wrote to a file, without that file's name in the command. With the
+    /// file it read the brackets from they are kept too, because the project may change later.
+    static func report(at url: URL, brackets: URL? = nil) -> Data? {
         guard let data = try? Data(contentsOf: url), var report = try? JSONSerialization.jsonObject(with: data) as? [String: Any], report["rawfuse_version"] != nil else { return nil }
         if var command = report["command"] as? [String], let i = command.firstIndex(of: "--report"), i + 1 < command.count {
             command.removeSubrange(i...i + 1)
             report["command"] = command
+        }
+        if let brackets, (report["command"] as? [String])?.contains("--groups") == true, let data = try? Data(contentsOf: brackets) {
+            report["brackets"] = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["groups"]
         }
         return try? JSONSerialization.data(withJSONObject: ProjectPath.report(report), options: .sortedKeys)
     }
@@ -661,12 +665,13 @@ struct FuseSetup: Equatable {
     /// A project may be edited and saved while the fuse waits for another window.
     /// Keep the groups selected at start, with absolute paths for the temporary file.
     func queuedArguments(output: URL, force: Bool, in scratch: URL) throws -> [String] {
-        let snapshot = scratch.appending(path: "queued.groups.json")
+        let snapshot = Self.queuedBrackets(in: scratch)
         if needsManifest {
             try JSONSerialization.data(withJSONObject: ["groups": groups(in: nil)]).write(to: snapshot, options: .atomic)
         }
         return arguments(output: output, force: force, manifest: snapshot)
     }
+    static func queuedBrackets(in scratch: URL) -> URL { scratch.appending(path: "queued.groups.json") }
     /// The photos in the command, when it needs no project.
     private var plainPhotos: [String] { needsManifest ? [] : brackets[0].photos.map(\.path) }
 

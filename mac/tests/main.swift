@@ -739,7 +739,7 @@ func testMovedProject() async throws {
         let status = try await Tool().run(Tool.rawfuse, ["--report", report.path] + arguments, in: output.deletingLastPathComponent()) { log.add($0) }
         check(status == 0, log.all.joined(separator: "\n"))
         try setup.save(to: setup.manifestURL(for: output))
-        try setup.finish(FusedResult(url: output, digest: setup.digest(for: output), report: FusedResult.report(at: report)))
+        try setup.finish(FusedResult(url: output, digest: setup.digest(for: output), report: FusedResult.report(at: report, brackets: FuseSetup.queuedBrackets(in: folder))))
         try files.removeItem(at: report)
     }
 
@@ -787,6 +787,19 @@ func testMovedProject() async throws {
     check(opened.chart?.isIn(try LoadedImage(url: opened.result!.url).sources) == true, "the chart is in the moved photos")
     let log = Lines(), status = try await Tool().run(Tool.rawfuse, ["--groups", file.path, "-o", folder.appending(path: "moved.exr").path]) { log.add($0) }
     check(status == 0, "\(log.all)")
+
+    // An image is explained with the brackets it was made from, also when the project has others by now.
+    var changed = opened
+    changed.brackets[1].photos = [place.appending(path: names[1])]
+    changed.brackets[1].masks = [:]
+    changed.brackets[1].name = "other"
+    try changed.save(to: file)
+    let explained = try await Explanation.run(LoadedImage(url: opened.result!.url), row: 9, col: 13, scratch: folder)
+    check(explained.matchesImage, "the same value")
+    equal(explained.trace.groups.map(\.name), opened.brackets.map(\.name))
+    equal(explained.trace.groups.map(\.frames.count), [2, 1])
+    equal(explained.report.inputs.map { URL(filePath: $0.path).lastPathComponent }.sorted(), ["-a10.dng", "a1.dng", "a2.dng"])
+    try opened.save(to: file)
 
     // Another folder for the result, which moves the project: files outside it have absolute paths.
     let other = folder.appending(path: "other")
