@@ -88,5 +88,8 @@ private struct Menus: Commands {
             Divider()
             Button("Add Bracket") { model?.panel = .fuse; model?.fuse.addBracket() }.disabled(model == nil)
         }
+        CommandGroup(replacing: .help) {
+            Link("Rawfuse Help", destination: URL(string: "https://soswow.github.io/rawfuse/")!).keyboardShortcut("?")
+        }
     }
 }
