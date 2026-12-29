@@ -45,6 +45,10 @@ release, the workarounds can go.
 
 ## Later
 
+- Warn before explaining a pixel if a mask has changed since the fuse. The saved brackets
+  record the mask's path, so painting over the same file changes what the explanation reads.
+- Include the marked corners, bend and box size in the colour check's `--json` output so
+  another run can measure the same pixels even after the chart is moved in the project.
 - **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
   replacement for the Python colour check inside it, then sign and notarise it.
 - Alignment stages 4–5 and a manifest `shift` for groups that cannot be measured

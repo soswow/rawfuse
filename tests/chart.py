@@ -190,6 +190,23 @@ class ColorCheckerTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cc.measure(image[:, :510], (rows, cols), marks)
 
+    def test_chart_corners_cannot_cross(self):
+        # All 24 boxes can land inside the image even when the grid folds over itself.
+        crossed = [(1000, 1000), (1000, 1120), (1120, 1000), (1150, 1120)]
+        with self.assertRaisesRegex(SystemExit, "corners"):
+            cc.patch_outlines(crossed, (4, 6))
+        # Either winding is valid. The marks must go around the perimeter.
+        for order in ([0, 1, 3, 2], [0, 2, 3, 1]):
+            self.assertEqual(len(cc.patch_outlines([crossed[i] for i in order], (4, 6))), 24)
+
+    def test_full_size_boxes_can_reach_image_edges(self):
+        image = np.ones((96, 144, 3))
+        corners = [(11.5, 11.5), (11.5, 131.5), (83.5, 131.5), (83.5, 11.5)]
+        patches = cc.measure(image, (4, 6), corners, box=100)
+        self.assertEqual([mask.sum() for _, _, _, (_, mask) in patches], [24 * 24] * 24)
+        with self.assertRaisesRegex(SystemExit, "outside"):
+            cc.measure(image[:, 1:], (4, 6), corners, box=100)
+
     def test_box_size(self):
         image, corners = self.chart(cc.built_in("spydercheckr24"), (6, 4), bow=6)
         args = image, "--corners", *corners, "--chart", "spydercheckr24"

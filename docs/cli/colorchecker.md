@@ -47,7 +47,9 @@ In the app you drag the middle of the chart instead. A saved project holds the n
 
 ### `--box PERCENT`
 
-The width of the measured boxes, as a percentage of the distance between the centres of two neighbouring patches. The default is `40`. Use a smaller number if a box touches the edge of its patch, a shadow or a reflection. Larger boxes average more pixels, which helps if the image is noisy or the chart is small in it. A saved project of the app holds the number as `box`, below `chart`, if it is not 40.
+The width of the measured boxes, as a percentage of the distance between the centres of two neighbouring patches. The default is `40`. The command accepts values greater than 0 and up to 100. The app's slider ranges from 10 to 80.
+
+Use a smaller number if a box touches the edge of its patch, a shadow or a reflection. Larger boxes average more pixels, which helps if the image is noisy or the chart is small in it. A saved project of the app holds the number as `box`, below `chart`, if it is not 40.
 
 ### `--chart classic|spydercheckr24|CSV`
 

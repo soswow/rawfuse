@@ -646,6 +646,7 @@ struct ColourSetup {
     /// Called when the chart, its corners, its bend or the size of its boxes change, by the user or by opening another image.
     func rememberChart() {
         guard let image, chartState != recalled, canvas?.isMovingChart != true else { return }  // The canvas calls again when it is done
+        let wasComplete = recalled?.corners.count == 4
         recalled = chartState
         var memory = ChartMemory.saved
         memory.kind = colour.kind.rawValue
@@ -656,7 +657,8 @@ struct ColourSetup {
                                         box: colour.boxSize == ChartGrid.usualBoxSize ? nil : colour.boxSize)
             memory.remember(mark)
             keepChart(mark, photos)
-        } else if colour.corners.isEmpty {
+        } else if wasComplete || colour.corners.isEmpty {
+            // Undo Last also discards the old four-corner chart.
             memory.forget(photos, image.width, image.height)
             keepChart(nil, photos)
         }

@@ -97,7 +97,14 @@ enum ProjectPath {
             switch value {
             case let text as String: relative(text, to: folder)
             case let list as [Any]: list.map(plain)
-            case let object as [String: Any]: object.mapValues(plain)
+            case let object as [String: Any]:
+                // Bracket names and references are identifiers, even when they look like paths.
+                object.reduce(into: [String: Any]()) { result, item in
+                    switch item.key {
+                    case "name", "group", "calibration_reference", "borrowed_from": result[item.key] = item.value
+                    default: result[item.key] = plain(item.value)
+                    }
+                }
             default: value
             }
         }

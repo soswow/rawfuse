@@ -23,6 +23,10 @@ struct ChartGrid {
         (self.size, self.bend, self.boxSize, origin) = (size, bend, boxSize, a)
         g = cross(s, f) / area
         h = cross(e, s) / area
+        // As in patch_outlines, the perspective denominator must stay positive
+        // over all the boxes, including their edges beyond the corner centres.
+        let du = boxSize / 200 / Double(size.cols - 1), dv = boxSize / 200 / Double(size.rows - 1)
+        guard 1 + min(-du * g, (1 + du) * g) + min(-dv * h, (1 + dv) * h) > 1e-9 else { return nil }
         right = CGPoint(x: b.x - a.x + g * b.x, y: b.y - a.y + g * b.y)
         down = CGPoint(x: d.x - a.x + h * d.x, y: d.y - a.y + h * d.y)
         func squared(_ p: CGPoint, _ q: CGPoint) -> Double { (p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) }

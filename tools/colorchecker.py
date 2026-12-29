@@ -241,6 +241,13 @@ def patch_outlines(corners, grid, bend=(0, 0), box=BOX):
     except np.linalg.LinAlgError:
         raise SystemExit("--corners must be four different points that form a quadrilateral")
 
+    # The perspective denominator is linear and starts at 1. If it crosses zero
+    # anywhere in the grid, even finite boxes can land on the wrong side of the chart.
+    d = box / 200
+    minimum = 1 + sum(min(-d * k, (n - 1 + d) * k) for k, n in zip(h[2, :2], grid))
+    if not minimum > 1e-9:
+        raise SystemExit("--corners must go around the chart in order; check the corners and box size")
+
     def flat(r, c):
         p = h @ (r, c, 1)
         return p[:2] / p[2]
@@ -251,17 +258,21 @@ def patch_outlines(corners, grid, bend=(0, 0), box=BOX):
     def at(r, c):
         away = (height * (r / middle[0] - 1) ** 2 + width * (c / middle[1] - 1) ** 2) / (height + width)
         return flat(r, c) + (1 - away) * np.array(bend)
-    d = box / 200
     return [np.array([at(r + dr, c + dc) for dr, dc in ((-d, -d), (-d, d), (d, d), (d, -d))])
             for r in range(rows) for c in range(cols)]
 
 
+def check_bounds(points, shape):
+    """Coordinates count from pixel centres, half a pixel inside the image edges."""
+    if not np.all(np.isfinite(points)):
+        raise SystemExit("--corners must be four different points that form a quadrilateral")
+    if np.min(points) < -0.5 - 1e-9 or np.any(np.max(points, axis=0) > np.array(shape[:2]) - 0.5 + 1e-9):
+        raise SystemExit("--corners put a patch outside the image")
+
+
 def covered(outline, shape):
     """The rows and columns around a box, and which of their pixels are in it."""
-    if not np.all(np.isfinite(outline)):
-        raise SystemExit("--corners must be four different points that form a quadrilateral")
-    if outline.min() < 0 or np.any(outline.max(0) > np.array(shape[:2]) - 1):
-        raise SystemExit("--corners put a patch outside the image")
+    check_bounds(outline, shape)
     top, left = np.ceil(outline.min(0)).astype(int)
     bottom, right = np.floor(outline.max(0)).astype(int) + 1
     y, x = np.mgrid[top:bottom, left:right]
@@ -272,6 +283,7 @@ def covered(outline, shape):
 
 def measure(image, grid, corners, bend=(0, 0), box=BOX):
     """Mean AP0 of every patch, its relative spread, its outline and the pixels in it."""
+    check_bounds(corners, image.shape)
     result = []
     for outline in patch_outlines(corners, grid, bend, box):
         where, mask = covered(outline, image.shape)
@@ -441,7 +453,8 @@ def overlay(path, image, outlines, gain):
     for outline in outlines:
         for p, q in zip(outline, np.roll(outline, -1, 0)):
             steps = np.linspace(0, 1, int(np.abs(q - p).max()) + 2)[:, None]
-            for y, x in np.round(p + steps * (q - p)).astype(int):
+            edge = np.round(p + steps * (q - p)).astype(int)
+            for y, x in np.clip(edge, 0, np.array(picture.shape[:2]) - 1):
                 picture[y:y + line, x:x + line] = (1, 0, 1)
     out = oiio.ImageOutput.create(str(path))
     if not out or not out.open(str(path), oiio.ImageSpec(picture.shape[1], picture.shape[0], 3, "uint8")):

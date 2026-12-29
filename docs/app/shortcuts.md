@@ -34,11 +34,18 @@
 | Stop | ⌘. | Requests cancellation of the fuse. The saved project remains |
 | Add Bracket | | |
 
+## Help
+
+| Command | Keys | |
+|---|---|---|
+| Rawfuse Help | ⌘? | Opens the online manual |
+
 ## On the image
 
 | Keys or gesture | |
 |---|---|
 | Drag | Moves the image. Paints in *Masks* |
+| Drag a corner or the centre ring in *Colour check* | Moves that corner or bends the chart grid |
 | Space or ⇧ and drag | Moves the image while a mask is open |
 | Middle mouse button | Moves the image |
 | Two fingers on a trackpad | Move the image |

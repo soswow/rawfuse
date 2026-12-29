@@ -62,7 +62,9 @@ Click a pixel in the image to read it.
 (app-explain)=
 ## How this pixel was made
 
-The **Explain This Pixel** button repeats the fuse and lists every step from the raw readings of each photo to the final value. The image is not changed. The recorded command must still be able to find the photos, masks and other input files. You can [move a project folder](projects.md#moving-a-project) with its contents.
+The **Explain This Pixel** button repeats the fuse and lists every step from the raw readings of each photo to the final value. The image is not changed. The app uses the brackets saved with the result, even if you have since edited the project. Older results that refer to a project without saving a copy of the brackets use the project's current brackets.
+
+The app reads the photos, masks and other input files again. If you replaced a file, the explanation may differ from the original fuse. You can [move a project folder](projects.md#moving-a-project) with its contents.
 
 ```{figure} ../img/explain.webp
 :alt: The steps behind one pixel

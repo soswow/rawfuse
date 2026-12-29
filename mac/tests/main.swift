@@ -553,6 +553,9 @@ func testChartGrid() throws {
     check(abs(grid.middle.x - middle.x + 10) < 1e-9 && abs(grid.middle.y - middle.y - 24) < 1e-9, "the middle moves by the bend")
     check(ChartGrid(Array(repeating: .zero, count: 4), size, bend: .zero) == nil, "four different corners")
     check(ChartGrid(Array(corners.prefix(3)), size, bend: .zero) == nil, "all four corners")
+    let crossed = [CGPoint(x: 0, y: 0), CGPoint(x: 120, y: 0), CGPoint(x: 0, y: 120), CGPoint(x: 120, y: 150)]
+    check(ChartGrid(crossed, size, bend: .zero) == nil, "crossed corners cannot place the centre ring")
+    check(ChartGrid(corners.reversed(), size, bend: .zero) != nil, "either winding is valid")
     let file = folder.appending(path: "patches.csv")
     try Data("\u{FEFF}patch_name,chart_row,chart_col,400\r\n\"red, dark\",0,0,1\r\nb,0,1,1\r\nc,2,1,1\r\n".utf8).write(to: file)
     equal(ChartGrid.size(of: file), .init(rows: 3, cols: 2))
@@ -756,6 +759,15 @@ func testMovedProject() async throws {
     two.chart = .init(photos: [start.appending(path: names[0]).standardizedFileURL.path], width: 96, height: 64, kind: "custom", patches: start.appending(path: "chart.csv").path,
                       corners: Array(repeating: CGPoint(x: 1, y: 2), count: 4))
     try await make(&two, start.appending(path: "two.exr"))
+    // A bracket name can look like a path. Making it relative would give both brackets the same name.
+    var labelled = two
+    labelled.brackets[0].name = start.appending(path: "open").path
+    labelled.brackets[1].name = "open"
+    let labelledImage = start.appending(path: "labelled.exr")
+    try await make(&labelled, labelledImage)
+    let replay = try await Explanation.run(LoadedImage(url: labelledImage), row: 9, col: 13, scratch: folder)
+    equal(replay.trace.groups.map(\.name), labelled.brackets.map(\.name))
+
     let saved = start.appending(path: "two.project.json")
     equal(try groups(saved).map { $0["frames"] as! [String] }, [[names[1], names[2]], [names[0]]])
     equal(try groups(saved)[1]["valid_mask"] as? String, "mask.png")
@@ -1137,6 +1149,9 @@ func testRendering(_ image: LoadedImage) throws {
     mouse(.leftMouseDragged, cx + 7, cy - 9000)
     mouse(.leftMouseUp, cx + 7, cy - 9000)
     equal(model.colour.corners[0].y, 0)
+    model.colour.corners.removeLast()  // Undo Last
+    model.rememberChart()
+    equal(remembered(), nil)
     // While marking, a click beside a corner still marks the next one, and a drag moves the first.
     (model.colour.corners, model.colour.bend) = ([marked[0]], .zero)
     mouse(.leftMouseDown, cx + 5, cy)
