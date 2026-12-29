@@ -28,6 +28,10 @@ what is not done.
   off by 8% leave a 0.056 EV step at the seam.
 - **A single frame cannot reveal a wrong white level.** `--saturation auto` needs a bracket;
   `--saturation DN` sets it by hand.
+- **Explain This Pixel uses the project's current brackets.** If you save a project with other
+  photos after a fuse, the old image is explained with the new photos. The app warns when the
+  pixel's value no longer fits, but two brackets can give the same value. Save the brackets of
+  each fuse with its result.
 - **LED edges are coloured in hand-held brackets.** Short frames take their motion from a
   neighbour, off by up to one site at a point light.
 
@@ -49,4 +53,6 @@ release, the workarounds can go.
   replacement for the Python colour check inside it, then sign and notarise it.
 - Alignment stages 4–5 and a manifest `shift` for groups that cannot be measured
   ([ALIGNMENT.md](docs/ALIGNMENT.md)). On hold until real colour is checked.
-- Windows build, automatic tests with real raw files, and the Mac app in CI.
+- Windows build and automatic tests with real raw files.
+- The Mac app in CI. Its tests of projects, masks and charts draw nothing, so split them from
+  the drawing tests, which need Metal and a desktop.
