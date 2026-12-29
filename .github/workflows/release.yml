@@ -1,0 +1,86 @@
+name: Release
+
+# A version tag such as v0.3.0 makes a draft release with the Mac app: see mac/release/README.md.
+# Started by hand, or after a change to the packaging, it only builds the app and keeps it with the run.
+on:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["mac/release/**", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    # The app runs on this macOS version and newer ones, because Homebrew's libraries do.
+    runs-on: macos-26
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version and the changelog
+        if: github.ref_type == 'tag'
+        run: python3 mac/release/notes.py "$GITHUB_REF_NAME"
+
+      - name: Install dependencies
+        run: brew install cmake ninja pkgconf libraw openexr opencolorio libtiff jpeg-turbo libpng fmt robin-map nlohmann-json
+
+      - name: Build the libraries
+        run: mac/release/dependencies.sh build/release
+
+      - name: Build the app
+        run: |
+          cmake -S . -B build/app -G Ninja -DCMAKE_BUILD_TYPE=Release -DRAWFUSE_MAC_APP=ON -DBUILD_TESTING=OFF \
+              -DCMAKE_PREFIX_PATH="$PWD/build/release;$(brew --prefix)"
+          cmake --build build/app --parallel
+
+      - name: Package
+        run: |
+          version=$(sed -n 's/^project(rawfuse VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          mkdir dist
+          mac/release/package.py build/app/Rawfuse.app build/release "dist/Rawfuse-$version-arm64.dmg"
+
+      - name: Test the packaged program
+        run: |
+          mkdir -p build/image
+          hdiutil attach -quiet -nobrowse -mountpoint build/image dist/*.dmg
+          program=$PWD/build/image/Rawfuse.app/Contents/Helpers/rawfuse
+          python3 tests/synthetic.py "$program"
+          seq 0 7 | xargs -P 4 -I {} env RAWFUSE_TEST_SHARD={}/8 python3 tests/review.py "$program"
+
+      - name: Start the app
+        run: |
+          build/image/Rawfuse.app/Contents/MacOS/Rawfuse & app=$!
+          sleep 10
+          kill "$app"  # Fails if it has already crashed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: dist
+          if-no-files-found: error
+
+  # Apart from the build, so that only this job may write to the repository.
+  release:
+    if: github.ref_type == 'tag'
+    needs: app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # The notes name the tag before this one
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: dist
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 mac/release/notes.py "$GITHUB_REF_NAME" dist/*.dmg > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg --draft --verify-tag --title "Rawfuse ${GITHUB_REF_NAME#v}" --notes-file notes.md

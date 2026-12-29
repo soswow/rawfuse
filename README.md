@@ -4,7 +4,7 @@ rawfuse merges a bracket of Bayer RAW photos into one linear HDR [OpenEXR](https
 
 Use the command line on macOS or Linux, or the **Rawfuse** Mac app to preview exposures, paint masks and inspect individual pixels. The app runs the same command-line program.
 
-**[Read the illustrated manual](https://soswow.github.io/rawfuse/)** · [Build and install](docs/start/install.md) · [First HDR](docs/start/first-hdr.md) · [Troubleshooting](docs/help/troubleshooting.md)
+**[Read the illustrated manual](https://soswow.github.io/rawfuse/)** · [Download the Mac app](https://github.com/soswow/rawfuse/releases) · [Install](docs/start/install.md) · [First HDR](docs/start/first-hdr.md) · [Troubleshooting](docs/help/troubleshooting.md)
 
 ![A sunset fused from seven exposures and seven more through a dark filter](docs/img/hero.webp)
 
@@ -68,6 +68,7 @@ The tests generate their own Bayer DNGs. The chart test needs NumPy and OpenImag
 ## Documentation and development
 
 - [Command line](docs/cli/index.md) and [output files](docs/cli/outputs.md) cover automation, metadata, flags and noise variance.
+- [Changes](CHANGELOG.md) in each version, and [how to make a release](mac/release/README.md).
 - [Algorithm and known limits](docs/ALGORITHM.md) describes the processing stages and links to the implementation.
 - [Alignment design](docs/ALIGNMENT.md) and [open work](TODO.md) distinguish implemented features from planned work.
 

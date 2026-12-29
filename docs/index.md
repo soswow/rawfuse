@@ -22,7 +22,7 @@ It comes as a command-line program, `rawfuse`, and as a Mac app, *Rawfuse*, whic
 :link: start/first-hdr
 :link-type: doc
 
-Build rawfuse, fuse your first bracket and see what is in the file.
+Install rawfuse, fuse your first bracket and see what is in the file.
 :::
 
 :::{grid-item-card} Guides

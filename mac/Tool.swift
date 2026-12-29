@@ -21,6 +21,11 @@ final class Tool: @unchecked Sendable {  // Process is safe to terminate from an
         // An app started from the Finder does not get the shell's PATH.
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        // A released app carries the camera data. Data installed on this Mac comes first.
+        if let data = Bundle.main.url(forResource: "rawtoaces", withExtension: nil) {
+            let installed = environment["RAWTOACES_DATA_PATH"] ?? "/usr/local/share/rawtoaces/data:/opt/homebrew/share/rawtoaces/data"
+            environment["RAWTOACES_DATA_PATH"] = installed + ":" + data.path(percentEncoded: false)
+        }
         process.environment = environment
         let ended = AsyncStream<Void> { stream in process.terminationHandler = { _ in stream.finish() } }
         guard try lock.withLock({ if !stopped { try process.run() }; return !stopped }) else { return SIGTERM }

@@ -1,6 +1,28 @@
 # Install
 
-Build rawfuse from source on macOS or Linux. The command line runs on both. The optional Mac app also needs Xcode and a Mac with Metal.
+On a Mac with [Apple silicon](https://support.apple.com/en-us/116943) and macOS 26 or newer, you can download the app. To use the command line on Linux, or to change the program, [build it from source](#build-from-source).
+
+## Download the Mac app
+
+1. Download the `.dmg` file of the newest version from the [releases page](https://github.com/soswow/rawfuse/releases).
+2. Open the file and drag Rawfuse to the Applications folder.
+3. Open Rawfuse from the Applications folder. macOS refuses, because the app is not [notarised](https://support.apple.com/en-us/102445): Apple has not checked it for malware and does not know who made it. Close the message, and do not move the app to the Bin.
+4. Open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** beside the message about Rawfuse. Confirm with your password.
+
+macOS remembers this choice, but asks again when you install a newer version. On a Mac that a company or school manages, *Open Anyway* may be missing. If you prefer the terminal, this command has the same effect as steps 3 and 4.
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Rawfuse.app
+```
+
+The download contains all the libraries and the [camera data](#camera-data). Only the [colour check](../app/colour-check.md) needs something more, Homebrew's Python. The command-line program is inside the app, at `/Applications/Rawfuse.app/Contents/Helpers/rawfuse`.
+
+Continue with [Your first HDR](first-hdr.md).
+
+(build-from-source)=
+## Build from source
+
+The command line runs on macOS and Linux. The optional Mac app also needs Xcode and a Mac with Metal.
 
 ## 1. Install the dependencies
 
@@ -98,7 +120,7 @@ For command-line use, point rawtoaces at the database installed in step 3. Run t
 export RAWTOACES_DATA_PATH="$PWD/build/local/share/rawtoaces/data"
 ```
 
-For the **Mac app launched from Finder**, shell variables usually do not apply. rawtoaces searches `/usr/local/share/rawtoaces/data` and, on macOS, `/opt/homebrew/share/rawtoaces/data`. If you have no database there, copy the installed folder to the standard Homebrew prefix.
+The downloaded app contains this data. For an **app that you built and launch from Finder**, shell variables usually do not apply. rawtoaces searches `/usr/local/share/rawtoaces/data` and, on macOS, `/opt/homebrew/share/rawtoaces/data`. If you have no database there, copy the installed folder to the standard Homebrew prefix.
 
 ```bash
 cp -R build/local/share/rawtoaces "$(brew --prefix)/share/"
@@ -108,7 +130,7 @@ With the default [matrix setting](#opt-matrix), the `colour:` line of the log an
 
 ## 6. Make the first image
 
-On a Mac, start the app with the following command. Keep the local libraries in place. The app depends on them and the Homebrew installation on this Mac, so build it again on any other Mac.
+On a Mac, start the app with the following command. Keep the local libraries in place. The app depends on them and the Homebrew installation on this Mac, so it does not run on any other Mac. [Making a release](https://github.com/soswow/rawfuse/blob/main/mac/release/README.md) explains how to package an app that does.
 
 ```bash
 open build-fuser/Rawfuse.app

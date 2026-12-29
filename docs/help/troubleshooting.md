@@ -33,7 +33,10 @@
 : The photos, a mask or the program changed since the image was made. Fuse again.
 
 **The app does not start on another Mac.**
-: It uses the libraries of the Mac that built it. [Build it](../start/install.md) there.
+: An app that you built yourself uses the libraries of your Mac. Install the [downloaded app](../start/install.md#download-the-mac-app) on the other Mac.
+
+**macOS says that Rawfuse cannot be opened or that Apple could not check it.**
+: The app is not notarised by Apple. [Download the Mac app](../start/install.md#download-the-mac-app) explains how to allow it.
 
 ## The image
 

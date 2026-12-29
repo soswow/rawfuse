@@ -45,8 +45,8 @@ release, the workarounds can go.
 
 ## Later
 
-- **Make the Mac app run on other Macs**: put its libraries, the spectral data and a
-  replacement for the Python colour check inside it, then sign and notarise it.
+- **Finish the Mac download**: replace the Python colour check, so that the app needs no
+  Homebrew, then sign and notarise it (needs a paid Apple Developer membership).
 - Alignment stages 4–5 and a manifest `shift` for groups that cannot be measured
   ([ALIGNMENT.md](docs/ALIGNMENT.md)). On hold until real colour is checked.
 - Windows build and automatic tests with real raw files.

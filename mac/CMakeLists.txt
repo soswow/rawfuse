@@ -2,6 +2,10 @@
 if(CMAKE_GENERATOR MATCHES "Makefiles")
     message(FATAL_ERROR "The Mac app is written in Swift, which CMake builds only with -G Ninja or -G Xcode")
 endif()
+# CMake passes the oldest macOS to support only to the C++ compiler.
+if(CMAKE_OSX_DEPLOYMENT_TARGET AND NOT CMAKE_Swift_COMPILER_TARGET)
+    set(CMAKE_Swift_COMPILER_TARGET "${CMAKE_SYSTEM_PROCESSOR}-apple-macosx${CMAKE_OSX_DEPLOYMENT_TARGET}")
+endif()
 enable_language(Swift)
 set(CMAKE_Swift_LANGUAGE_VERSION 5)
 
