@@ -24,13 +24,22 @@ struct ColourPanel: View {
         Picker("Chart", selection: $model.colour.kind) { ForEach(ColourSetup.Chart.allCases, id: \.self) { Text($0.name).tag($0) } }
             .onChange(of: model.colour.kind) { model.colour.result = nil }
         let marked = model.colour.corners.count
-        Text(marked < 4 ? "Click the centre of the \(model.colour.kind.corners[marked]), \(marked + 1) of 4." : "Every box must lie inside its patch. If a fisheye lens bows the chart, drag the ring in the middle until the boxes are centred.")
+        Text(marked < 4 ? "Click the centre of the \(model.colour.kind.corners[marked]), \(marked + 1) of 4." : "Every box must lie inside its patch. Drag a corner to move it. If a fisheye lens bows the chart, drag the ring in the middle until the boxes are centred.")
         if marked > 0 {
             HStack {
                 Button("Undo Last") { model.colour.corners.removeLast(); (model.colour.bend, model.colour.result) = (.zero, nil) }
                 Button("Start Over") { model.colour.startOver() }
                 if model.colour.bend != .zero { Button("Remove Bend") { (model.colour.bend, model.colour.result) = (.zero, nil); model.rememberChart() } }
             }
+        }
+        if marked == 4 {
+            LabeledContent("Box size") {
+                Slider(value: Binding { model.colour.boxSize } set: {
+                    let size = $0.rounded()
+                    if size != model.colour.boxSize { (model.colour.boxSize, model.colour.result) = (size, nil) }
+                }, in: ChartGrid.boxSizes)
+                Text("\(Int(model.colour.boxSize.rounded()))%").monospacedDigit().frame(width: 58, alignment: .trailing)
+            }.help("How wide the measured boxes are, compared with the distance between patches. Make them smaller to keep clear of a shadow or the edge of a patch.")
         }
     }
 

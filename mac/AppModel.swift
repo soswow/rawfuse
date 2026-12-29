@@ -44,6 +44,7 @@ struct ColourSetup {
     var corners: [CGPoint] = []  // Image x, y: top left, top right, bottom right, bottom left
     var kind = Chart(rawValue: ChartMemory.saved.kind ?? "") ?? .classic
     var bend = CGPoint.zero      // How far a fisheye lens moved the middle of the chart, in pixels
+    var boxSize = ChartGrid.usualBoxSize  // Percent of the distance between patches
     var chart: URL? { didSet { if chart != oldValue { fileSize = chart.flatMap(ChartGrid.size) } } }  // Measured reflectances, for Chart.file
     private var fileSize: ChartGrid.Size?
     var light = Light.image
@@ -69,6 +70,7 @@ struct ColourSetup {
             }
         }
         if bend != .zero { add("bend", "\(bend.y),\(bend.x)") }
+        if boxSize != ChartGrid.usualBoxSize { add("box", "\(boxSize)") }
         add("lux", lux.trimmingCharacters(in: .whitespaces))
         return arguments
     }
@@ -90,7 +92,7 @@ struct ColourSetup {
         case .spydercheckr24: .init(rows: 6, cols: 4)
         case .file: fileSize
         }
-        return size.flatMap { ChartGrid(corners, $0, bend: bend) }
+        return size.flatMap { ChartGrid(corners, $0, bend: bend, boxSize: boxSize) }
     }
     mutating func startOver() { (corners, bend, result) = ([], .zero, nil) }
 }
@@ -629,7 +631,7 @@ struct ColourSetup {
             colour.kind = kind
             if let patches = mark.patches { colour.chart = URL(filePath: patches) }
         }
-        (colour.corners, colour.bend, colour.result) = (mark?.corners ?? [], mark?.bend ?? .zero, nil)
+        (colour.corners, colour.bend, colour.boxSize, colour.result) = (mark?.corners ?? [], mark?.bend ?? .zero, mark?.box ?? ChartGrid.usualBoxSize, nil)
         recalled = chartState
         if let mark, fuse.chart == nil {
             let isEdited = fuse.isEdited
@@ -638,19 +640,20 @@ struct ColourSetup {
         }
     }
 
-    private struct ChartState: Equatable { let kind: ColourSetup.Chart, patches: URL?, corners: [CGPoint], bend: CGPoint }
-    private var chartState: ChartState { ChartState(kind: colour.kind, patches: colour.chart, corners: colour.corners, bend: colour.bend) }
+    private struct ChartState: Equatable { let kind: ColourSetup.Chart, patches: URL?, corners: [CGPoint], bend: CGPoint, boxSize: Double }
+    private var chartState: ChartState { ChartState(kind: colour.kind, patches: colour.chart, corners: colour.corners, bend: colour.bend, boxSize: colour.boxSize) }
 
-    /// Called when the chart, its corners or its bend change, by the user or by opening another image.
+    /// Called when the chart, its corners, its bend or the size of its boxes change, by the user or by opening another image.
     func rememberChart() {
-        guard let image, chartState != recalled else { return }
+        guard let image, chartState != recalled, canvas?.isMovingChart != true else { return }  // The canvas calls again when it is done
         recalled = chartState
         var memory = ChartMemory.saved
         memory.kind = colour.kind.rawValue
         let photos = fuse.sameView(as: image.sources)
         if colour.corners.count == 4 {
             let mark = ChartMemory.Mark(photos: photos, width: image.width, height: image.height, kind: colour.kind.rawValue,
-                                        patches: colour.kind == .file ? colour.chart?.path : nil, corners: colour.corners, bend: colour.bend == .zero ? nil : colour.bend)
+                                        patches: colour.kind == .file ? colour.chart?.path : nil, corners: colour.corners, bend: colour.bend == .zero ? nil : colour.bend,
+                                        box: colour.boxSize == ChartGrid.usualBoxSize ? nil : colour.boxSize)
             memory.remember(mark)
             keepChart(mark, photos)
         } else if colour.corners.isEmpty {

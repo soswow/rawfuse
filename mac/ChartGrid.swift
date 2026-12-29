@@ -5,20 +5,22 @@ import Foundation
 /// perspective through the four corners, and the bow of a fisheye lens between them.
 struct ChartGrid {
     struct Size: Equatable { let rows, cols: Int }
+    static let boxSizes = 10.0...80.0, usualBoxSize = 40.0
     let size: Size
     let bend: CGPoint
+    let boxSize: Double  // The sides of a box, in percent of the distance between patches
     private let origin, right, down: CGPoint, g, h: Double  // The perspective of a unit square
     private var width = 0.0, height = 0.0                   // Squared, across the middle
 
     /// Corners are top left, top right, bottom right and bottom left. Nil if they form no quadrilateral.
-    init?(_ corners: [CGPoint], _ size: Size, bend: CGPoint) {
+    init?(_ corners: [CGPoint], _ size: Size, bend: CGPoint, boxSize: Double = usualBoxSize) {
         guard corners.count == 4, size.rows > 1, size.cols > 1 else { return nil }
         let (a, b, c, d) = (corners[0], corners[1], corners[2], corners[3])
         func cross(_ p: CGPoint, _ q: CGPoint) -> Double { p.x * q.y - p.y * q.x }
         let e = CGPoint(x: b.x - c.x, y: b.y - c.y), f = CGPoint(x: d.x - c.x, y: d.y - c.y)
         let s = CGPoint(x: a.x - b.x + c.x - d.x, y: a.y - b.y + c.y - d.y), area = cross(e, f)
         guard abs(area) > 1e-9 else { return nil }
-        (self.size, self.bend, origin) = (size, bend, a)
+        (self.size, self.bend, self.boxSize, origin) = (size, bend, boxSize, a)
         g = cross(s, f) / area
         h = cross(e, s) / area
         right = CGPoint(x: b.x - a.x + g * b.x, y: b.y - a.y + g * b.y)
@@ -42,10 +44,10 @@ struct ChartGrid {
 
     /// The corners of the measured box in every patch, row by row. It is turned and distorted like the patch.
     var outlines: [[CGPoint]] {
-        let du = 1 / Double(size.cols - 1), dv = 1 / Double(size.rows - 1)
+        let du = 1 / Double(size.cols - 1), dv = 1 / Double(size.rows - 1), d = boxSize / 200
         return (0..<size.rows).flatMap { row in
             (0..<size.cols).compactMap { col in
-                let outline = [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)].map { at((Double(col) + $0.0) * du, (Double(row) + $0.1) * dv) }
+                let outline = [(-d, -d), (d, -d), (d, d), (-d, d)].map { at((Double(col) + $0.0) * du, (Double(row) + $0.1) * dv) }
                 return outline.allSatisfy { abs($0.x) < 1e9 && abs($0.y) < 1e9 } ? outline : nil
             }
         }

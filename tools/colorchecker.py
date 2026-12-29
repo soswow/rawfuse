@@ -25,6 +25,8 @@ from pathlib import Path
 
 import numpy as np
 
+BOX = 40  # Percent of the distance between patches: well away from the edges
+
 # Published D50, 2 degree Lab values of the ColorChecker Classic, November 2014 and newer
 # (M0), by printed row.
 CLASSIC = (
@@ -221,12 +223,13 @@ def references(args, illuminant):
     return names, grid, xyz @ adaptation(white / white[1], ACES_WHITE, CAT02).T, f"measured spectra under {light}"
 
 
-def patch_outlines(corners, grid, bend=(0, 0)):
+def patch_outlines(corners, grid, bend=(0, 0), box=BOX):
     """The four corners of the box in every patch, by the perspective transform through the four corner
     patches, so that a box is turned and distorted like its patch. A fisheye lens
     also bows the chart: bend is how far its middle lies from where perspective puts it, in rows and
     columns. That falls to nothing at the corners with the square of the distance from the middle,
-    the first term of the distortion of any lens, wherever its centre is in the image."""
+    the first term of the distortion of any lens, wherever its centre is in the image. The sides of a
+    box are the given percentage of the distance between patches."""
     rows, cols = grid
     ideal = ((0, 0), (0, cols - 1), (rows - 1, cols - 1), (rows - 1, 0))
     a, b = [], []
@@ -248,8 +251,8 @@ def patch_outlines(corners, grid, bend=(0, 0)):
     def at(r, c):
         away = (height * (r / middle[0] - 1) ** 2 + width * (c / middle[1] - 1) ** 2) / (height + width)
         return flat(r, c) + (1 - away) * np.array(bend)
-    # Boxes cover 40% of the distance between patches, away from the edges.
-    return [np.array([at(r + dr, c + dc) for dr, dc in ((-.2, -.2), (-.2, .2), (.2, .2), (.2, -.2))])
+    d = box / 200
+    return [np.array([at(r + dr, c + dc) for dr, dc in ((-d, -d), (-d, d), (d, d), (d, -d))])
             for r in range(rows) for c in range(cols)]
 
 
@@ -267,16 +270,16 @@ def covered(outline, shape):
     return (slice(top, bottom), slice(left, right)), np.all(sides >= 0, 0) | np.all(sides <= 0, 0)
 
 
-def measure(image, grid, corners, bend=(0, 0)):
+def measure(image, grid, corners, bend=(0, 0), box=BOX):
     """Mean AP0 of every patch, its relative spread, its outline and the pixels in it."""
     result = []
-    for outline in patch_outlines(corners, grid, bend):
+    for outline in patch_outlines(corners, grid, bend, box):
         where, mask = covered(outline, image.shape)
         # The area over the longest side is how wide the box is at least.
         if mask.sum() < 3 * max(np.linalg.norm(outline - np.roll(outline, -1, 0), axis=1).max(), 3):
-            raise SystemExit("the patches are only a few pixels wide; photograph the chart larger")
-        box = image[where][mask][:, :3]
-        result.append((box.mean(0), box[:, 1].std() / max(abs(box[:, 1].mean()), 1e-12), outline, (where, mask)))
+            raise SystemExit("the boxes are only a few pixels wide; make them larger or photograph the chart larger")
+        pixels = image[where][mask][:, :3]
+        result.append((pixels.mean(0), pixels[:, 1].std() / max(abs(pixels[:, 1].mean()), 1e-12), outline, (where, mask)))
     return result
 
 
@@ -397,7 +400,7 @@ def brightness(report, measured, reference, neutral, glare_greys):
     return float(result) if math.isfinite(result) and result > 0 else None
 
 
-def better_match(image, corners, bend, chart, mean):
+def better_match(image, corners, bend, box, chart, mean):
     """A built-in chart, or another order of the corners, that fits the image far better than
     what was asked for: its key, the corners and a description. None if there is none."""
     best = None
@@ -409,7 +412,7 @@ def better_match(image, corners, bend, chart, mean):
                 if (key, clockwise, first) == (chart, True, 0):
                     continue
                 try:
-                    found = evaluate(np.array([p[0] for p in measure(image, grid, order, bend)]), reference)
+                    found = evaluate(np.array([p[0] for p in measure(image, grid, order, bend, box)]), reference)
                 except SystemExit:
                     continue
                 error = float(found["balanced_delta"].mean())
@@ -455,6 +458,13 @@ def point(text):
     return row, col
 
 
+def percentage(text):
+    value = float(text)
+    if not 0 < value <= 100:
+        raise argparse.ArgumentTypeError("expected a percentage above 0 and up to 100")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("image", type=Path, help="ACES EXR written by rawfuse")
@@ -462,6 +472,8 @@ def main():
     parser.add_argument("--bend", type=point, default=(0, 0), metavar="ROWS,COLS",
                         help="how far a fisheye lens moved the middle of the chart from where straight lines between "
                              "the corners put it, as --bend=ROWS,COLS (default: 0,0)")
+    parser.add_argument("--box", type=percentage, default=BOX, metavar="PERCENT",
+                        help=f"width of the measured boxes in percent of the distance between patches (default: {BOX})")
     parser.add_argument("--chart", default="classic", metavar="classic|spydercheckr24|CSV",
                         help="built-in ColorChecker Classic or SpyderCheckr 24 colours, or a CSV of measured patch reflectances with "
                              "chart_row, chart_col and wavelength columns (default: classic)")
@@ -508,7 +520,7 @@ def main():
         raise SystemExit("the image is in camera colours; fuse it with --space aces")
 
     names, grid, reference, basis = references(args, report.get("matrix", {}).get("illuminant"))
-    patches = measure(image, grid, args.corners, args.bend)
+    patches = measure(image, grid, args.corners, args.bend, args.box)
     result = evaluate(np.array([p[0] for p in patches]), reference, args.chart == "classic")
 
     print(f"reference: {basis}\n\n{'patch':18}{'reference L a b':>24}{'measured L a b':>24}{'dE00':>7}{'greys balanced':>16}  note")
@@ -548,7 +560,7 @@ def main():
               (" (much: the chart mirrors a bright surface, so trust only the last dE00 line)" if share > 2 else ""))
 
     # Built-in colours only: a chart measured by its owner is known to be the right one.
-    hint = args.chart in CHARTS and better_match(image, args.corners, args.bend, args.chart, result["balanced_delta"].mean()) or None
+    hint = args.chart in CHARTS and better_match(image, args.corners, args.bend, args.box, args.chart, result["balanced_delta"].mean()) or None
     if hint:
         print(f"\nwarning: {hint[2]}")
 

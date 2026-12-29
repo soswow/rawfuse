@@ -23,7 +23,7 @@ The example is a SpyderCheckr 24, a chart with 24 colour patches, held by hand o
 
    ![Marking the corners](../img/colour-marks.webp)
 
-4. The app draws a box where it will read each patch. Check that every box lies completely inside its patch. If a fisheye lens bows the chart, drag the ring in the middle of the chart until the boxes are centred.
+4. The app draws a box where it will read each patch. Check that every box lies completely inside its patch. Drag a corner if you did not hit the centre of its patch, or make the boxes smaller with **Box size**. If a fisheye lens bows the chart, drag the ring in the middle of the chart until the boxes are centred.
 5. Press the **Measure** button.
 
    ![The result](../img/colour-result.webp)

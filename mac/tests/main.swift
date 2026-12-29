@@ -531,6 +531,10 @@ func testChartSettings() {
     equal(colour.result?.luminanceConstant, 2)
     colour.lightRow = "2"
     check(colour.result == nil, "a different measured spectrum")
+    colour.result = result
+    check(colour.measurementArguments?.contains { $0.hasPrefix("--box") } == false, "the usual size needs no option")
+    colour.boxSize = 55
+    check(colour.result == nil && colour.measurementArguments?.contains("--box=55.0") == true, "boxes of another size")
 }
 
 /// The boxes drawn while a chart is marked are those that colorchecker.py measures: tests/chart.py has the same numbers.
@@ -543,6 +547,8 @@ func testChartGrid() throws {
         check(zip(outlines[patch].flatMap { [$0.x, $0.y] }, expected).allSatisfy { abs($0 - $1) < 1e-3 }, "patch \(patch): \(outlines[patch])")
     }
     check(abs(outlines.joined().reduce(0) { $0 + $1.x + $1.y } - 45201.793) < 1e-2, "all patches")
+    let larger = try requireValue(ChartGrid(corners, size, bend: bend, boxSize: 65)).outlines[9]
+    check(zip(larger.flatMap { [$0.x, $0.y] }, [276.596, 132.462, 334.645, 130.588, 334.548, 189.235, 275.353, 189.753]).allSatisfy { abs($0 - $1) < 1e-3 }, "larger boxes: \(larger)")
     let middle = try requireValue(ChartGrid(corners, size, bend: .zero)).middle
     check(abs(grid.middle.x - middle.x + 10) < 1e-9 && abs(grid.middle.y - middle.y - 24) < 1e-9, "the middle moves by the bend")
     check(ChartGrid(Array(repeating: .zero, count: 4), size, bend: .zero) == nil, "four different corners")
@@ -585,10 +591,14 @@ func testChartMemory() throws {
     check(String(decoding: try Data(contentsOf: file), as: UTF8.self).contains("3957.76"), "saved with short numbers")
     opened.chart = chart
     opened.chart?.bend = CGPoint(x: -1.5, y: 12.25)
+    opened.chart?.box = 55
     try opened.save(to: file)
     equal(ChartMemory.mark(in: file), opened.chart)
     let old = #"{"marks": [{"photos": ["/a"], "width": 9, "height": 6, "kind": "classic", "corners": [[1, 2]]}]}"#
     equal(try JSONDecoder().decode(ChartMemory.self, from: Data(old.utf8)).marks.first?.bend, nil)  // Saved by an earlier version
+    try Data(try String(contentsOf: file, encoding: .utf8).replacing(#""box" : 55"#, with: #""box" : 5500"#).utf8).write(to: file)
+    let odd = try requireValue(ChartMemory.mark(in: file))
+    check(odd.box == nil && odd.bend == opened.chart?.bend, "an impossible size is not used")
     opened.chart = chart
     try opened.save(to: file)
     equal(ChartMemory.mark(in: file), chart)
@@ -1091,8 +1101,44 @@ func testRendering(_ image: LoadedImage) throws {
     let bend = model.colour.bend
     check(abs(bend.x - (step.x - zero.x)) < 1e-6 && abs(bend.y - (step.y - zero.y)) < 1e-6 && bend.x > 0, "the ring follows the pointer: \(bend)")
     equal(model.view, still)
+
+    // A corner moves by itself, inside the image, and is remembered once it is let go.
+    model.rememberChart()
+    let marked = model.colour.corners, first = canvas.toView(marked[0]), cx = first.x - canvas.bounds.midX, cy = first.y - canvas.bounds.midY
+    func remembered() -> [CGPoint]? { ChartMemory.saved.mark(in: image.sources, image.width, image.height)?.corners }
+    equal(remembered(), marked)
+    mouse(.leftMouseDown, cx - 2, cy)
+    mouse(.leftMouseUp, cx - 2, cy)
+    equal(model.colour.corners, marked)  // A click
+    mouse(.leftMouseDown, cx - 2, cy)
+    mouse(.leftMouseDragged, cx + 7, cy - 6)
+    model.rememberChart()
+    equal(remembered(), marked)
+    mouse(.leftMouseUp, cx + 7, cy - 6)
+    let moved = model.colour.corners[0]
+    check(abs(moved.x - marked[0].x - (step.x - zero.x)) < 1e-6 && abs(moved.y - marked[0].y - (step.y - zero.y)) < 1e-6 && moved.x > marked[0].x, "the corner follows the pointer: \(moved)")
+    equal(Array(model.colour.corners.dropFirst()), Array(marked.dropFirst()))
+    equal(remembered(), model.colour.corners)
+    check(model.colour.bend == bend && model.view == still, "only the corner")
+    mouse(.leftMouseDown, cx + 7, cy - 6)
+    mouse(.leftMouseDragged, cx + 7, cy - 9000)
+    mouse(.leftMouseUp, cx + 7, cy - 9000)
+    equal(model.colour.corners[0].y, 0)
+    // While marking, a click beside a corner still marks the next one, and a drag moves the first.
+    (model.colour.corners, model.colour.bend) = ([marked[0]], .zero)
+    mouse(.leftMouseDown, cx + 5, cy)
+    mouse(.leftMouseUp, cx + 5, cy)
+    equal(model.colour.corners.count, 2)
+    model.colour.corners.removeLast()
+    mouse(.leftMouseDown, cx, cy)
+    mouse(.leftMouseDragged, cx + 9, cy - 6)
+    mouse(.leftMouseUp, cx + 9, cy - 6)
+    check(model.colour.corners.count == 1 && model.colour.corners[0].x > marked[0].x, "one corner, moved")
+
     model.colour.startOver()
     check(model.colour.grid == nil && model.colour.bend == .zero, "nothing is left")
+    model.rememberChart()
+    equal(remembered(), nil)
     model.colour = saved
     model.view.centre = SIMD2(80, 32)
 

@@ -13,7 +13,7 @@ struct Canvas: NSViewRepresentable {
 
     // Reading the model here makes SwiftUI call this again when any of it changes.
     func updateNSView(_ view: CanvasView, context: Context) {
-        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.bend, model.colour.kind, model.colour.chart, model.brush, model.brushSize, model.brushFeather, model.shapeFeather)
+        _ = (model.view, model.panel, model.maskVersion, model.pixel, model.colour.corners, model.colour.bend, model.colour.boxSize, model.colour.kind, model.colour.chart, model.brush, model.brushSize, model.brushFeather, model.shapeFeather)
         view.redraw()
         view.window?.invalidateCursorRects(for: view)
         view.window?.isDocumentEdited = model.isEdited
@@ -37,10 +37,15 @@ struct Canvas: NSViewRepresentable {
         var col = -1
         var isInside = false
     }
-    private struct Drag { let start: CGPoint; let centre: SIMD2<Float>; let paints: Bool; let bends: Bool; var last: CGPoint; var points: [CGPoint]; var moved = false }
+    private struct Drag { let start: CGPoint; let centre: SIMD2<Float>; let paints: Bool; let grip: Grip?; var last: CGPoint; var points: [CGPoint]; var moved = false }
+    /// What can be dragged on a marked chart: a corner, or the ring in the middle, which bends the grid.
+    private enum Handle: Equatable { case corner(Int), middle }
+    /// The offset is from the pointer to what it moves, in image pixels.
+    private struct Grip { let handle: Handle; let offset: CGPoint }
+    var isMovingChart: Bool { drag?.grip != nil }
     /// While Space is held, a mask tool moves the image instead of painting.
     private var isSpaceDown = false { didSet { if isSpaceDown != oldValue { updateCursor(); marks.needsDisplay = true } } }
-    private var isOnRing = false { didSet { if isOnRing != oldValue { updateCursor() } } }
+    private var isOnHandle = false { didSet { if isOnHandle != oldValue { updateCursor() } } }
     private var keyMonitor: Any?
 
     init(model: AppModel) {
@@ -222,7 +227,7 @@ struct Canvas: NSViewRepresentable {
         guard model.image != nil else { return }
         addCursorRect(bounds, cursor: cursor)
     }
-    private var cursor: NSCursor { pan != nil || drag?.bends == true ? .closedHand : isOnRing ? .openHand : isSpaceDown ? drag == nil ? .openHand : .closedHand : model.panel == .fuse ? .openHand : .crosshair }
+    private var cursor: NSCursor { pan != nil || isMovingChart ? .closedHand : isOnHandle ? .openHand : isSpaceDown ? drag == nil ? .openHand : .closedHand : model.panel == .fuse ? .openHand : .crosshair }
     private func updateCursor() {
         window?.invalidateCursorRects(for: self)
         if hover != nil || drag != nil || pan != nil { cursor.set() }  // Also in the middle of a drag
@@ -236,14 +241,37 @@ struct Canvas: NSViewRepresentable {
             pointer.col = Int(at.x.rounded(.down))
             pointer.isInside = image.contains(row: pointer.row, col: pointer.col)
         } else { pointer.isInside = false }
-        isOnRing = p.map(ring) ?? false
+        isOnHandle = p.flatMap(handle(at:)) != nil
         if model.panel == .masks { marks.needsDisplay = true }
     }
 
-    /// Whether this is on the ring in the middle of the chart, which bends the grid.
-    private func ring(_ p: CGPoint) -> Bool {
-        guard model.panel == .colour, let middle = model.colour.grid.map({ toView($0.middle) }) else { return false }
-        return hypot(p.x - middle.x, p.y - middle.y) <= 14
+    /// The nearest handle of the chart within reach of this point.
+    private func handle(at p: CGPoint) -> Handle? {
+        guard model.panel == .colour else { return nil }
+        var handles = model.colour.corners.enumerated().map { (Handle.corner($0), $1) }
+        if let grid = model.colour.grid { handles.append((.middle, grid.middle)) }
+        let near = handles.map { handle, at in (handle, hypot(p.x - toView(at).x, p.y - toView(at).y)) }.min { $0.1 < $1.1 }
+        return near.flatMap { $0.1 <= 14 ? $0.0 : nil }
+    }
+    private func grip(at p: CGPoint) -> Grip? {
+        handle(at: p).map { handle in
+            let at = toImage(p), from = switch handle {
+            case .corner(let i): model.colour.corners[i]
+            case .middle: model.colour.bend
+            }
+            return Grip(handle: handle, offset: CGPoint(x: from.x - at.x, y: from.y - at.y))
+        }
+    }
+    private func move(_ grip: Grip, to at: CGPoint) {
+        guard let image = model.image else { return }
+        let to = CGPoint(x: at.x + grip.offset.x, y: at.y + grip.offset.y)
+        switch grip.handle {
+        case .corner(let i):
+            guard i < model.colour.corners.count else { return }
+            model.colour.corners[i] = CGPoint(x: min(Double(image.width), max(0, to.x)), y: min(Double(image.height), max(0, to.y)))
+        case .middle: model.colour.bend = to
+        }
+        model.colour.result = nil
     }
 
     override func mouseMoved(with event: NSEvent) { track(convert(event.locationInWindow, from: nil)) }
@@ -271,8 +299,8 @@ struct Canvas: NSViewRepresentable {
         guard model.image != nil, pan == nil else { return }
         let p = convert(event.locationInWindow, from: nil), at = toImage(p)
         let paints = model.panel == .masks && model.mask != nil && !isSpaceDown && !event.modifierFlags.contains(.shift)
-        drag = Drag(start: p, centre: model.view.centre, paints: paints, bends: ring(p), last: p, points: [at])
-        if isSpaceDown || drag?.bends == true { updateCursor() }
+        drag = Drag(start: p, centre: model.view.centre, paints: paints, grip: grip(at: p), last: p, points: [at])
+        if isSpaceDown || isMovingChart { updateCursor() }
         if paints, let mask = model.mask {
             mask.begin()
             if model.brush.tool == .brush { mask.stroke(from: at, to: at, size: model.brushSize, feather: model.brushFeather, erase: model.brush.erase) }
@@ -297,13 +325,8 @@ struct Canvas: NSViewRepresentable {
             case .ellipse, .rectangle: drag.points = [drag.points[0], at]
             }
             marks.outline = model.brush.tool == .brush ? [] : drag.points
-        } else if drag.bends {
-            if drag.moved {
-                let last = toImage(drag.last)
-                model.colour.bend.x += at.x - last.x
-                model.colour.bend.y += at.y - last.y
-                model.colour.result = nil
-            } else { self.drag = drag; return }  // Still a click: the ring catches up once it moves
+        } else if let grip = drag.grip {
+            if drag.moved { move(grip, to: at) }  // Until then it may be a click
         } else if drag.moved {
             fitted = false
             let s = Float(scale) / model.view.zoom
@@ -316,10 +339,10 @@ struct Canvas: NSViewRepresentable {
     override func mouseUp(with event: NSEvent) {
         guard let drag else { return }
         self.drag = nil
-        if isSpaceDown || drag.bends { updateCursor() }
+        if isSpaceDown || drag.grip != nil { updateCursor() }
         marks.outline = []
-        if drag.bends {
-            if drag.moved { model.rememberChart() }
+        if drag.grip != nil && drag.moved {
+            model.rememberChart()
         } else if drag.paints, let mask = model.mask {
             if model.brush.tool != .brush { mask.shape(model.brush.tool, drag.points, feather: model.shapeFeather, erase: model.brush.erase) }
             mask.end(model.brush.erase ? "Erase" : "Paint", undoManager)

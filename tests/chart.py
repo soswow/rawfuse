@@ -162,6 +162,8 @@ class ColorCheckerTests(unittest.TestCase):
         np.testing.assert_allclose(outlines[9], ((143.370, 287.198), (142.372, 323.051), (178.296, 322.851), (178.781, 286.564)), atol=1e-3)
         np.testing.assert_allclose(outlines[23], ((321.334, 494.789), (319.173, 541.441), (358.939, 546.138), (360.319, 498.808)), atol=1e-3)
         self.assertAlmostEqual(outlines.sum(), 45201.793, delta=1e-2)
+        larger = cc.patch_outlines(marks, (4, 6), (24, -10), 65)[9]
+        np.testing.assert_allclose(larger, ((132.462, 276.596), (130.588, 334.645), (189.235, 334.548), (189.753, 275.353)), atol=1e-3)
         # The middle moves by the bend, the corners not at all.
         straight, bowed = (np.array(cc.patch_outlines(marks, (3, 3), bend)).mean(1) for bend in ((0, 0), (24, -10)))
         np.testing.assert_allclose((bowed - straight)[4], (24, -10), atol=1.5)
@@ -182,8 +184,21 @@ class ColorCheckerTests(unittest.TestCase):
             away = np.abs(image[where][:, :, :2] - divmod(i, cols)).max(2)
             self.assertTrue(np.all((away <= 0.2 + 1e-9) == mask), f"patch {i}")
             self.assertGreater(mask.sum(), 100)
+        for i, (_, _, _, (where, mask)) in enumerate(cc.measure(image, (rows, cols), marks, box=70)):
+            away = np.abs(image[where][:, :, :2] - divmod(i, cols)).max(2)
+            self.assertTrue(np.all((away <= 0.35 + 1e-9) == mask), f"patch {i}, larger")
         with self.assertRaises(SystemExit):
             cc.measure(image[:, :510], (rows, cols), marks)
+
+    def test_box_size(self):
+        image, corners = self.chart(cc.built_in("spydercheckr24"), (6, 4), bow=6)
+        args = image, "--corners", *corners, "--chart", "spydercheckr24"
+        uneven = [any(p["notes"] for p in self.check(*args, "--box", size)["patches"]) for size in (40, 95)]
+        self.assertEqual(uneven, [False, True])  # Only the large boxes reach over the bowed edges
+        for size, message in ((1, "only a few pixels wide"), (0, "above 0"), (101, "up to 100"), ("nan", "above 0")):
+            done = tool(*args, "--box", size)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn(message, done.stderr)
 
     def test_glare_is_measured_and_removed(self):
         reference = cc.built_in("classic")

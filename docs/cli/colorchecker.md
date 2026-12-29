@@ -45,6 +45,10 @@ A [fisheye lens](https://en.wikipedia.org/wiki/Fisheye_lens) shows straight line
 
 In the app you drag the middle of the chart instead. A saved project holds the numbers as `bend`, below `chart`.
 
+### `--box PERCENT`
+
+The width of the measured boxes, as a percentage of the distance between the centres of two neighbouring patches. The default is `40`. Use a smaller number if a box touches the edge of its patch, a shadow or a reflection. Larger boxes average more pixels, which helps if the image is noisy or the chart is small in it. A saved project of the app holds the number as `box`, below `chart`, if it is not 40.
+
 ### `--chart classic|spydercheckr24|CSV`
 
 **`classic`** is the ColorChecker Classic from X-Rite or Calibrite (November 2014 and newer), and `spydercheckr24` is the SpyderCheckr 24 from Datacolor. Both are stored as colours under [D50](https://en.wikipedia.org/wiki/Standard_illuminant) light. Those of the ColorChecker Classic were published by the manufacturer. Those of the SpyderCheckr 24 were measured on one card with a [spectrophotometer](https://en.wikipedia.org/wiki/Spectrophotometry), because they fit photographs better than Datacolor's data sheet. The path of a CSV file uses your own measurements of a chart instead, with at least two rows and two columns. Include a neutral patch with reference L* above 30 to set the exposure.

@@ -55,6 +55,7 @@ struct ContentView: View {
             model.canvas?.redraw()
         }
         .onChange(of: model.colour.corners) { model.rememberChart() }
+        .onChange(of: model.colour.boxSize) { model.rememberChart() }
         .onChange(of: model.colour.kind) { model.rememberChart() }
         .onChange(of: model.colour.chart) { model.rememberChart() }
     }
